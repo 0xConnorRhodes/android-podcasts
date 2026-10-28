@@ -43,6 +43,13 @@ trap 'kill $HTTPD_PID 2>/dev/null || true' EXIT
 adb_e reverse tcp:8123 tcp:8123
 
 PKG="${E2E_PKG:?}"
+# Hermetic run: block the sync/api hosts so the fixture never reads or
+# writes the real CouchDB (google_apis images allow adb root). The app is
+# offline-tolerant; the local feed fixture still works via adb reverse.
+adb_e root >/dev/null 2>&1 || true
+adb_e wait-for-device
+adb_e shell "echo '127.0.0.1 db.example.com api.example.com' >> /etc/hosts" 2>/dev/null || true
+
 # Fresh app state every run (the per-app AVD persists data across runs).
 adb_e shell pm clear "$PKG" >/dev/null
 e2e_launch "$PKG/.MainActivity"
