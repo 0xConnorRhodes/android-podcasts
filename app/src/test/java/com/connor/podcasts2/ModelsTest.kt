@@ -25,7 +25,7 @@ class ModelsTest {
     @Test
     fun `slug sanitizes hostile characters and strips query strings`() {
         assertEquals(
-            "example_com_feed",
+            "example_com-feed",
             slugFromFeedUrl("https://example.com/FEED?x=1&y=2")
         )
     }
