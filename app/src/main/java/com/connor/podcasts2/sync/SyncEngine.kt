@@ -1,0 +1,114 @@
+package com.connor.podcasts2.sync
+
+import com.connor.podcasts2.data.EpisodeState
+import com.connor.podcasts2.data.EpisodeStore
+import com.connor.podcasts2.data.SubsStore
+import com.connor.podcasts2.data.nowIso
+import com.connor.podcasts2.net.SyncBackend
+import com.connor.podcasts2.net.epDocToState
+import com.connor.podcasts2.data.Subscription
+import com.connor.podcasts2.data.subFromJson
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
+
+/**
+ * Cross-device sync over CouchDB (`podcasts-sync_v2`), local-first:
+ *
+ *  - Subscriptions (`sub:` docs) merge last-writer-wins by updatedAt; local
+ *    unsubs are tombstoned so they propagate.
+ *  - Episode progress (`ep:` docs) push on pause + periodically while
+ *    playing, and pull on app open. A pulled state only overrides local when
+ *    the remote `updatedAt` beats BOTH the local lastSync and the local
+ *    updatedAt — the reconcile guard from the v1 podcast_player data-loss
+ *    incident: recording lastSync after every successful push AND pull means
+ *    this device's own pushes never read as "newer remote", so an offline
+ *    session is never rewound by a stale server doc.
+ *  - While offline, pushes are skipped entirely (local state IS the truth);
+ *    the next online pull finds local updatedAt newer and pushes win.
+ */
+class SyncEngine(
+    private val api: SyncBackend,
+    private val subs: SubsStore,
+    private val episodes: EpisodeStore,
+    private val online: () -> Boolean,
+    private val deviceName: () -> String
+) {
+    private val mutex = Mutex()
+
+    val isOnline: Boolean get() = online()
+
+    /** Pull subs + episode states; merge locally. Call on app open and
+     *  connectivity regain. Never throws. */
+    suspend fun pull() {
+        if (!isOnline) return
+        mutex.withLock {
+            val (subDocs, epDocs) = api.allDocs()
+            if (subDocs.isNotEmpty()) {
+                subs.mergeRemote(subDocs.mapNotNull { runCatching { subFromJson(it) }.getOrNull() })
+            }
+            var adopted = 0
+            for (doc in epDocs) {
+                val remote = epDocToState(doc) ?: continue
+                val local = episodes.get(remote.slug, remote.guid)
+                if (local == null) {
+                    // never played here — adopt as-is (position persists for
+                    // resume; local updatedAt stays empty so a later local
+                    // play overwrites cleanly)
+                    episodes.adopt(remote)
+                    adopted++
+                } else if (remote.lastSync > local.lastSync && remote.lastSync > local.updatedAt) {
+                    // genuinely newer remote write (another device)
+                    val merged = remote.copy(
+                        durationMs = if (remote.durationMs > 0) remote.durationMs else local.durationMs
+                    )
+                    episodes.adopt(merged)
+                    adopted++
+                } else if (remote.lastSync <= local.lastSync) {
+                    // our own push (or stale): nothing
+                }
+            }
+            if (adopted > 0) Unit // (hook for future telemetry)
+        }
+    }
+
+    /** Push one episode state. Records lastSync on success. Returns the
+     *  server updatedAt or null. */
+    suspend fun pushEp(state: EpisodeState): String? {
+        if (!isOnline) return null
+        val at = api.putEp(state, deviceName())
+        if (at != null) episodes.setLastSync(state.slug, state.guid, at)
+        return at
+    }
+
+    /** Push a subscription (create/edit/unsubscribe tombstone). */
+    suspend fun pushSub(sub: Subscription): Boolean {
+        if (!isOnline) return false
+        return api.putSub(sub, deviceName()) != null
+    }
+
+    /** Push every local episode state whose updatedAt is newer than its
+     *  lastSync (i.e. offline-written progress). Called on app open and
+     *  connectivity regain. */
+    suspend fun flushOutdated() {
+        if (!isOnline) return
+        mutex.withLock {
+            val dirty = episodes.all().filter { it.updatedAt.isNotEmpty() && it.updatedAt > it.lastSync }
+            for (state in dirty) {
+                if (!online()) break
+                val at = api.putEp(state, deviceName())
+                if (at != null) episodes.setLastSync(state.slug, state.guid, at)
+            }
+        }
+    }
+
+    /** Push every local subscription (bulk initial sync of a fresh device's
+     *  subscriptions, or edits made offline). */
+    suspend fun flushSubs() {
+        if (!isOnline) return
+        for (sub in subs.subs.value) {
+            if (!online()) break
+            api.putSub(sub, deviceName())
+        }
+    }
+}

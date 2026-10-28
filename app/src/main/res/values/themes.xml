@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Light launch window + bars. Compose follows isSystemInDarkTheme;
+         SideEffect in PodTheme keeps icon contrast when uiMode is handled
+         without recreating the activity. -->
+    <style name="Theme.Podcasts2" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

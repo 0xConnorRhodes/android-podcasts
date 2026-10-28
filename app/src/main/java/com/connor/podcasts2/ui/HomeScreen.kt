@@ -1,0 +1,262 @@
+package com.connor.podcasts2.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.connor.podcasts2.App
+import com.connor.podcasts2.data.FeedSnapshot
+import com.connor.podcasts2.data.Subscription
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    onOpenPodcast: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenPlayer: () -> Unit
+) {
+    val app = App.get()
+    val subs by app.subs.subs.collectAsState()
+    val states by app.episodes.states.collectAsState()
+    val downloads by app.downloads.records.collectAsState()
+    val refreshing = remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var showAdd by remember { mutableStateOf(false) }
+
+    val live = subs.filter { !it.deleted }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Podcasts") },
+                actions = {
+                    IconButton(onClick = { showAdd = true }) {
+                        Icon(Icons.Filled.Add, contentDescription = "Add feed")
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        PullToRefreshBox(
+            isRefreshing = refreshing.value,
+            onRefresh = {
+                scope.launch {
+                    refreshing.value = true
+                    app.refreshAll()
+                    app.sync.pull()
+                    refreshing.value = false
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            if (live.isEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        "No subscriptions yet",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        "Tap + to add an RSS feed or video channel",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(live, key = { it.slug }) { sub ->
+                        val snapshot = remember(sub.slug) { app.feeds.get(sub.slug) }
+                        SubscriptionRow(
+                            sub = sub,
+                            snapshot = snapshot,
+                            unplayed = snapshot?.episodes?.count { ep ->
+                                states["${sub.slug}\t${ep.guid}"]?.finished != true
+                            } ?: 0,
+                            hasActiveDownload = downloads.values.any {
+                                it.slug == sub.slug && (it.state == com.connor.podcasts2.data.DownloadState.QUEUED
+                                    || it.state == com.connor.podcasts2.data.DownloadState.RUNNING)
+                            }
+                        ) { onOpenPodcast(sub.slug) }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAdd) {
+        AddFeedDialog(
+            onDismiss = { showAdd = false },
+            onAdded = {
+                showAdd = false
+                onOpenPodcast(it)
+            }
+        )
+    }
+
+    NowPlayingBar(onOpenPlayer)
+}
+
+@Composable
+private fun SubscriptionRow(
+    sub: Subscription,
+    snapshot: FeedSnapshot?,
+    unplayed: Int,
+    hasActiveDownload: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                sub.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (hasActiveDownload) {
+                Spacer(Modifier.size(12.dp))
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            }
+        }
+        val summary = buildString {
+            append(snapshot?.episodes?.size ?: 0).append(" episodes")
+            if (unplayed > 0) append(" · $unplayed unplayed")
+            if (sub.source == "yt") append(" · video channel")
+        }
+        Text(
+            summary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+fun AddFeedDialog(
+    onDismiss: () -> Unit,
+    onAdded: (String) -> Unit
+) {
+    val app = App.get()
+    var url by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add podcast") },
+        text = {
+            Column {
+                Text("Paste an RSS feed URL or a video channel URL.")
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it; error = null },
+                    label = { Text("URL") },
+                    singleLine = true,
+                    isError = error != null,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (error != null) {
+                    Text(error!!, color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy && url.isNotBlank(),
+                onClick = {
+                    busy = true
+                    error = null
+                    scope.launch {
+                        val trimmed = url.trim()
+                        val isYt = "example.com" in trimmed || "example.com" in trimmed
+                        val feedUrl: String? = if (isYt) {
+                            app.fetcher.addChannelFeed(trimmed).getOrNull()
+                        } else {
+                            trimmed
+                        }
+                        if (feedUrl == null) {
+                            error = "Couldn't register that video channel"
+                            busy = false
+                            return@launch
+                        }
+                        val snapshot = app.fetcher.fetch(feedUrl)
+                        if (snapshot == null && !isYt) {
+                            error = "Couldn't fetch that feed"
+                            busy = false
+                            return@launch
+                        }
+                        val title = snapshot?.title ?: trimmed.substringAfter("//").take(40)
+                        val sub = app.addSubscription(
+                            feedUrl = feedUrl,
+                            title = title,
+                            source = if (isYt) "yt" else "rss"
+                        )
+                        busy = false
+                        onAdded(sub.slug)
+                    }
+                }
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(8.dp))
+                }
+                Text("Subscribe")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
