@@ -27,6 +27,16 @@ object Preamp {
     fun set(gainDb: Float) {
         _gainDb.value = gainDb
     }
+
+    /**
+     * LoudnessEnhancer.setTargetGain takes millibels, but the audiobook
+     * player (voice.core.playback.misc.Decibel.milliBel — the user's
+     * loudness reference) passes value*100, so its "-10 dB" is a true
+     * -1 dB. Match it exactly so a given dB value sounds identical in both
+     * apps; a "technically correct" *1000 made -4 dB feel near-silent next
+     * to the books app. (audio_preamp is a third dialect: value*10.)
+     */
+    fun toTargetGain(db: Float): Int = (db * 100).toInt()
 }
 
 class PlaybackService : MediaSessionService() {
@@ -117,7 +127,7 @@ class PlaybackService : MediaSessionService() {
         val e = enhancer ?: return
         if (target == appliedGain) return
         try {
-            e.setTargetGain((target * 1000).toInt())
+            e.setTargetGain(Preamp.toTargetGain(target))
             appliedGain = target
         } catch (_: RuntimeException) {
         }

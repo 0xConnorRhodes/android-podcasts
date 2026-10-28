@@ -107,7 +107,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 value = gain,
                 onValueChange = { gain = it },
                 onValueChangeFinished = { app.settings.setDefaultGainDb(gain) },
-                valueRange = -25f..10f
+                valueRange = -25f..25f
             )
 
             Spacer(Modifier.height(20.dp))
