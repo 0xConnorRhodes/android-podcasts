@@ -8,23 +8,15 @@
 #   3. the episode list renders from the parsed feed
 #
 # Fixture: a static RSS file served over the emulator's loopback via
-# `adb reverse` (python3 http.server on the host). Hermetic: the sync/api
-# hosts are blocked (adb root + /etc/hosts) so the fixture can never read
-# or write the real CouchDB — adb root restarts adbd, which clears reverse
-# rules, so root comes FIRST, before the reverse setup.
+# `adb reverse` (python3 http.server on the host). Hermetic: sync is
+# disabled via a global settings flag the app checks at launch, so the
+# fixture can never read or write the real CouchDB.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 note() { echo "scenario: $*" >&2; }
 
 PKG="${E2E_PKG:?}"
-
-# Hermetic: block sync/api hosts (google_apis images allow adb root).
-adb_e root >/dev/null 2>&1 || true
-adb_e wait-for-device
-sleep 2
-adb_e remount >/dev/null 2>&1 || true
-adb_e shell "grep -q 'db.example.com' /etc/hosts" 2>/dev/null ||
-    adb_e shell "echo '127.0.0.1 db.example.com api.example.com' >> /etc/hosts"
+adb_e shell settings put global podcasts2_disable_sync 1
 
 FIXTURE_DIR="$(mktemp -d)"
 cat > "$FIXTURE_DIR/feed.xml" <<'XML'
