@@ -21,10 +21,15 @@ class SubsStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("subs", Context.MODE_PRIVATE)
 
+    private val flow = MutableStateFlow(load())
+    val subs: StateFlow<List<Subscription>> = flow
+
     init {
         // One-shot relabel to true-dB gains (Preamp.toTargetGain is now
         // *1000): values saved under the old scale are divided by 10 so
         // loudness is unchanged. updatedAt bumps so the Couch push wins.
+        // (Must run AFTER `flow` is initialized — property initializers and
+        // init blocks execute in declaration order.)
         if (!prefs.getBoolean(KEY_GAIN_MIGRATED, false)) {
             val current = load()
             if (current.any { it.gainDb != null }) {
@@ -41,9 +46,6 @@ class SubsStore(context: Context) {
             prefs.edit { putBoolean(KEY_GAIN_MIGRATED, true) }
         }
     }
-
-    private val flow = MutableStateFlow(load())
-    val subs: StateFlow<List<Subscription>> = flow
 
     fun live(): List<Subscription> = flow.value.filter { !it.deleted }
 
