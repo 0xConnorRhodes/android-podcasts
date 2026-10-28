@@ -62,10 +62,11 @@ data class EpisodeState(
  *  channel slug from the path; for public feeds it is host + first path
  *  segment, which is unique in practice and readable in sync docs. */
 fun slugFromFeedUrl(url: String): String {
-    val host = Regex("//([^/]+)/").find("$url/")?.groupValues?.get(1) ?: "feed"
-    val feeds = Regex("/feeds/([^./]+)\\.xml").find(url)
+    val clean = url.substringBefore('?').substringBefore('#')
+    val host = Regex("//([^/]+)/").find("$clean/")?.groupValues?.get(1) ?: "feed"
+    val feeds = Regex("/feeds/([^./]+)\\.xml").find(clean)
     if (feeds != null) return feeds.groupValues[1]
-    val firstSeg = Regex("//[^/]+/([^./]+)").find(url)?.groupValues?.get(1) ?: ""
+    val firstSeg = Regex("//[^/]+/([^./]+)").find(clean)?.groupValues?.get(1) ?: ""
     val raw = if (firstSeg.isBlank()) host else "$host-$firstSeg"
     return raw.lowercase().replace(Regex("[^a-z0-9_-]+"), "_").trim('_').take(64)
 }

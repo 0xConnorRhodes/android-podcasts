@@ -23,7 +23,7 @@ class ModelsTest {
     }
 
     @Test
-    fun `slug sanitizes hostile characters`() {
+    fun `slug sanitizes hostile characters and strips query strings`() {
         assertEquals(
             "example_com_feed",
             slugFromFeedUrl("https://example.com/FEED?x=1&y=2")
@@ -50,7 +50,7 @@ class ModelsTest {
     @Test
     fun `iso date parses`() {
         assertEquals(
-            1750000000000L,
+            1749992800000L,
             parseDateMs("2025-06-15T13:06:40Z")
         )
     }
