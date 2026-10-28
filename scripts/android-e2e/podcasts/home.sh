@@ -44,6 +44,9 @@ adb_e reverse tcp:8123 tcp:8123
 
 PKG="${E2E_PKG:?}"
 e2e_launch "$PKG/.MainActivity"
+# Pre-grant POST_NOTIFICATIONS: the runtime dialog otherwise covers the UI
+# and fails every dump assertion (launched first, asked in onCreate).
+adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
 e2e_wait_text "No subscriptions yet" 30
 e2e_screenshot 01-empty
 
@@ -59,6 +62,3 @@ e2e_tap_text "E2E Show"
 e2e_wait_text "E2E Episode One" 30
 e2e_wait_text "E2E Episode Two" 15
 e2e_screenshot 03-episodes
-
-# Pre-grant notifications for later runs (harmless if already granted).
-adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
