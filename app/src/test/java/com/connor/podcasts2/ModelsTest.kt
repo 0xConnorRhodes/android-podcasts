@@ -31,6 +31,22 @@ class ModelsTest {
     }
 
     @Test
+    fun `http enclosures upgrade to https except loopback`() {
+        assertEquals(
+            "https://dts.podtrac.com/redirect.mp3/9to5google.com/a.mp3",
+            enclosureTransportUrl("http://dts.podtrac.com/redirect.mp3/9to5google.com/a.mp3")
+        )
+        assertEquals(
+            "http://127.0.0.1:8123/feed.xml",
+            enclosureTransportUrl("http://127.0.0.1:8123/feed.xml")
+        )
+        assertEquals(
+            "https://example.com/a.mp3",
+            enclosureTransportUrl("https://example.com/a.mp3")
+        )
+    }
+
+    @Test
     fun `effective gain prefers per-podcast override`() {
         val sub = Subscription(slug = "s", title = "t", feedUrl = "f", gainDb = -12f)
         assertEquals(-12f, effectiveGainDb(sub, -6f))

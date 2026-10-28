@@ -104,7 +104,8 @@ class PlayerConnection(
     fun play(sub: Subscription, episode: Episode) {
         val a = app.applicationContext as App
         val file = a.downloadManager.fileFor(sub, episode)
-        val uri: Uri = file?.let { Uri.fromFile(it) } ?: Uri.parse(episode.enclosureUrl)
+        val uri: Uri = file?.let { Uri.fromFile(it) }
+            ?: Uri.parse(com.connor.podcasts2.data.enclosureTransportUrl(episode.enclosureUrl))
         val state = a.episodes.get(sub.slug, episode.guid)
         val startMs = when {
             state == null || state.finished -> 0L
