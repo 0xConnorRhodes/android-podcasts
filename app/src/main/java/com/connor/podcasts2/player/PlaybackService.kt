@@ -29,14 +29,13 @@ object Preamp {
     }
 
     /**
-     * LoudnessEnhancer.setTargetGain takes millibels, but the audiobook
-     * player (voice.core.playback.misc.Decibel.milliBel — the user's
-     * loudness reference) passes value*100, so its "-10 dB" is a true
-     * -1 dB. Match it exactly so a given dB value sounds identical in both
-     * apps; a "technically correct" *1000 made -4 dB feel near-silent next
-     * to the books app. (audio_preamp is a third dialect: value*10.)
+     * LoudnessEnhancer.setTargetGain takes millibels — true conversion.
+     * All three audio apps (this, audiobook_player, audio_preamp) now pass
+     * true millibels, so dB values are interchangeable across them. Stored
+     * gains were relabeled once (SubsStore/SettingsStore migrations) to
+     * keep loudness unchanged.
      */
-    fun toTargetGain(db: Float): Int = (db * 100).toInt()
+    fun toTargetGain(db: Float): Int = (db * 1000).toInt()
 }
 
 class PlaybackService : MediaSessionService() {

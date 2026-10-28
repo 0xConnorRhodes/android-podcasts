@@ -14,7 +14,14 @@ class SettingsStore(context: Context) {
     private val _deviceName = MutableStateFlow(prefs.getString(KEY_DEVICE, defaultDeviceName())!!)
     val deviceName: StateFlow<String> = _deviceName
 
-    private val _defaultGainDb = MutableStateFlow(prefs.getFloat(KEY_GAIN, -6f))
+    private val _defaultGainDb = MutableStateFlow(
+        if (prefs.getBoolean(KEY_GAIN_MIGRATED, false)) {
+            prefs.getFloat(KEY_GAIN, -6f)
+        } else {
+            // one-shot relabel to true dB (was value/10 effective)
+            prefs.getFloat(KEY_GAIN, -6f) / 10f
+        }
+    )
     val defaultGainDb: StateFlow<Float> = _defaultGainDb
 
     private val _refreshUnmeteredOnly = MutableStateFlow(prefs.getBoolean(KEY_UNMETERED, true))
@@ -31,7 +38,10 @@ class SettingsStore(context: Context) {
 
     fun setDefaultGainDb(gain: Float) {
         _defaultGainDb.value = gain
-        prefs.edit { putFloat(KEY_GAIN, gain) }
+        prefs.edit {
+            putFloat(KEY_GAIN, gain)
+            putBoolean(KEY_GAIN_MIGRATED, true)
+        }
     }
 
     fun setRefreshUnmeteredOnly(only: Boolean) {
@@ -49,6 +59,7 @@ class SettingsStore(context: Context) {
         private const val KEY_GAIN = "defaultGainDb"
         private const val KEY_UNMETERED = "refreshUnmeteredOnly"
         private const val KEY_SKIP_SILENCE = "skipSilence"
+        private const val KEY_GAIN_MIGRATED = "gainMigratedTrueDb"
 
         fun defaultDeviceName(): String = android.os.Build.MODEL ?: "android"
     }
