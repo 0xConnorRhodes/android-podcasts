@@ -18,8 +18,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowDown
-import androidx.compose.material.icons.automirrored.filled.SkipNext
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
@@ -88,7 +88,7 @@ fun PlayerScreen(onBack: () -> Unit) {
             // AntennaPod collapses the player with a downward chevron.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowDown,
+                    Icon(Icons.Filled.KeyboardArrowDown,
                         contentDescription = "Collapse", modifier = Modifier.size(32.dp))
                 }
                 Spacer(Modifier.weight(1f))
@@ -259,7 +259,7 @@ fun PlayerScreen(onBack: () -> Unit) {
                             modifier = Modifier.size(32.dp))
                     }
                     ControlsButton(onClick = { app.player.skipToNext() }) {
-                        Icon(Icons.AutoMirrored.Filled.SkipNext, contentDescription = "Next episode",
+                        Icon(Icons.Filled.SkipNext, contentDescription = "Next episode",
                             modifier = Modifier.size(32.dp))
                     }
                 }
