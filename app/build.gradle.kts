@@ -109,6 +109,9 @@ dependencies {
     // HTTP: feed fetch, enclosure downloads, direct CouchDB sync
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // cover-art loading (subscriptions grid, miniplayer, player screen)
+    implementation("io.coil-kt:coil-compose:2.7.0")
+
     // periodic feed refresh + auto-download
     implementation("androidx.work:work-runtime-ktx:2.10.0")
 

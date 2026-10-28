@@ -1,7 +1,9 @@
 package com.connor.podcasts2.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -83,6 +86,8 @@ fun PodcastScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = { NowPlayingBar(onOpenPlayer) },
         topBar = {
             TopAppBar(
                 title = {
@@ -111,6 +116,34 @@ fun PodcastScreen(
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            // AntennaPod-style header: cover art beside the feed name.
+            if (sub != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PodcastArtwork(
+                        coverUrl = snapshot?.coverUrl,
+                        title = sub.title,
+                        contentDescription = null,
+                        cornerRadius = 10.dp,
+                        modifier = Modifier.size(84.dp)
+                    )
+                    Column(Modifier.padding(horizontal = 14.dp)) {
+                        Text(sub.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
+                        if (sub.source == "yt") {
+                            Text("video channel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
             if (sub != null && showGain) {
                 GainPanel(
                     sub = sub,
@@ -192,8 +225,6 @@ fun PodcastScreen(
             }
         )
     }
-
-    NowPlayingBar(onOpenPlayer)
 }
 
 @Composable
@@ -242,15 +273,32 @@ private fun EpisodeRow(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onPlay)
-            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
     ) {
-        Text(
-            episode.title,
-            style = MaterialTheme.typography.bodyLarge,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row {
+            // AntennaPod marks unplayed episodes with a leading dot.
+            Box(Modifier.width(12.dp)) {
+                if (state == null || !state.finished) {
+                    Box(
+                        Modifier
+                            .align(Alignment.Center)
+                            .size(8.dp)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape)
+                    )
+                }
+            }
+            Text(
+                episode.title,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 12.dp)
+        ) {
             val meta = listOfNotNull(
                 formatDateMs(parseDateMs(episode.pubDate)),
                 formatSec(episode.durationSec)

@@ -11,14 +11,28 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.core.view.WindowCompat
 
+// AntennaPod-style palette: blue accent on a cool light-gray surface (warm
+// gray bars sit a step below the page background, like its miniplayer/nav).
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF3F6B4F),
-    secondary = Color(0xFF52634F)
+    primary = Color(0xFF1573D9),
+    onPrimary = Color.White,
+    secondary = Color(0xFF3B6A94),
+    background = Color(0xFFF5F7FA),
+    surface = Color(0xFFF5F7FA),
+    surfaceContainerLow = Color(0xFFEFF2F7),
+    surfaceContainer = Color(0xFFE9EDF3),
+    surfaceContainerHigh = Color(0xFFE3E8EF)
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFA3D2AE),
-    secondary = Color(0xFFB9CCB2)
+    primary = Color(0xFF9CCBFF),
+    onPrimary = Color(0xFF00325C),
+    secondary = Color(0xFFA9CBE6),
+    background = Color(0xFF14171C),
+    surface = Color(0xFF14171C),
+    surfaceContainerLow = Color(0xFF1B1F26),
+    surfaceContainer = Color(0xFF20252D),
+    surfaceContainerHigh = Color(0xFF282E37)
 )
 
 @Composable
@@ -28,13 +42,17 @@ fun PodcastsTheme(content: @Composable () -> Unit) {
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
-            val bars = WindowCompat.getInsetsController(window, view)
-            bars.isAppearanceLightStatusBars = !darkTheme
-            bars.isAppearanceLightNavigationBars = !darkTheme
+            bars(window, darkTheme)
         }
     }
     MaterialTheme(
         colorScheme = if (darkTheme) DarkColors else LightColors,
         content = content
     )
+}
+
+private fun bars(window: android.view.Window, darkTheme: Boolean) {
+    val bars = WindowCompat.getInsetsController(window, window.decorView)
+    bars.isAppearanceLightStatusBars = !darkTheme
+    bars.isAppearanceLightNavigationBars = !darkTheme
 }

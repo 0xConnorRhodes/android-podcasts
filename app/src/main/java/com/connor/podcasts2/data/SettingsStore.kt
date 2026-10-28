@@ -31,6 +31,16 @@ class SettingsStore(context: Context) {
     private val _skipSilence = MutableStateFlow(prefs.getBoolean(KEY_SKIP_SILENCE, true))
     val skipSilence: StateFlow<Boolean> = _skipSilence
 
+    /** Subscription list style, mirroring AntennaPod: a text list or a grid
+     *  of cover art (3 columns). */
+    private val _gridView = MutableStateFlow(prefs.getBoolean(KEY_GRID_VIEW, false))
+    val gridView: StateFlow<Boolean> = _gridView
+
+    /** Whether grid tiles carry the podcast title underneath (AntennaPod
+     *  "Show titles"). */
+    private val _gridShowTitles = MutableStateFlow(prefs.getBoolean(KEY_GRID_TITLES, true))
+    val gridShowTitles: StateFlow<Boolean> = _gridShowTitles
+
     fun setDeviceName(name: String) {
         _deviceName.value = name.trim().ifEmpty { defaultDeviceName() }
         prefs.edit { putString(KEY_DEVICE, _deviceName.value) }
@@ -54,11 +64,23 @@ class SettingsStore(context: Context) {
         prefs.edit { putBoolean(KEY_SKIP_SILENCE, skip) }
     }
 
+    fun setGridView(grid: Boolean) {
+        _gridView.value = grid
+        prefs.edit { putBoolean(KEY_GRID_VIEW, grid) }
+    }
+
+    fun setGridShowTitles(show: Boolean) {
+        _gridShowTitles.value = show
+        prefs.edit { putBoolean(KEY_GRID_TITLES, show) }
+    }
+
     companion object {
         private const val KEY_DEVICE = "deviceName"
         private const val KEY_GAIN = "defaultGainDb"
         private const val KEY_UNMETERED = "refreshUnmeteredOnly"
         private const val KEY_SKIP_SILENCE = "skipSilence"
+        private const val KEY_GRID_VIEW = "gridView"
+        private const val KEY_GRID_TITLES = "gridShowTitles"
         private const val KEY_GAIN_MIGRATED = "gainMigratedTrueDb"
 
         fun defaultDeviceName(): String = android.os.Build.MODEL ?: "android"

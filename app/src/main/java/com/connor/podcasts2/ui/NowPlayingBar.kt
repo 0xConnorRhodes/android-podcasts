@@ -5,7 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -24,7 +26,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.App
 
-/** Slim now-playing strip pinned above the nav area. Tapping opens the player. */
+/**
+ * AntennaPod-style miniplayer: cover art, episode title over podcast name,
+ * a bare play/pause button, and a hairline progress bar along the bottom
+ * edge of the bar. Pinned above the bottom of the screen; tapping anywhere
+ * else on it opens the full player.
+ */
 @Composable
 fun NowPlayingBar(onOpenPlayer: () -> Unit) {
     val app = App.get()
@@ -33,20 +40,45 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit) {
 
     AnimatedVisibility(visible = np != null) {
         np?.let { now ->
-            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenPlayer)
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodyMedium)
-                            Text(now.podcast, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Surface(
+                tonalElevation = 2.dp,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(64.dp)
+                            .clickable(onClick = onOpenPlayer)
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        PodcastArtwork(
+                            coverUrl = now.coverUrl,
+                            title = now.podcast,
+                            contentDescription = null,
+                            cornerRadius = 8.dp,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                now.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                now.podcast,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         IconButton(onClick = { app.player.togglePlayPause() }) {
                             Icon(
@@ -56,9 +88,14 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit) {
                         }
                     }
                     if (now.durationMs > 0) {
+                        // AntennaPod runs the progress hairline along the very
+                        // bottom edge of the bar.
                         LinearProgressIndicator(
                             progress = { (position.toFloat() / now.durationMs).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth()
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
                         )
                     }
                 }

@@ -34,6 +34,10 @@ object RssParser {
         var itemEnclosureType: String? = null
         var itemSize: Long? = null
         var itemDuration: Long? = null
+        // show-notes candidates; best available wins at END_TAG item
+        var itemContentEncoded = ""
+        var itemSummary = ""
+        var itemDescription = ""
 
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
@@ -47,6 +51,7 @@ object RssParser {
                             itemTitle = ""; itemGuid = ""; itemDate = null
                             itemEnclosureUrl = ""; itemEnclosureType = null
                             itemSize = null; itemDuration = null
+                            itemContentEncoded = ""; itemSummary = ""; itemDescription = ""
                         }
                         name == "enclosure" && inItem -> {
                             itemEnclosureUrl = parser.getAttributeValue(null, "url") ?: ""
@@ -75,7 +80,10 @@ object RssParser {
                                     durationSec = itemDuration,
                                     enclosureUrl = itemEnclosureUrl,
                                     enclosureType = itemEnclosureType,
-                                    sizeBytes = itemSize
+                                    sizeBytes = itemSize,
+                                    // full show notes first: content:encoded is
+                                    // usually the long-form notes, description a teaser
+                                    description = shownotes(itemContentEncoded, itemSummary, itemDescription)
                                 )
                                 if (episodes.none { it.guid == guid }) episodes.add(episode)
                             }
@@ -88,6 +96,11 @@ object RssParser {
                         name == "guid" && inItem -> itemGuid = value
                         name == "pubdate" && inItem -> if (value.isNotBlank()) itemDate = value
                         name == "duration" && inItem -> itemDuration = parseDuration(value)
+                        // itunes:summary and content:encoded share names with
+                        // channel-level tags, hence the inItem guard
+                        name == "encoded" && inItem -> itemContentEncoded = value
+                        name == "summary" && inItem -> itemSummary = value
+                        name == "description" && inItem -> itemDescription = value
                     }
                     tag = ""
                 }
@@ -95,6 +108,13 @@ object RssParser {
             event = parser.next()
         }
         return FeedSnapshot(title = channelTitle, coverUrl = coverUrl, episodes = episodes)
+    }
+
+    /** First non-blank candidate, capped so a bloated feed can't balloon the
+     *  snapshot cache. Plain text here; HTML is decoded at display time. */
+    private fun shownotes(vararg candidates: String): String? {
+        val best = candidates.firstOrNull { it.isNotBlank() } ?: return null
+        return best.take(20_000)
     }
 
     /** itunes:duration is plain seconds, or H:MM:SS / MM:SS. */

@@ -31,7 +31,10 @@ data class NowPlaying(
     val title: String,
     val podcast: String,
     val isPlaying: Boolean,
-    val durationMs: Long
+    val durationMs: Long,
+    /** Cover art of the podcast (from the feed snapshot), for the miniplayer
+     *  and player screen. */
+    val coverUrl: String? = null
 )
 
 /**
@@ -159,6 +162,27 @@ class PlayerConnection(
         if (c.isPlaying) c.pause() else c.play()
     }
 
+    /** Jump to the next unfinished episode of the current podcast (the same
+     *  auto-advance onEnded uses, minus the finished mark). */
+    fun skipToNext() {
+        val a = app.applicationContext as App
+        val key = currentKey ?: return
+        val sub = a.subs.bySlug(key.first) ?: return
+        val snapshot = a.feeds.get(key.first) ?: return
+        val idx = snapshot.episodes.indexOfFirst { it.guid == key.second }
+        if (idx < 0) return
+        for (next in snapshot.episodes.subList(idx + 1, snapshot.episodes.size)) {
+            val st = a.episodes.get(key.first, next.guid)
+            if (st?.finished == true) continue
+            saveCurrent(finished = false)
+            if (a.downloadManager.fileFor(sub, next) == null) {
+                a.downloadManager.enqueue(sub, next)
+            }
+            play(sub, next)
+            return
+        }
+    }
+
     // --- persistence -----------------------------------------------------
 
     private fun startTicker() {
@@ -242,7 +266,8 @@ class PlayerConnection(
             title = item.mediaMetadata.title?.toString() ?: parts[1],
             podcast = item.mediaMetadata.artist?.toString() ?: parts[0],
             isPlaying = c.isPlaying,
-            durationMs = c.duration.takeIf { it > 0 } ?: 0L
+            durationMs = c.duration.takeIf { it > 0 } ?: 0L,
+            coverUrl = (app.applicationContext as? App)?.feeds?.get(parts[0])?.coverUrl
         )
     }
 

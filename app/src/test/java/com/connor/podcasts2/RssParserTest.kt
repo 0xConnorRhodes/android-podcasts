@@ -15,7 +15,7 @@ class RssParserTest {
 
     private val feed = """
         <?xml version="1.0" encoding="UTF-8"?>
-        <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+        <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/">
         <channel>
           <title>Test Show</title>
           <itunes:image href="https://example.com/cover.jpg"/>
@@ -24,6 +24,8 @@ class RssParserTest {
             <guid isPermaLink="false">ep-1</guid>
             <pubDate>Tue, 15 Jul 2025 10:00:00 GMT</pubDate>
             <itunes:duration>1:02:05</itunes:duration>
+            <description>short teaser</description>
+            <content:encoded><![CDATA[<h2>Full show notes</h2>with links]]></content:encoded>
             <enclosure url="https://example.com/ep1.mp3" type="audio/mpeg" length="12345678"/>
           </item>
           <item>
@@ -59,6 +61,8 @@ class RssParserTest {
         assertEquals(12345678L, ep1.sizeBytes)
         assertEquals("audio/mpeg", ep1.enclosureType)
         assertNotNull(ep1.pubDate)
+        // content:encoded wins over the teaser description
+        assertEquals("<h2>Full show notes</h2>with links", ep1.description)
 
         val ep4 = snapshot.episodes[2]
         assertEquals("https://example.com/ep4.mp3", ep4.guid)
@@ -83,5 +87,23 @@ class RssParserTest {
         val snapshot = RssParser.parse("<rss><channel></channel></rss>".reader())
         assertEquals("", snapshot.title)
         assertEquals(0, snapshot.episodes.size)
+    }
+
+    @Test
+    fun showNotesFallsBackToDescription() {
+        val feed = """
+            <rss version="2.0">
+            <channel><title>S</title>
+            <item>
+              <title>E</title>
+              <guid>e1</guid>
+              <description>plain notes</description>
+              <enclosure url="https://example.com/e.mp3"/>
+            </item>
+            </channel>
+            </rss>
+        """.trimIndent()
+        val snapshot = RssParser.parse(feed.reader())
+        assertEquals("plain notes", snapshot.episodes[0].description)
     }
 }

@@ -1,22 +1,32 @@
 package com.connor.podcasts2.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -24,6 +34,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -44,6 +55,11 @@ import com.connor.podcasts2.data.FeedSnapshot
 import com.connor.podcasts2.data.Subscription
 import kotlinx.coroutines.launch
 
+/**
+ * Subscription list, following AntennaPod's subscriptions screen: a text
+ * list or a 3-column cover-art grid, switchable from the top bar (with a
+ * "show titles" option for the grid), unplayed counts on both.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -55,17 +71,70 @@ fun HomeScreen(
     val subs by app.subs.subs.collectAsState()
     val states by app.episodes.states.collectAsState()
     val downloads by app.downloads.records.collectAsState()
+    val gridView by app.settings.gridView.collectAsState()
+    val gridShowTitles by app.settings.gridShowTitles.collectAsState()
     val refreshing = remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var showAdd by remember { mutableStateOf(false) }
+    var showViewMenu by remember { mutableStateOf(false) }
 
     val live = subs.filter { !it.deleted }
 
+    fun unplayedFor(sub: Subscription, snapshot: FeedSnapshot?): Int =
+        snapshot?.episodes?.count { ep ->
+            states["${sub.slug}\t${ep.guid}"]?.finished != true
+        } ?: 0
+
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("Podcasts") },
                 actions = {
+                    // AntennaPod's view options live in a top-bar menu.
+                    IconButton(onClick = { showViewMenu = true }) {
+                        Icon(
+                            if (gridView) Icons.Filled.Apps else Icons.Filled.ViewList,
+                            contentDescription = "Change view"
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showViewMenu,
+                        onDismissRequest = { showViewMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("List view") },
+                            trailingIcon = {
+                                if (!gridView) Icon(Icons.Filled.Check, contentDescription = null)
+                            },
+                            onClick = {
+                                app.settings.setGridView(false)
+                                showViewMenu = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Grid view") },
+                            trailingIcon = {
+                                if (gridView) Icon(Icons.Filled.Check, contentDescription = null)
+                            },
+                            onClick = {
+                                app.settings.setGridView(true)
+                                showViewMenu = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Show titles") },
+                            enabled = gridView,
+                            trailingIcon = {
+                                if (gridView && gridShowTitles) {
+                                    Icon(Icons.Filled.Check, contentDescription = null)
+                                }
+                            },
+                            onClick = {
+                                app.settings.setGridShowTitles(!gridShowTitles)
+                            }
+                        )
+                    }
                     IconButton(onClick = { showAdd = true }) {
                         Icon(Icons.Filled.Add, contentDescription = "Add feed")
                     }
@@ -74,7 +143,8 @@ fun HomeScreen(
                     }
                 }
             )
-        }
+        },
+        bottomBar = { NowPlayingBar(onOpenPlayer) }
     ) { padding ->
         PullToRefreshBox(
             isRefreshing = refreshing.value,
@@ -106,6 +176,24 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            } else if (gridView) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    items(live, key = { it.slug }) { sub ->
+                        val snapshot = remember(sub.slug) { app.feeds.get(sub.slug) }
+                        GridCell(
+                            sub = sub,
+                            snapshot = snapshot,
+                            unplayed = unplayedFor(sub, snapshot),
+                            showTitle = gridShowTitles,
+                            onClick = { onOpenPodcast(sub.slug) }
+                        )
+                    }
+                }
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(live, key = { it.slug }) { sub ->
@@ -113,9 +201,7 @@ fun HomeScreen(
                         SubscriptionRow(
                             sub = sub,
                             snapshot = snapshot,
-                            unplayed = snapshot?.episodes?.count { ep ->
-                                states["${sub.slug}\t${ep.guid}"]?.finished != true
-                            } ?: 0,
+                            unplayed = unplayedFor(sub, snapshot),
                             hasActiveDownload = downloads.values.any {
                                 it.slug == sub.slug && (it.state == com.connor.podcasts2.data.DownloadState.QUEUED
                                     || it.state == com.connor.podcasts2.data.DownloadState.RUNNING)
@@ -136,8 +222,60 @@ fun HomeScreen(
             }
         )
     }
+}
 
-    NowPlayingBar(onOpenPlayer)
+/** AntennaPod grid tile: square cover art with an unplayed-count badge and
+ *  an optional title underneath. */
+@Composable
+private fun GridCell(
+    sub: Subscription,
+    snapshot: FeedSnapshot?,
+    unplayed: Int,
+    showTitle: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Box {
+            PodcastArtwork(
+                coverUrl = snapshot?.coverUrl,
+                title = sub.title,
+                contentDescription = sub.title,
+                cornerRadius = 10.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+            )
+            if (unplayed > 0) {
+                Surface(
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        unplayed.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+        if (showTitle) {
+            Text(
+                sub.title,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -148,35 +286,45 @@ private fun SubscriptionRow(
     hasActiveDownload: Boolean,
     onClick: () -> Unit
 ) {
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        PodcastArtwork(
+            coverUrl = snapshot?.coverUrl,
+            title = sub.title,
+            contentDescription = null,
+            cornerRadius = 8.dp,
+            modifier = Modifier.size(56.dp)
+        )
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(horizontal = 14.dp)
+        ) {
             Text(
                 sub.title,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                overflow = TextOverflow.Ellipsis
             )
-            if (hasActiveDownload) {
-                Spacer(Modifier.size(12.dp))
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            val summary = buildString {
+                append(snapshot?.episodes?.size ?: 0).append(" episodes")
+                if (unplayed > 0) append(" · $unplayed unplayed")
+                if (sub.source == "yt") append(" · video channel")
             }
+            Text(
+                summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
-        val summary = buildString {
-            append(snapshot?.episodes?.size ?: 0).append(" episodes")
-            if (unplayed > 0) append(" · $unplayed unplayed")
-            if (sub.source == "yt") append(" · video channel")
+        if (hasActiveDownload) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
         }
-        Text(
-            summary,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
