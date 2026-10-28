@@ -7,6 +7,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 
@@ -23,10 +24,10 @@ class RefreshWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as App
         val only = app.settings.refreshUnmeteredOnly.value
-        if (only && !app.network.unmetered()) return Result.retry()
+        if (only && !app.network.unmetered()) return ListenableWorker.Result.retry()
         app.refreshAll()
         app.sync.pull()
-        return Result.ok()
+        return ListenableWorker.Result.ok()
     }
 
     companion object {
