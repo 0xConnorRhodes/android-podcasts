@@ -73,12 +73,17 @@ class SyncEngineTest {
             put("device", "emacs"); put("updatedAt", updatedAt)
         }
 
+    /** Crafted local state (update() would stamp nowIso; we need explicit
+     *  timestamps to drive the updatedAt/lastSync comparisons). */
+    private fun crafted(slug: String, guid: String, positionMs: Long, updatedAt: String, lastSync: String = "") =
+        EpisodeState(slug = slug, guid = guid, positionMs = positionMs,
+            durationMs = 1000, updatedAt = updatedAt, lastSync = lastSync)
+
     @Test
     fun `own push never reads as newer remote`() = runBlocking {
         // play locally, push, then pull back the exact doc we pushed
-        val state = episodes.update("s", "g1") {
-            it.copy(positionMs = 500, updatedAt = "2026-01-02T00:00:00Z")
-        }
+        episodes.adopt(crafted("s", "g1", 500, "2026-01-02T00:00:00Z"))
+        val state = episodes.get("s", "g1")!!
         val at = engine.pushEp(state)
         assertEquals("2026-01-02T00:00:00Z", at)
         backend.epDocs = listOf(remoteDoc("s", "g1", 500, "2026-01-02T00:00:00Z"))
@@ -91,10 +96,8 @@ class SyncEngineTest {
 
     @Test
     fun `genuinely newer remote wins`() = runBlocking {
-        val state = episodes.update("s", "g1") {
-            it.copy(positionMs = 100, updatedAt = "2026-01-01T00:00:00Z")
-        }
-        engine.pushEp(state) // lastSync = 2026-01-01
+        episodes.adopt(crafted("s", "g1", 100, "2026-01-01T00:00:00Z"))
+        engine.pushEp(episodes.get("s", "g1")!!) // lastSync = 2026-01-01
 
         // emacs played further, later
         backend.epDocs = listOf(remoteDoc("s", "g1", 900, "2026-01-05T00:00:00Z"))
@@ -106,10 +109,8 @@ class SyncEngineTest {
 
     @Test
     fun `stale remote loses to local`() = runBlocking {
-        val state = episodes.update("s", "g1") {
-            it.copy(positionMs = 700, updatedAt = "2026-01-05T00:00:00Z")
-        }
-        engine.pushEp(state)
+        episodes.adopt(crafted("s", "g1", 700, "2026-01-05T00:00:00Z"))
+        engine.pushEp(episodes.get("s", "g1")!!)
 
         backend.epDocs = listOf(remoteDoc("s", "g1", 200, "2026-01-02T00:00:00Z"))
         engine.pull()
