@@ -266,7 +266,10 @@ fun PlayerScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(24.dp))
 
                 // Skip silence, the app's one extra playback toggle.
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text("Skip silence", style = MaterialTheme.typography.labelLarge)
                     Switch(
                         checked = skipSilence,
