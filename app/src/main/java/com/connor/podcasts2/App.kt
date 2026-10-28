@@ -57,11 +57,17 @@ class App : Application() {
         network = NetworkMonitor(this)
         val client = podcasts2HttpClient()
         fetcher = FeedFetcher(client, network)
+        // E2E hermeticity: `adb shell settings put global podcasts2_disable_sync 1`
+        // (on the emulator) makes every sync call a no-op so fixtures can never
+        // read or write the real CouchDB. Nothing else checks this flag.
+        val e2eNoSync = runCatching {
+            android.provider.Settings.Global.getString(contentResolver, "podcasts2_disable_sync")
+        }.getOrNull() == "1"
         sync = SyncEngine(
             api = SyncApi(client),
             subs = subs,
             episodes = episodes,
-            online = { network.online.value },
+            online = { network.online.value && !e2eNoSync },
             deviceName = { settings.deviceName.value }
         )
         downloadManager = DownloadManager(this, client, downloads, fetcher)
