@@ -90,9 +90,9 @@ class PlayerConnection(
                 _controller.value = c
                 publish()
                 startTicker()
-                pendingPlay?.let { (sub, ep) ->
+                pendingPlay?.let { pair: Pair<Subscription, Episode> ->
                     pendingPlay = null
-                    play(sub, ep)
+                    play(pair.first, pair.second)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "controller connect failed", e)
@@ -103,7 +103,7 @@ class PlayerConnection(
     /** Play an episode: local file if downloaded, else stream the enclosure. */
     fun play(sub: Subscription, episode: Episode) {
         val a = app.applicationContext as App
-        val file = a.downloads.fileFor(sub, episode)
+        val file = a.downloadManager.fileFor(sub, episode)
         val uri: Uri = file?.let { Uri.fromFile(it) } ?: Uri.parse(episode.enclosureUrl)
         val state = a.episodes.get(sub.slug, episode.guid)
         val startMs = when {
@@ -193,8 +193,8 @@ class PlayerConnection(
         for (next in snapshot.episodes.subList(idx + 1, snapshot.episodes.size)) {
             val st = a.episodes.get(key.first, next.guid)
             if (st?.finished == true) continue
-            if (a.downloads.fileFor(sub, next) == null) {
-                a.downloads.enqueue(sub, next)
+            if (a.downloadManager.fileFor(sub, next) == null) {
+                a.downloadManager.enqueue(sub, next)
             }
             play(sub, next)
             return
