@@ -95,7 +95,7 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit) {
                             trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(2.dp)
+                                .height(3.dp)
                         )
                     }
                 }
