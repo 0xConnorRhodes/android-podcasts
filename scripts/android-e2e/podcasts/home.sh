@@ -43,6 +43,8 @@ trap 'kill $HTTPD_PID 2>/dev/null || true' EXIT
 adb_e reverse tcp:8123 tcp:8123
 
 PKG="${E2E_PKG:?}"
+# Fresh app state every run (the per-app AVD persists data across runs).
+adb_e shell pm clear "$PKG" >/dev/null
 e2e_launch "$PKG/.MainActivity"
 # Pre-grant POST_NOTIFICATIONS: the runtime dialog otherwise covers the UI
 # and fails every dump assertion (launched first, asked in onCreate).
