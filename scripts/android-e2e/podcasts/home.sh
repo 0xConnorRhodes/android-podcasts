@@ -22,6 +22,7 @@ PKG="${E2E_PKG:?}"
 adb_e root >/dev/null 2>&1 || true
 adb_e wait-for-device
 sleep 2
+adb_e remount >/dev/null 2>&1 || true
 adb_e shell "grep -q 'db.example.com' /etc/hosts" 2>/dev/null ||
     adb_e shell "echo '127.0.0.1 db.example.com api.example.com' >> /etc/hosts"
 
