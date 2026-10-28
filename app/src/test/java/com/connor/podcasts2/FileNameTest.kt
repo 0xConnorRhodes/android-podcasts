@@ -9,10 +9,31 @@ class FileNameTest {
     @Test
     fun `extension from url preferred`() {
         assertEquals(
-            "abc123.m4a",
+            "ep-1.m4a",
+            DownloadManager.fileNameFor(
+                Episode(guid = "ep-1", title = "t",
+                    enclosureUrl = "https://example.com/audio/ep-1.m4a?token=x")
+            )
+        )
+    }
+
+    @Test
+    fun `feeds url without extension falls back to type then mp3`() {
+        // feeds file URLs carry no extension; Content-Disposition names the
+        // real file at download time, so naming here just needs to be stable.
+        assertEquals(
+            "abc123.mp3",
             DownloadManager.fileNameFor(
                 Episode(guid = "abc123", title = "t",
                     enclosureUrl = "https://api.example.com/files/s/abc123?x=1")
+            )
+        )
+        assertEquals(
+            "abc123.m4a",
+            DownloadManager.fileNameFor(
+                Episode(guid = "abc123", title = "t",
+                    enclosureUrl = "https://api.example.com/files/s/abc123",
+                    enclosureType = "audio/mp4")
             )
         )
     }

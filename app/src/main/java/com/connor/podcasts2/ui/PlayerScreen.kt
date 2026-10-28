@@ -142,8 +142,12 @@ fun PlayerScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(28.dp))
 
-            // Speed
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Speed + silence skipping
+            val skipSilence by app.settings.skipSilence.collectAsState()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 SPEEDS.forEach { s ->
                     FilterChip(
                         selected = now?.let {
@@ -153,6 +157,11 @@ fun PlayerScreen(onBack: () -> Unit) {
                         label = { Text("${s}x") }
                     )
                 }
+                FilterChip(
+                    selected = skipSilence,
+                    onClick = { app.settings.setSkipSilence(!skipSilence) },
+                    label = { Text("Skip silence") }
+                )
             }
 
             Spacer(Modifier.height(28.dp))

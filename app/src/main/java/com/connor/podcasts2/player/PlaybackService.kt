@@ -92,6 +92,13 @@ class PlaybackService : MediaSessionService() {
         scope.launch {
             Preamp.gainDb.collect { applyGain() }
         }
+        // Silence skipping: ExoPlayer's built-in processor, toggled live.
+        player.skipSilenceEnabled = com.connor.podcasts2.App.get().settings.skipSilence.value
+        scope.launch {
+            com.connor.podcasts2.App.get().settings.skipSilence.collect {
+                player.skipSilenceEnabled = it
+            }
+        }
     }
 
     private fun attach(sessionId: Int) {

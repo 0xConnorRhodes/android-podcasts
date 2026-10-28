@@ -116,8 +116,8 @@ class DownloadManager(
     private suspend fun runDownload(sub: Subscription, episode: Episode) {
         val url = episode.enclosureUrl
         val apiKey = if (FeedFetcher.isApiUrl(url)) com.connor.podcasts2.BuildConfig.SERVER_API_KEY else null
-        val target = rootDir.resolve("${sub.slug}/${fileNameFor(episode)}")
-        val part = File(target.path + ".part")
+        var target = rootDir.resolve("${sub.slug}/${fileNameFor(episode)}")
+        val initialPart = File(target.path + ".part")
         target.parentFile?.mkdirs()
 
         var record = store.get(sub.slug, episode.guid)?.copy(state = DownloadState.RUNNING, error = null)
@@ -129,7 +129,7 @@ class DownloadManager(
             var attempts = 0
             while (true) {
                 attempts++
-                val resumeFrom = if (part.isFile) part.length() else 0
+                val resumeFrom = if (initialPart.isFile) initialPart.length() else 0
                 val builder = Request.Builder().url(url).get()
                 apiKey?.let { builder.header("x-api-key", it) }
                 if (resumeFrom > 0) builder.header("Range", "bytes=$resumeFrom-")
@@ -144,10 +144,27 @@ class DownloadManager(
                         }
                         !resp.isSuccessful && resp.code != 206 -> throw IOException("HTTP ${resp.code}")
                         else -> {
-                            val appending = resumeFrom > 0 && resp.code == 206
+                            // The server names the file (Content-Disposition,
+                            // e.g. feeds "<videoId>.m4a") — adopt its extension
+                            // when the URL didn't already give us one.
+                            resp.header("Content-Disposition")
+                                ?.let { CD_FILENAME.find(it)?.groupValues?.get(1) }
+                                ?.let { name ->
+                                    val clean = name.substringAfterLast('/').substringAfterLast('\\')
+                                    if (clean.isNotBlank() && clean != target.name &&
+                                        target.name.substringBeforeLast('.') == clean.substringBeforeLast('.')) {
+                                        val promoted = target.parentFile!!.resolve(clean)
+                                        if (!promoted.isFile) {
+                                            target = promoted
+                                            record = record.copy(fileName = "${sub.slug}/${target.name}")
+                                        }
+                                    }
+                                }
+                            val part = File(target.path + ".part")
+                            val appending = resumeFrom > 0 && resp.code == 206 && part.path == initialPart.path
                             val body = resp.body ?: throw IOException("empty body")
                             val total = if (appending) resumeFrom + (body.contentLength()) else body.contentLength()
-                            val out = java.io.RandomAccessFile(part, if (appending) "rw" else "rw").apply {
+                            val out = java.io.RandomAccessFile(part, "rw").apply {
                                 seek(if (appending) resumeFrom else 0)
                                 setLength(if (appending) resumeFrom else 0)
                             }
@@ -164,7 +181,8 @@ class DownloadManager(
                                         record.copy(
                                             state = DownloadState.RUNNING,
                                             bytes = written,
-                                            totalBytes = if (total > 0) total else 0
+                                            totalBytes = if (total > 0) total else 0,
+                                            fileName = "${sub.slug}/${target.name}"
                                         )
                                     )
                                 }
@@ -177,7 +195,7 @@ class DownloadManager(
                                         state = DownloadState.DONE,
                                         bytes = target.length(),
                                         totalBytes = target.length(),
-                                        fileName = "${sub.slug}/${fileNameFor(episode)}"
+                                        fileName = "${sub.slug}/${target.name}"
                                     )
                                 )
                                 return
@@ -201,6 +219,8 @@ class DownloadManager(
     }
 
     companion object {
+        private val CD_FILENAME = Regex("filename=\"([^\"]+)\"")
+
         /** File name for an episode: guid (sanitized) + extension from the
          *  enclosure URL or type; falls back to .mp3. */
         fun fileNameFor(episode: Episode): String {
