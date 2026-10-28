@@ -20,6 +20,10 @@ class SettingsStore(context: Context) {
     private val _refreshUnmeteredOnly = MutableStateFlow(prefs.getBoolean(KEY_UNMETERED, true))
     val refreshUnmeteredOnly: StateFlow<Boolean> = _refreshUnmeteredOnly
 
+    /** Skip silence during playback (ExoPlayer skipSilenceEnabled). */
+    private val _skipSilence = MutableStateFlow(prefs.getBoolean(KEY_SKIP_SILENCE, true))
+    val skipSilence: StateFlow<Boolean> = _skipSilence
+
     fun setDeviceName(name: String) {
         _deviceName.value = name.trim().ifEmpty { defaultDeviceName() }
         prefs.edit { putString(KEY_DEVICE, _deviceName.value) }
@@ -35,10 +39,16 @@ class SettingsStore(context: Context) {
         prefs.edit { putBoolean(KEY_UNMETERED, only) }
     }
 
+    fun setSkipSilence(skip: Boolean) {
+        _skipSilence.value = skip
+        prefs.edit { putBoolean(KEY_SKIP_SILENCE, skip) }
+    }
+
     companion object {
         private const val KEY_DEVICE = "deviceName"
         private const val KEY_GAIN = "defaultGainDb"
         private const val KEY_UNMETERED = "refreshUnmeteredOnly"
+        private const val KEY_SKIP_SILENCE = "skipSilence"
 
         fun defaultDeviceName(): String = android.os.Build.MODEL ?: "android"
     }
