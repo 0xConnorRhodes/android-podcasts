@@ -88,7 +88,8 @@ fun nowIso(): String = Instant.now().toString()
  */
 fun enclosureTransportUrl(url: String): String {
     if (!url.startsWith("http://")) return url
-    val host = Regex("^http://([^/]+)").find(url)?.groupValues?.get(1) ?: ""
+    val host = (Regex("^http://([^/]+)").find(url)?.groupValues?.get(1) ?: "")
+        .substringBefore(':')
     if (host == "127.0.0.1" || host == "localhost") return url
     return "https://" + url.removePrefix("http://")
 }
