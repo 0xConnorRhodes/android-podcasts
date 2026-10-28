@@ -27,7 +27,7 @@ class RefreshWorker(
         if (only && !app.network.unmetered()) return ListenableWorker.Result.retry()
         app.refreshAll()
         app.sync.pull()
-        return ListenableWorker.Result.ok()
+        return ListenableWorker.Result.success()
     }
 
     companion object {
