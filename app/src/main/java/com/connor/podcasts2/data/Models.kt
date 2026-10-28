@@ -78,6 +78,21 @@ fun effectiveGainDb(sub: Subscription?, defaultGainDb: Float): Float =
 
 fun nowIso(): String = Instant.now().toString()
 
+/**
+ * Transport URL for an enclosure: podcast CDNs still advertise plain-http
+ * enclosure URLs (e.g. podtrac redirect trackers), and the app's network
+ * security config blocks cleartext outside loopback — which killed every
+ * download from such feeds. Upgrade http to https; virtually every CDN
+ * (podtrac included) serves the redirect + file over https. Loopback stays
+ * http (e2e fixtures via adb reverse).
+ */
+fun enclosureTransportUrl(url: String): String {
+    if (!url.startsWith("http://")) return url
+    val host = Regex("^http://([^/]+)").find(url)?.groupValues?.get(1) ?: ""
+    if (host == "127.0.0.1" || host == "localhost") return url
+    return "https://" + url.removePrefix("http://")
+}
+
 /** Parse an ISO-ish timestamp to epoch millis, tolerating RFC-822 pubDates. */
 fun parseDateMs(raw: String?): Long? {
     raw ?: return null

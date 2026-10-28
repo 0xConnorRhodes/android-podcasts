@@ -114,7 +114,7 @@ class DownloadManager(
     }
 
     private suspend fun runDownload(sub: Subscription, episode: Episode) {
-        val url = episode.enclosureUrl
+        val url = com.connor.podcasts2.data.enclosureTransportUrl(episode.enclosureUrl)
         val apiKey = if (FeedFetcher.isApiUrl(url)) com.connor.podcasts2.BuildConfig.SERVER_API_KEY else null
         var target = rootDir.resolve("${sub.slug}/${fileNameFor(episode)}")
         val initialPart = File(target.path + ".part")

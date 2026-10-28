@@ -71,8 +71,10 @@ class FeedFetcher(
 
     /** Resolve an episode's play/download URL: same URL, plus the api key
      *  header when it points at the private api. Returns (url, apiKeyHeader). */
-    fun enclosureRequestInfo(episode: Episode): Pair<String, String?> =
-        episode.enclosureUrl to if (isApiUrl(episode.enclosureUrl)) BuildConfig.SERVER_API_KEY else null
+    fun enclosureRequestInfo(episode: Episode): Pair<String, String?> {
+        val url = com.connor.podcasts2.data.enclosureTransportUrl(episode.enclosureUrl)
+        return url to if (isApiUrl(url)) BuildConfig.SERVER_API_KEY else null
+    }
 
     /** POST /feeds/channels — register a video channel, get its feed path. */
     suspend fun addChannelFeed(url: String): Result<String> = withContext(Dispatchers.IO) {
