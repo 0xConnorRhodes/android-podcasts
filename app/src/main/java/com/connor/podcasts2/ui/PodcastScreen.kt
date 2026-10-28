@@ -223,7 +223,7 @@ fun GainPanel(
             value = value,
             onValueChange = { value = it },
             onValueChangeFinished = { onGain(value) },
-            valueRange = -25f..10f
+            valueRange = -25f..25f
         )
     }
 }

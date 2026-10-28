@@ -192,7 +192,7 @@ fun PlayerScreen(onBack: () -> Unit) {
                         app.updateSubscription(sub.copy(gainDb = value, updatedAt = nowIso()))
                         com.connor.podcasts2.player.Preamp.set(value)
                     },
-                    valueRange = -25f..10f
+                    valueRange = -25f..25f
                 )
             }
         }
