@@ -1,0 +1,251 @@
+package com.connor.podcasts2.data
+
+import android.content.Context
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Local-first stores for subscriptions, feed snapshots, episode playback
+ * state, and download records. Everything persists through one
+ * SharedPreferences-backed JSON blob per store (same pattern as
+ * movie_player's PendingSyncStore): writes are immediate, the network is a
+ * best-effort mirror layered on top by [com.connor.podcasts2.sync.SyncEngine].
+ *
+ * Subscriptions and episode states expose [StateFlow]s so Compose screens
+ * re-render on change.
+ */
+class SubsStore(context: Context) {
+    private val prefs = context.applicationContext
+        .getSharedPreferences("subs", Context.MODE_PRIVATE)
+
+    private val flow = MutableStateFlow(load())
+    val subs: StateFlow<List<Subscription>> = flow
+
+    fun live(): List<Subscription> = flow.value.filter { !it.deleted }
+
+    fun bySlug(slug: String): Subscription? = live().firstOrNull { it.slug == slug }
+
+    fun upsert(sub: Subscription) {
+        val next = (load().filter { it.slug != sub.slug } + sub)
+            .sortedBy { it.addedAt }
+        flow.value = next
+        persist(next)
+    }
+
+    fun remove(slug: String) {
+        // Tombstone (deleted=true) so the unsubscribe syncs to other devices.
+        val next = load().map { if (it.slug == slug) it.copy(deleted = true, updatedAt = nowIso()) else it }
+        flow.value = next
+        persist(next)
+    }
+
+    /** Replace from a sync pull; keeps local as the base and applies remote
+     *  last-writer-wins by updatedAt. */
+    fun mergeRemote(remote: List<Subscription>) {
+        val mine = load().associateBy { it.slug }.toMutableMap()
+        for (r in remote) {
+            if (r.slug.isBlank() || r.feedUrl.isBlank()) continue
+            val local = mine[r.slug]
+            if (local == null || r.updatedAt > local.updatedAt) mine[r.slug] = r
+        }
+        val next = mine.values.sortedBy { it.addedAt }
+        flow.value = next
+        persist(next)
+    }
+
+    private fun load(): List<Subscription> {
+        val raw = prefs.getString(KEY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList { for (i in 0 until arr.length()) add(subFromJson(arr.getJSONObject(i))) }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persist(subs: List<Subscription>) {
+        prefs.edit { putString(KEY, JSONArray().apply { subs.forEach { put(it.toJson()) } }.toString()) }
+    }
+
+    companion object {
+        private const val KEY = "subs"
+    }
+}
+
+class EpisodeStore(context: Context) {
+    private val prefs = context.applicationContext
+        .getSharedPreferences("episodes", Context.MODE_PRIVATE)
+
+    private val flow = MutableStateFlow(load())
+    val states: StateFlow<Map<String, EpisodeState>> = flow
+
+    fun key(slug: String, guid: String) = "$slug\t$guid"
+
+    fun get(slug: String, guid: String): EpisodeState? = flow.value[key(slug, guid)]
+
+    fun all(): Collection<EpisodeState> = flow.value.values
+
+    fun update(slug: String, guid: String, mutate: (EpisodeState) -> EpisodeState): EpisodeState {
+        val current = get(slug, guid) ?: EpisodeState(slug = slug, guid = guid)
+        val next = mutate(current).copy(updatedAt = nowIso())
+        val map = flow.value.toMutableMap()
+        map[key(slug, guid)] = next
+        flow.value = map
+        persist(map)
+        return next
+    }
+
+    fun setLastSync(slug: String, guid: String, serverUpdatedAt: String) {
+        val current = get(slug, guid) ?: return
+        val map = flow.value.toMutableMap()
+        map[key(slug, guid)] = current.copy(lastSync = serverUpdatedAt)
+        flow.value = map
+        persist(map)
+    }
+
+    fun setAllLastSync(entries: List<Triple<String, String, String>>) {
+        if (entries.isEmpty()) return
+        val map = flow.value.toMutableMap()
+        for ((slug, guid, at) in entries) {
+            val k = key(slug, guid)
+            map[k]?.let { map[k] = it.copy(lastSync = at) }
+        }
+        flow.value = map
+        persist(map)
+    }
+
+    /** Adopt a remote state (another device played further). */
+    fun adopt(state: EpisodeState) {
+        val map = flow.value.toMutableMap()
+        map[key(state.slug, state.guid)] = state
+        flow.value = map
+        persist(map)
+    }
+
+    private fun load(): Map<String, EpisodeState> {
+        val raw = prefs.getString(KEY, null) ?: return emptyMap()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildMap {
+                for (i in 0 until arr.length()) {
+                    val s = episodeStateFromJson(arr.getJSONObject(i))
+                    put(key(s.slug, s.guid), s)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persist(map: Map<String, EpisodeState>) {
+        prefs.edit {
+            putString(KEY, JSONArray().apply { map.values.forEach { put(it.toJson()) } }.toString())
+        }
+    }
+
+    companion object {
+        private const val KEY = "states"
+    }
+}
+
+/** Parsed feeds cached to filesDir so the episode list renders offline. */
+class FeedCache(context: Context) {
+    private val dir = context.applicationContext.filesDir.resolve("feeds").apply { mkdirs() }
+    private val mem = java.util.concurrent.ConcurrentHashMap<String, FeedSnapshot>()
+
+    fun get(slug: String): FeedSnapshot? = mem[slug] ?: runCatching {
+        val f = dir.resolve("$slug.json")
+        if (f.isFile) feedFromJson(JSONObject(f.readText())).also { mem[slug] = it } else null
+    }.getOrNull()
+
+    fun put(slug: String, snapshot: FeedSnapshot) {
+        mem[slug] = snapshot
+        runCatching {
+            val tmp = dir.resolve("$slug.json.tmp")
+            tmp.writeText(snapshot.toJson().toString())
+            tmp.renameTo(dir.resolve("$slug.json"))
+        }
+    }
+}
+
+enum class DownloadState { QUEUED, RUNNING, PAUSED, DONE, FAILED }
+
+data class DownloadRecord(
+    val slug: String,
+    val guid: String,
+    val state: DownloadState = DownloadState.QUEUED,
+    val bytes: Long = 0,
+    val totalBytes: Long = 0,
+    /** Relative file name under the Podcasts dir, e.g. "slug/guid.m4a". */
+    val fileName: String = "",
+    val error: String? = null,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+class DownloadStore(context: Context) {
+    private val prefs = context.applicationContext
+        .getSharedPreferences("downloads", Context.MODE_PRIVATE)
+
+    private val flow = MutableStateFlow(load())
+    val records: StateFlow<Map<String, DownloadRecord>> = flow
+
+    fun key(slug: String, guid: String) = "$slug\t$guid"
+
+    fun get(slug: String, guid: String): DownloadRecord? = flow.value[key(slug, guid)]
+
+    fun upsert(record: DownloadRecord) {
+        val map = flow.value.toMutableMap()
+        map[key(record.slug, record.guid)] = record
+        flow.value = map
+        persist(map)
+    }
+
+    fun remove(slug: String, guid: String) {
+        val map = flow.value.toMutableMap()
+        if (map.remove(key(slug, guid)) != null) {
+            flow.value = map
+            persist(map)
+        }
+    }
+
+    private fun load(): Map<String, DownloadRecord> {
+        val raw = prefs.getString(KEY, null) ?: return emptyMap()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildMap {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val rec = DownloadRecord(
+                        slug = o.optString("slug"),
+                        guid = o.optString("guid"),
+                        state = runCatching { DownloadState.valueOf(o.optString("state")) }
+                            .getOrDefault(DownloadState.QUEUED),
+                        bytes = o.optLong("bytes"),
+                        totalBytes = o.optLong("totalBytes"),
+                        fileName = o.optString("fileName"),
+                        error = if (o.isNull("error")) null else o.optString("error"),
+                        updatedAtMs = o.optLong("updatedAtMs")
+                    )
+                    put(key(rec.slug, rec.guid), rec)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persist(map: Map<String, DownloadRecord>) {
+        val arr = JSONArray()
+        map.values.forEach { r ->
+            arr.put(JSONObject().apply {
+                put("slug", r.slug); put("guid", r.guid); put("state", r.state.name)
+                put("bytes", r.bytes); put("totalBytes", r.totalBytes)
+                put("fileName", r.fileName)
+                put("error", r.error ?: JSONObject.NULL)
+                put("updatedAtMs", r.updatedAtMs)
+            })
+        }
+        prefs.edit { putString(KEY, arr.toString()) }
+    }
+
+    companion object {
+        private const val KEY = "downloads"
+    }
+}

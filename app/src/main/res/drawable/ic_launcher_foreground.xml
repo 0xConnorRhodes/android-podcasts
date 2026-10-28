@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Apple Podcasts–style person + broadcast rings, in the adaptive safe zone. -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M45.50,77.28 A26.20,26.20 0 1 1 62.50,77.28"
+        android:strokeWidth="5.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M45.50,66.99 A16.80,16.80 0 1 1 62.50,66.99"
+        android:strokeWidth="5.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M47.20,52.50 a6.80,6.80 0 1 0 13.60,0 a6.80,6.80 0 1 0 -13.60,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M49.30,84.00 L49.30,66.20 A4.70,4.70 0 0 1 58.70,66.20 L58.70,84.00 Z" />
+</vector>

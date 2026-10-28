@@ -1,0 +1,141 @@
+package com.connor.podcasts2
+
+import android.app.Application
+import com.connor.podcasts2.data.DownloadStore
+import com.connor.podcasts2.data.EpisodeStore
+import com.connor.podcasts2.data.FeedCache
+import com.connor.podcasts2.data.SubsStore
+import com.connor.podcasts2.data.Subscription
+import com.connor.podcasts2.data.slugFromFeedUrl
+import com.connor.podcasts2.data.nowIso
+import com.connor.podcasts2.download.DownloadManager
+import com.connor.podcasts2.net.FeedFetcher
+import com.connor.podcasts2.net.NetworkMonitor
+import com.connor.podcasts2.net.SyncApi
+import com.connor.podcasts2.net.podcasts2HttpClient
+import com.connor.podcasts2.player.PlayerConnection
+import com.connor.podcasts2.sync.SyncEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class App : Application() {
+    /** Scope for background work that outlives a screen. */
+    val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    lateinit var settings: com.connor.podcasts2.data.SettingsStore
+        private set
+    lateinit var subs: SubsStore
+        private set
+    lateinit var episodes: EpisodeStore
+        private set
+    lateinit var feeds: FeedCache
+        private set
+    lateinit var downloads: DownloadStore
+        private set
+    lateinit var network: NetworkMonitor
+        private set
+    lateinit var fetcher: FeedFetcher
+        private set
+    lateinit var sync: SyncEngine
+        private set
+    lateinit var downloadManager: DownloadManager
+        private set
+    lateinit var player: PlayerConnection
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+
+        settings = com.connor.podcasts2.data.SettingsStore(this)
+        subs = SubsStore(this)
+        episodes = EpisodeStore(this)
+        feeds = FeedCache(this)
+        downloads = DownloadStore(this)
+        network = NetworkMonitor(this)
+        val client = podcasts2HttpClient()
+        fetcher = FeedFetcher(client, network)
+        sync = SyncEngine(
+            api = SyncApi(client),
+            subs = subs,
+            episodes = episodes,
+            online = { network.online.value },
+            deviceName = { settings.deviceName.value }
+        )
+        downloadManager = DownloadManager(this, client, downloads, fetcher)
+        player = PlayerConnection(this, sync)
+        player.connect()
+
+        applicationScope.launch {
+            sync.pull()
+            sync.flushSubs()
+            sync.flushOutdated()
+        }
+    }
+
+    /** Add a subscription: local write + best-effort push. */
+    fun addSubscription(feedUrl: String, title: String, source: String): Subscription {
+        val sub = Subscription(
+            slug = slugFromFeedUrl(feedUrl),
+            title = title.ifBlank { feedUrl },
+            feedUrl = feedUrl,
+            source = source,
+            addedAt = nowIso(),
+            updatedAt = nowIso()
+        )
+        subs.upsert(sub)
+        applicationScope.launch { sync.pushSub(sub) }
+        applicationScope.launch { refreshSubscription(sub) }
+        return sub
+    }
+
+    /** Update a subscription (gain, auto-download, title). */
+    fun updateSubscription(sub: Subscription) {
+        val next = sub.copy(updatedAt = nowIso())
+        subs.upsert(next)
+        applicationScope.launch { sync.pushSub(next) }
+    }
+
+    fun unsubscribe(slug: String) {
+        val sub = subs.bySlug(slug)
+        subs.remove(slug)
+        sub?.let { applicationScope.launch { sync.pushSub(it.copy(deleted = true, updatedAt = nowIso())) } }
+    }
+
+    /** Fetch a feed, cache it, auto-download when enabled. Returns the
+     *  snapshot or null on failure. */
+    suspend fun refreshSubscription(sub: Subscription) = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val snapshot = fetcher.fetch(sub.feedUrl) ?: return@withContext null
+        feeds.put(sub.slug, snapshot)
+        if (sub.autoDownload && (network.unmetered() || !settings.refreshUnmeteredOnly.value)) {
+            for (ep in snapshot.episodes) {
+                val state = episodes.get(sub.slug, ep.guid)
+                if (state?.finished == true) continue
+                if (downloadManager.fileFor(sub, ep) == null) {
+                    val rec = downloads.get(sub.slug, ep.guid)
+                    if (rec == null || rec.state == com.connor.podcasts2.data.DownloadState.FAILED) {
+                        downloadManager.enqueue(sub, ep)
+                        break // one new episode at a time; next refresh catches up
+                    }
+                }
+            }
+        }
+        snapshot
+    }
+
+    /** Refresh every live subscription (manual pull-to-refresh). */
+    suspend fun refreshAll(): Int {
+        var ok = 0
+        for (sub in subs.live()) {
+            if (refreshSubscription(sub) != null) ok++
+        }
+        return ok
+    }
+
+    companion object {
+        private lateinit var instance: App
+        fun get(): App = instance
+    }
+}

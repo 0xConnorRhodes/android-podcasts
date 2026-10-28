@@ -1,0 +1,169 @@
+package com.connor.podcasts2.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+
+/** A subscribed podcast feed. Mirrors the CouchDB `sub:<slug>` doc. */
+data class Subscription(
+    val slug: String,
+    val title: String,
+    val feedUrl: String,
+    /** "rss" = public feed; "yt" = private api /feeds feed (video channel). */
+    val source: String = "rss",
+    val autoDownload: Boolean = false,
+    /** Per-podcast preamp override in dB (null = follow the global default). */
+    val gainDb: Float? = null,
+    val addedAt: String = Instant.now().toString(),
+    val updatedAt: String = Instant.now().toString(),
+    /** Tombstone for cross-device unsubscribe sync. */
+    val deleted: Boolean = false
+)
+
+/** One feed item, as parsed from RSS. */
+data class Episode(
+    val guid: String,
+    val title: String,
+    val pubDate: String? = null,
+    val durationSec: Long? = null,
+    val enclosureUrl: String,
+    val enclosureType: String? = null,
+    val sizeBytes: Long? = null
+)
+
+/** Parsed feed snapshot cached on disk per slug. */
+data class FeedSnapshot(
+    val title: String,
+    val coverUrl: String? = null,
+    val episodes: List<Episode>,
+    val fetchedAtMs: Long = System.currentTimeMillis()
+)
+
+/** Local playback state for one episode (slug+guid). Authoritative: network
+ *  sync is a best-effort mirror (see sync/SyncEngine). */
+data class EpisodeState(
+    val slug: String,
+    val guid: String,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val speed: Float = 1f,
+    val finished: Boolean = false,
+    /** ISO timestamp of the last local write to this state. */
+    val updatedAt: String = "",
+    /** Server `updatedAt` at the last successful push OR pull — the reconcile
+     *  guard. Own pushes update it, so they never read as "newer remote". */
+    val lastSync: String = ""
+)
+
+/** Stable per-subscription id from a feed URL. For /feeds feeds this is the
+ *  channel slug from the path; for public feeds it is host + first path
+ *  segment, which is unique in practice and readable in sync docs. */
+fun slugFromFeedUrl(url: String): String {
+    val host = Regex("//([^/]+)/").find("$url/")?.groupValues?.get(1) ?: "feed"
+    val feeds = Regex("/feeds/([^./]+)\\.xml").find(url)
+    if (feeds != null) return feeds.groupValues[1]
+    val firstSeg = Regex("//[^/]+/([^./]+)").find(url)?.groupValues?.get(1) ?: ""
+    val raw = if (firstSeg.isBlank()) host else "$host-$firstSeg"
+    return raw.lowercase().replace(Regex("[^a-z0-9_-]+"), "_").trim('_').take(64)
+}
+
+/** Effective preamp gain in dB for a subscription: per-podcast override or
+ *  the global default. */
+fun effectiveGainDb(sub: Subscription?, defaultGainDb: Float): Float =
+    sub?.gainDb ?: defaultGainDb
+
+fun nowIso(): String = Instant.now().toString()
+
+/** Parse an ISO-ish timestamp to epoch millis, tolerating RFC-822 pubDates. */
+fun parseDateMs(raw: String?): Long? {
+    raw ?: return null
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    try {
+        return OffsetDateTime.parse(trimmed).toInstant().toEpochMilli()
+    } catch (_: DateTimeParseException) {
+    }
+    return try {
+        DateTimeFormatter.RFC_1123_DATE_TIME.parse(trimmed, OffsetDateTime::from)
+            .toInstant().toEpochMilli()
+    } catch (_: DateTimeParseException) {
+        null
+    }
+}
+
+// --- JSON codecs (org.json keeps the app dependency-light) ------------------
+
+fun Subscription.toJson(): JSONObject = JSONObject().apply {
+    put("type", "sub"); put("slug", slug); put("title", title); put("feedUrl", feedUrl)
+    put("source", source); put("autoDownload", autoDownload)
+    if (gainDb != null) put("gainDb", gainDb.toDouble())
+    put("addedAt", addedAt); put("updatedAt", updatedAt); put("deleted", deleted)
+}
+
+fun subFromJson(o: JSONObject): Subscription = Subscription(
+    slug = o.optString("slug"),
+    title = o.optString("title", o.optString("slug")),
+    feedUrl = o.optString("feedUrl"),
+    source = o.optString("source", "rss"),
+    autoDownload = o.optBoolean("autoDownload", false),
+    gainDb = if (o.has("gainDb") && !o.isNull("gainDb")) o.optDouble("gainDb").toFloat() else null,
+    addedAt = o.optString("addedAt", ""),
+    updatedAt = o.optString("updatedAt", ""),
+    deleted = o.optBoolean("deleted", false)
+)
+
+fun Episode.toJson(): JSONObject = JSONObject().apply {
+    put("guid", guid); put("title", title)
+    if (pubDate != null) put("pubDate", pubDate)
+    if (durationSec != null) put("durationSec", durationSec)
+    put("enclosureUrl", enclosureUrl)
+    if (enclosureType != null) put("enclosureType", enclosureType)
+    if (sizeBytes != null) put("sizeBytes", sizeBytes)
+}
+
+fun episodeFromJson(o: JSONObject): Episode = Episode(
+    guid = o.optString("guid"),
+    title = o.optString("title", o.optString("guid")),
+    pubDate = if (o.has("pubDate") && !o.isNull("pubDate")) o.optString("pubDate") else null,
+    durationSec = if (o.has("durationSec") && !o.isNull("durationSec")) o.optLong("durationSec") else null,
+    enclosureUrl = o.optString("enclosureUrl"),
+    enclosureType = if (o.has("enclosureType") && !o.isNull("enclosureType")) o.optString("enclosureType") else null,
+    sizeBytes = if (o.has("sizeBytes") && !o.isNull("sizeBytes")) o.optLong("sizeBytes") else null
+)
+
+fun FeedSnapshot.toJson(): JSONObject = JSONObject().apply {
+    put("title", title)
+    if (coverUrl != null) put("coverUrl", coverUrl)
+    put("fetchedAtMs", fetchedAtMs)
+    put("episodes", JSONArray().apply { episodes.forEach { put(it.toJson()) } })
+}
+
+fun feedFromJson(o: JSONObject): FeedSnapshot = FeedSnapshot(
+    title = o.optString("title"),
+    coverUrl = if (o.has("coverUrl") && !o.isNull("coverUrl")) o.optString("coverUrl") else null,
+    episodes = buildList {
+        val arr = o.optJSONArray("episodes") ?: JSONArray()
+        for (i in 0 until arr.length()) add(episodeFromJson(arr.getJSONObject(i)))
+    },
+    fetchedAtMs = o.optLong("fetchedAtMs", System.currentTimeMillis())
+)
+
+fun EpisodeState.toJson(): JSONObject = JSONObject().apply {
+    put("slug", slug); put("guid", guid); put("positionMs", positionMs)
+    put("durationMs", durationMs); put("speed", speed.toDouble())
+    put("finished", finished); put("updatedAt", updatedAt); put("lastSync", lastSync)
+}
+
+fun episodeStateFromJson(o: JSONObject): EpisodeState = EpisodeState(
+    slug = o.optString("slug"),
+    guid = o.optString("guid"),
+    positionMs = o.optLong("positionMs"),
+    durationMs = o.optLong("durationMs"),
+    speed = o.optDouble("speed", 1.0).toFloat(),
+    finished = o.optBoolean("finished", false),
+    updatedAt = o.optString("updatedAt", ""),
+    lastSync = o.optString("lastSync", "")
+)

@@ -1,0 +1,156 @@
+package com.connor.podcasts2
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.connor.podcasts2.data.EpisodeState
+import com.connor.podcasts2.data.EpisodeStore
+import com.connor.podcasts2.data.Subscription
+import com.connor.podcasts2.data.nowIso
+import com.connor.podcasts2.sync.SyncEngine
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The reconcile guard: own pushes must never read as "newer remote" (the v1
+ * podcast_player data-loss bug), genuinely-newer remote states win, stale
+ * remotes lose, and local offline progress flushes.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SyncEngineTest {
+
+    private class FakeBackend(vararg pairs: JSONObject) : com.connor.podcasts2.net.SyncBackend {
+        var epDocs: List<JSONObject> = pairs.toList()
+        var subDocs: List<JSONObject> = emptyList()
+        var pushedEp: MutableList<EpisodeState> = mutableListOf()
+        var pushedSub: MutableList<Subscription> = mutableListOf()
+        var failPuts = false
+
+        override suspend fun allDocs() = subDocs to epDocs
+        override suspend fun putSub(sub: Subscription, device: String): String? {
+            if (failPuts) return null
+            pushedSub.add(sub); return sub.updatedAt
+        }
+
+        override suspend fun putEp(state: EpisodeState, device: String): String? {
+            if (failPuts) return null
+            pushedEp.add(state); return state.updatedAt
+        }
+    }
+
+    private lateinit var episodes: EpisodeStore
+    private lateinit var engine: SyncEngine
+    private lateinit var backend: FakeBackend
+
+    @Before
+    fun setup() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        episodes = EpisodeStore(context)
+        backend = FakeBackend()
+        engine = SyncEngine(
+            api = backend,
+            subs = com.connor.podcasts2.data.SubsStore(context),
+            episodes = episodes,
+            online = { true },
+            deviceName = { "test" }
+        )
+    }
+
+    private fun remoteDoc(slug: String, guid: String, positionMs: Long, updatedAt: String) =
+        JSONObject().apply {
+            put("_id", "ep:${slug}_$guid")
+            put("type", "ep"); put("slug", slug); put("guid", guid)
+            put("positionMs", positionMs); put("durationMs", 1000)
+            put("speed", 1.0); put("finished", false)
+            put("device", "emacs"); put("updatedAt", updatedAt)
+        }
+
+    @Test
+    fun `own push never reads as newer remote`() = runBlocking {
+        // play locally, push, then pull back the exact doc we pushed
+        val state = episodes.update("s", "g1") {
+            it.copy(positionMs = 500, updatedAt = "2026-01-02T00:00:00Z")
+        }
+        val at = engine.pushEp(state)
+        assertEquals("2026-01-02T00:00:00Z", at)
+        backend.epDocs = listOf(remoteDoc("s", "g1", 500, "2026-01-02T00:00:00Z"))
+
+        engine.pull()
+
+        // position must NOT be rewound — remote was our own push
+        assertEquals(500, episodes.get("s", "g1")!!.positionMs)
+    }
+
+    @Test
+    fun `genuinely newer remote wins`() = runBlocking {
+        val state = episodes.update("s", "g1") {
+            it.copy(positionMs = 100, updatedAt = "2026-01-01T00:00:00Z")
+        }
+        engine.pushEp(state) // lastSync = 2026-01-01
+
+        // emacs played further, later
+        backend.epDocs = listOf(remoteDoc("s", "g1", 900, "2026-01-05T00:00:00Z"))
+        engine.pull()
+
+        assertEquals(900, episodes.get("s", "g1")!!.positionMs)
+        assertEquals("2026-01-05T00:00:00Z", episodes.get("s", "g1")!!.lastSync)
+    }
+
+    @Test
+    fun `stale remote loses to local`() = runBlocking {
+        val state = episodes.update("s", "g1") {
+            it.copy(positionMs = 700, updatedAt = "2026-01-05T00:00:00Z")
+        }
+        engine.pushEp(state)
+
+        backend.epDocs = listOf(remoteDoc("s", "g1", 200, "2026-01-02T00:00:00Z"))
+        engine.pull()
+
+        assertEquals(700, episodes.get("s", "g1")!!.positionMs)
+    }
+
+    @Test
+    fun `remote only seen here is adopted`() = runBlocking {
+        backend.epDocs = listOf(remoteDoc("s", "new", 12345, "2026-01-03T00:00:00Z"))
+        engine.pull()
+        val adopted = episodes.get("s", "new")!!
+        assertEquals(12345, adopted.positionMs)
+        assertEquals("2026-01-03T00:00:00Z", adopted.lastSync)
+    }
+
+    @Test
+    fun `offline progress flushes`() = runBlocking {
+        episodes.update("s", "g1") {
+            it.copy(positionMs = 42, updatedAt = "2026-01-04T00:00:00Z")
+        }
+        engine.flushOutdated()
+        assertEquals(1, backend.pushedEp.size)
+        assertEquals(42, backend.pushedEp[0].positionMs)
+
+        // after a successful flush the state is no longer dirty
+        backend.pushedEp.clear()
+        engine.flushOutdated()
+        assertTrue(backend.pushedEp.isEmpty())
+    }
+
+    @Test
+    fun `failed push keeps state dirty`() = runBlocking {
+        episodes.update("s", "g1") {
+            it.copy(positionMs = 42, updatedAt = "2026-01-04T00:00:00Z")
+        }
+        backend.failPuts = true
+        engine.flushOutdated()
+        backend.failPuts = false
+        engine.flushOutdated()
+        assertEquals(1, backend.pushedEp.size)
+        assertFalse(episodes.get("s", "g1")!!.lastSync.isEmpty())
+    }
+}
