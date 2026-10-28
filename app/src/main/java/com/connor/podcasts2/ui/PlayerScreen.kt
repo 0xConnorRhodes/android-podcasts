@@ -126,14 +126,16 @@ fun PlayerScreen(onBack: () -> Unit) {
                         ShowNotesText(episode?.description)
                     }
                 } else {
+                    // aspectRatio alone: within the weight-allocated pane the
+                    // square fits the SMALLER dimension, so unfolded/foldable
+                    // screens (near-square windows) can't balloon it to the
+                    // full window width. Box centers it.
                     PodcastArtwork(
                         coverUrl = now.coverUrl,
                         title = now.podcast,
                         contentDescription = "Cover art",
                         cornerRadius = 16.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
+                        modifier = Modifier.aspectRatio(1f)
                     )
                 }
             }
