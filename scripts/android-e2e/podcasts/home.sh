@@ -8,10 +8,22 @@
 #   3. the episode list renders from the parsed feed
 #
 # Fixture: a static RSS file served over the emulator's loopback via
-# `adb reverse` (python3 http.server on the host).
+# `adb reverse` (python3 http.server on the host). Hermetic: the sync/api
+# hosts are blocked (adb root + /etc/hosts) so the fixture can never read
+# or write the real CouchDB — adb root restarts adbd, which clears reverse
+# rules, so root comes FIRST, before the reverse setup.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 note() { echo "scenario: $*" >&2; }
+
+PKG="${E2E_PKG:?}"
+
+# Hermetic: block sync/api hosts (google_apis images allow adb root).
+adb_e root >/dev/null 2>&1 || true
+adb_e wait-for-device
+sleep 2
+adb_e shell "grep -q 'db.example.com' /etc/hosts" 2>/dev/null ||
+    adb_e shell "echo '127.0.0.1 db.example.com api.example.com' >> /etc/hosts"
 
 FIXTURE_DIR="$(mktemp -d)"
 cat > "$FIXTURE_DIR/feed.xml" <<'XML'
@@ -41,14 +53,6 @@ python3 -m http.server 8123 --directory "$FIXTURE_DIR" >/dev/null 2>&1 &
 HTTPD_PID=$!
 trap 'kill $HTTPD_PID 2>/dev/null || true' EXIT
 adb_e reverse tcp:8123 tcp:8123
-
-PKG="${E2E_PKG:?}"
-# Hermetic run: block the sync/api hosts so the fixture never reads or
-# writes the real CouchDB (google_apis images allow adb root). The app is
-# offline-tolerant; the local feed fixture still works via adb reverse.
-adb_e root >/dev/null 2>&1 || true
-adb_e wait-for-device
-adb_e shell "echo '127.0.0.1 db.example.com api.example.com' >> /etc/hosts" 2>/dev/null || true
 
 # Fresh app state every run (the per-app AVD persists data across runs).
 adb_e shell pm clear "$PKG" >/dev/null
