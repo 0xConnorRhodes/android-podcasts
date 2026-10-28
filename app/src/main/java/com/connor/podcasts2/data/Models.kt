@@ -31,7 +31,10 @@ data class Episode(
     val durationSec: Long? = null,
     val enclosureUrl: String,
     val enclosureType: String? = null,
-    val sizeBytes: Long? = null
+    val sizeBytes: Long? = null,
+    /** Show notes: content:encoded, else itunes:summary, else description.
+     *  May contain HTML; display through [android.text.Html]. */
+    val description: String? = null
 )
 
 /** Parsed feed snapshot cached on disk per slug. */
@@ -139,6 +142,7 @@ fun Episode.toJson(): JSONObject = JSONObject().apply {
     put("enclosureUrl", enclosureUrl)
     if (enclosureType != null) put("enclosureType", enclosureType)
     if (sizeBytes != null) put("sizeBytes", sizeBytes)
+    if (description != null) put("description", description)
 }
 
 fun episodeFromJson(o: JSONObject): Episode = Episode(
@@ -148,7 +152,8 @@ fun episodeFromJson(o: JSONObject): Episode = Episode(
     durationSec = if (o.has("durationSec") && !o.isNull("durationSec")) o.optLong("durationSec") else null,
     enclosureUrl = o.optString("enclosureUrl"),
     enclosureType = if (o.has("enclosureType") && !o.isNull("enclosureType")) o.optString("enclosureType") else null,
-    sizeBytes = if (o.has("sizeBytes") && !o.isNull("sizeBytes")) o.optLong("sizeBytes") else null
+    sizeBytes = if (o.has("sizeBytes") && !o.isNull("sizeBytes")) o.optLong("sizeBytes") else null,
+    description = if (o.has("description") && !o.isNull("description")) o.optString("description") else null
 )
 
 fun FeedSnapshot.toJson(): JSONObject = JSONObject().apply {

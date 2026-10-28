@@ -1,37 +1,49 @@
 package com.connor.podcasts2.ui
 
+import android.text.Html
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowDown
+import androidx.compose.material.icons.automirrored.filled.SkipNext
 import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,9 +53,16 @@ import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.App
 import com.connor.podcasts2.data.effectiveGainDb
 import com.connor.podcasts2.data.nowIso
+import com.connor.podcasts2.data.parseDateMs
 
 private val SPEEDS = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
 
+/**
+ * AntennaPod-style now playing screen: collapse chevron up top, big rounded
+ * cover art (swappable for a shownotes pane), episode metadata, a
+ * Shownotes pill, the seek bar, and the main controls row of speed /
+ * rewind / big play-pause / forward / next episode.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(onBack: () -> Unit) {
@@ -52,149 +71,244 @@ fun PlayerScreen(onBack: () -> Unit) {
     val position by app.player.positionMs.collectAsState()
     val subs by app.subs.subs.collectAsState()
     val defaultGain by app.settings.defaultGainDb.collectAsState()
+    val skipSilence by app.settings.skipSilence.collectAsState()
+    var showNotes by rememberSaveable { mutableStateOf(false) }
+    var showPreamp by rememberSaveable { mutableStateOf(false) }
 
     val now = np
     val sub = now?.let { n -> subs.firstOrNull { it.slug == n.slug && !it.deleted } }
+    val episode = now?.let { n ->
+        app.feeds.get(n.slug)?.episodes?.firstOrNull { it.guid == n.guid }
+    }
     val duration = now?.durationMs ?: 0L
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text(now?.podcast ?: "Player") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
+            // AntennaPod collapses the player with a downward chevron.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowDown,
+                        contentDescription = "Collapse", modifier = Modifier.size(32.dp))
                 }
-            )
+                Spacer(Modifier.weight(1f))
+            }
         }
     ) { padding ->
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 28.dp),
+                .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(32.dp))
-
-            Text(
-                now?.title ?: "Nothing playing",
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                now?.podcast ?: "",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(Modifier.height(40.dp))
-
-            // Seek
-            var scrub by remember(now?.guid) { mutableFloatStateOf(Float.MIN_VALUE) }
-            val shown = if (scrub > Float.MIN_VALUE) (scrub * duration).toLong() else position
-            Slider(
-                value = if (duration > 0) shown.toFloat() / duration else 0f,
-                onValueChange = { scrub = it },
-                onValueChangeFinished = {
-                    if (duration > 0 && scrub > Float.MIN_VALUE) {
-                        app.player.seekTo((scrub * duration).toLong())
-                    }
-                    scrub = Float.MIN_VALUE
-                },
-                valueRange = 0f..1f,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatMs(shown), style = MaterialTheme.typography.labelMedium)
-                Text(if (duration > 0) formatMs(duration) else "--:--",
-                    style = MaterialTheme.typography.labelMedium)
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+            // Cover art or show notes occupy the same pane, AntennaPod-style.
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
-                IconButton(onClick = { app.player.skip(-30) }, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Filled.Replay30, contentDescription = "Back 30s",
-                        modifier = Modifier.size(40.dp))
-                }
-                Spacer(Modifier.width(28.dp))
-                IconButton(onClick = { app.player.togglePlayPause() }, modifier = Modifier.size(72.dp)) {
-                    Icon(
-                        if (now?.isPlaying == true) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (now?.isPlaying == true) "Pause" else "Play",
-                        modifier = Modifier.size(56.dp)
-                    )
-                }
-                Spacer(Modifier.width(28.dp))
-                IconButton(onClick = { app.player.skip(30) }, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Filled.Forward30, contentDescription = "Forward 30s",
-                        modifier = Modifier.size(40.dp))
-                }
-            }
-
-            Spacer(Modifier.height(28.dp))
-
-            // Speed + silence skipping
-            val skipSilence by app.settings.skipSilence.collectAsState()
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SPEEDS.forEach { s ->
-                    FilterChip(
-                        selected = now?.let {
-                            app.player.controller.value?.playbackParameters?.speed == s
-                        } == true,
-                        onClick = { app.player.setSpeed(s) },
-                        label = { Text("${s}x") }
-                    )
-                }
-                FilterChip(
-                    selected = skipSilence,
-                    onClick = { app.settings.setSkipSilence(!skipSilence) },
-                    label = { Text("Skip silence") }
-                )
-            }
-
-            Spacer(Modifier.height(28.dp))
-
-            // Preamp
-            if (sub != null && now != null) {
-                var value by remember(sub.slug, sub.gainDb) {
-                    mutableFloatStateOf(sub.gainDb ?: defaultGain)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (now == null) {
                     Text(
-                        if (sub.gainDb != null)
-                            "Preamp ${"%.0f".format(sub.gainDb)} dB"
-                        else "Preamp ${"%.0f".format(value)} dB (default)",
-                        style = MaterialTheme.typography.labelLarge
+                        "Nothing playing",
+                        style = MaterialTheme.typography.headlineSmall,
+                        textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.weight(1f))
-                    if (sub.gainDb != null) {
-                        TextButton(onClick = {
-                            app.updateSubscription(sub.copy(gainDb = null, updatedAt = nowIso()))
-                        }) { Text("Use default") }
+                } else if (showNotes) {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        ShowNotesText(episode?.description)
+                    }
+                } else {
+                    PodcastArtwork(
+                        coverUrl = now.coverUrl,
+                        title = now.podcast,
+                        contentDescription = "Cover art",
+                        cornerRadius = 16.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                    )
+                }
+            }
+
+            if (now != null) {
+                Text(
+                    now.podcast +
+                        episode?.pubDate?.let { parseDateMs(it) }?.let { "  •  ${formatDateMs(it)}" }.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    now.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(12.dp))
+
+                // AntennaPod's pill row: Shownotes (+ preamp here, the app's
+                // per-podcast volume control).
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = {
+                        if (episode?.description != null) showNotes = !showNotes
+                    }) {
+                        Icon(Icons.Filled.Info, contentDescription = null,
+                            modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Shownotes")
+                    }
+                    OutlinedButton(onClick = { showPreamp = !showPreamp }) {
+                        Text("dB")
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+
+                if (showPreamp && sub != null) {
+                    var value by remember(sub.slug, sub.gainDb) {
+                        mutableFloatStateOf(sub.gainDb ?: defaultGain)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (sub.gainDb != null)
+                                "Preamp ${"%.0f".format(sub.gainDb)} dB"
+                            else "Preamp ${"%.0f".format(value)} dB (default)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (sub.gainDb != null) {
+                            TextButton(onClick = {
+                                app.updateSubscription(sub.copy(gainDb = null, updatedAt = nowIso()))
+                            }) { Text("Use default") }
+                        }
+                    }
+                    Slider(
+                        value = value,
+                        onValueChange = { value = it },
+                        onValueChangeFinished = {
+                            app.updateSubscription(sub.copy(gainDb = value, updatedAt = nowIso()))
+                            com.connor.podcasts2.player.Preamp.set(value)
+                        },
+                        valueRange = -25f..25f
+                    )
+                }
+
+                // Seek
+                var scrub by remember(now?.guid) { mutableFloatStateOf(Float.MIN_VALUE) }
+                val shown = if (scrub > Float.MIN_VALUE) (scrub * duration).toLong() else position
                 Slider(
-                    value = value,
-                    onValueChange = { value = it },
+                    value = if (duration > 0) shown.toFloat() / duration else 0f,
+                    onValueChange = { scrub = it },
                     onValueChangeFinished = {
-                        app.updateSubscription(sub.copy(gainDb = value, updatedAt = nowIso()))
-                        com.connor.podcasts2.player.Preamp.set(value)
+                        if (duration > 0 && scrub > Float.MIN_VALUE) {
+                            app.player.seekTo((scrub * duration).toLong())
+                        }
+                        scrub = Float.MIN_VALUE
                     },
-                    valueRange = -25f..25f
+                    valueRange = 0f..1f,
+                    modifier = Modifier.fillMaxWidth()
                 )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(formatMs(shown), style = MaterialTheme.typography.labelMedium)
+                    Text(if (duration > 0) formatMs(duration) else "--:--",
+                        style = MaterialTheme.typography.labelMedium)
+                }
+
+                Spacer(Modifier.height(20.dp))
+
+                // AntennaPod control order: speed | rewind | play/pause | forward | next.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ControlsButton(onClick = { cycleSpeed(app) }) {
+                        Text(
+                            "${speedNow(app)}x",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    ControlsButton(onClick = { app.player.skip(-30) }) {
+                        Icon(Icons.Filled.Replay30, contentDescription = "Back 30s",
+                            modifier = Modifier.size(32.dp))
+                    }
+                    FilledIconButton(
+                        onClick = { app.player.togglePlayPause() },
+                        modifier = Modifier.size(76.dp),
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(
+                            if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (now.isPlaying) "Pause" else "Play",
+                            modifier = Modifier.size(44.dp)
+                        )
+                    }
+                    ControlsButton(onClick = { app.player.skip(30) }) {
+                        Icon(Icons.Filled.Forward30, contentDescription = "Forward 30s",
+                            modifier = Modifier.size(32.dp))
+                    }
+                    ControlsButton(onClick = { app.player.skipToNext() }) {
+                        Icon(Icons.AutoMirrored.Filled.SkipNext, contentDescription = "Next episode",
+                            modifier = Modifier.size(32.dp))
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+
+                // Skip silence, the app's one extra playback toggle.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Skip silence", style = MaterialTheme.typography.labelLarge)
+                    Switch(
+                        checked = skipSilence,
+                        onCheckedChange = { app.settings.setSkipSilence(it) }
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
+}
+
+/** Small icon-style button used for the secondary controls. */
+@Composable
+private fun ControlsButton(onClick: () -> Unit, content: @Composable () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(52.dp), content = content)
+}
+
+private fun speedNow(app: App): Float =
+    app.player.controller.value?.playbackParameters?.speed ?: 1f
+
+private fun cycleSpeed(app: App) {
+    val current = speedNow(app)
+    val idx = SPEEDS.indexOfFirst { it > current + 0.01f }
+    app.player.setSpeed(if (idx == -1) SPEEDS.first() else SPEEDS[idx])
+}
+
+/** Show notes as plain text: RSS bodies are HTML, so decode entities and
+ *  strip tags the same way AntennaPod's shownotes view flattens them. */
+@Composable
+private fun ShowNotesText(description: String?) {
+    if (description.isNullOrBlank()) {
+        Text(
+            "No show notes for this episode.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        return
+    }
+    val text = remember(description) {
+        runCatching { Html.fromHtml(description, Html.FROM_HTML_MODE_LEGACY).toString() }
+            .getOrDefault(description)
+    }
+    Text(text, style = MaterialTheme.typography.bodyMedium)
 }
