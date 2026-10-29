@@ -16,10 +16,10 @@ class SettingsStore(context: Context) {
 
     private val _defaultGainDb = MutableStateFlow(
         if (prefs.getBoolean(KEY_GAIN_MIGRATED, false)) {
-            prefs.getFloat(KEY_GAIN, -6f)
+            prefs.getFloat(KEY_GAIN, 0f)
         } else {
-            // one-shot relabel to true dB (was value/10 effective)
-            prefs.getFloat(KEY_GAIN, -6f) / 10f
+            // one-shot relabel to true dB (was value/10 effective); absent -> 0
+            prefs.getFloat(KEY_GAIN, 0f) / 10f
         }
     )
     val defaultGainDb: StateFlow<Float> = _defaultGainDb
