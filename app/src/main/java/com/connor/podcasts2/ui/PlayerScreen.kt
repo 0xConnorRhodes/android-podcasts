@@ -1,6 +1,10 @@
 package com.connor.podcasts2.ui
 
 import android.text.Html
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,12 +60,15 @@ import com.connor.podcasts2.data.effectiveGainDb
 import com.connor.podcasts2.data.nowIso
 import com.connor.podcasts2.data.parseDateMs
 
-private val SPEEDS = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+/** Speed slider range and step, matching the audiobook player's fine control. */
+private const val MIN_SPEED = 0.5f
+private const val MAX_SPEED = 2.5f
+private const val SPEED_STEP = 0.05f
 
 /**
  * AntennaPod-style now playing screen: collapse chevron up top, big rounded
- * cover art (swappable for a shownotes pane), episode metadata, a
- * Shownotes pill, the seek bar, and the main controls row of speed /
+ * cover art (swappable for a shownotes pane), episode metadata, a pill row of
+ * Shownotes / speed / dB, the seek bar, and the main controls row of
  * rewind / big play-pause / forward / next episode.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,6 +82,7 @@ fun PlayerScreen(onBack: () -> Unit) {
     val skipSilence by app.settings.skipSilence.collectAsState()
     var showNotes by rememberSaveable { mutableStateOf(false) }
     var showPreamp by rememberSaveable { mutableStateOf(false) }
+    var speedExpanded by rememberSaveable { mutableStateOf(false) }
 
     val now = np
     val sub = now?.let { n -> subs.firstOrNull { it.slug == n.slug && !it.deleted } }
@@ -158,8 +166,9 @@ fun PlayerScreen(onBack: () -> Unit) {
                 )
                 Spacer(Modifier.height(12.dp))
 
-                // AntennaPod's pill row: Shownotes (+ preamp here, the app's
-                // per-podcast volume control).
+                // AntennaPod's pill row: Shownotes / speed / dB (preamp, the
+                // app's per-podcast volume control). The speed pill opens the
+                // variable speed slider, like the audiobook player's tool row.
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(onClick = {
                         if (episode?.description != null) showNotes = !showNotes
@@ -169,11 +178,23 @@ fun PlayerScreen(onBack: () -> Unit) {
                         Spacer(Modifier.width(6.dp))
                         Text("Shownotes")
                     }
+                    OutlinedButton(onClick = { speedExpanded = !speedExpanded }) {
+                        Text("${"%.2f".format(speedNow(app))}x")
+                    }
                     OutlinedButton(onClick = { showPreamp = !showPreamp }) {
                         Text("dB")
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+
+                // Variable speed slider, hosted right under the pill that
+                // toggles it. Expanding takes height from the weighted cover
+                // pane above, so the controls below never move.
+                SpeedSlider(
+                    speed = speedNow(app),
+                    expanded = speedExpanded,
+                    onSpeedChange = { app.player.setSpeed(it) }
+                )
 
                 if (showPreamp && sub != null) {
                     var value by remember(sub.slug, sub.gainDb) {
@@ -232,17 +253,12 @@ fun PlayerScreen(onBack: () -> Unit) {
 
                 Spacer(Modifier.height(20.dp))
 
-                // AntennaPod control order: speed | rewind | play/pause | forward | next.
+                // Control order: rewind | play/pause | forward | next. Speed
+                // lives in the pill row above, where its slider opens.
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ControlsButton(onClick = { cycleSpeed(app) }) {
-                        Text(
-                            "${speedNow(app)}x",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
                     ControlsButton(onClick = { app.player.skip(-30) }) {
                         Icon(Icons.Filled.Replay30, contentDescription = "Back 30s",
                             modifier = Modifier.size(32.dp))
@@ -299,10 +315,40 @@ private fun ControlsButton(onClick: () -> Unit, content: @Composable () -> Unit)
 private fun speedNow(app: App): Float =
     app.player.controller.value?.playbackParameters?.speed ?: 1f
 
-private fun cycleSpeed(app: App) {
-    val current = speedNow(app)
-    val idx = SPEEDS.indexOfFirst { it > current + 0.01f }
-    app.player.setSpeed(if (idx == -1) SPEEDS.first() else SPEEDS[idx])
+/**
+ * Variable playback speed slider that animates in and out with [expanded],
+ * ported from the audiobook player's SpeedSlider: local value while dragging
+ * so the thumb tracks the finger, applied speed otherwise.
+ */
+@Composable
+private fun SpeedSlider(
+    speed: Float,
+    expanded: Boolean,
+    onSpeedChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(visible = expanded, modifier = modifier) {
+        var localValue by remember { mutableFloatStateOf(speed) }
+        val interactionSource = remember { MutableInteractionSource() }
+        val dragging by interactionSource.collectIsDraggedAsState()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            Slider(
+                modifier = Modifier.fillMaxWidth(),
+                interactionSource = interactionSource,
+                steps = ((MAX_SPEED - MIN_SPEED) / SPEED_STEP).toInt() - 1,
+                valueRange = MIN_SPEED..MAX_SPEED,
+                value = if (dragging) localValue else speed.coerceIn(MIN_SPEED, MAX_SPEED),
+                onValueChange = {
+                    localValue = it
+                    onSpeedChange(it)
+                }
+            )
+        }
+    }
 }
 
 /** Show notes as plain text: RSS bodies are HTML, so decode entities and
