@@ -380,7 +380,7 @@ private fun ToolPillVisibility(visible: Boolean, content: @Composable () -> Unit
     AnimatedVisibility(
         visible = visible,
         enter = scaleIn(tween(TOOL_ANIMATION_MILLIS)) + fadeIn(tween(TOOL_ANIMATION_MILLIS)),
-        exit = scaleOut(targetScale = 0f, tween(TOOL_ANIMATION_MILLIS)) +
+        exit = scaleOut(targetScale = 0f, animationSpec = tween(TOOL_ANIMATION_MILLIS)) +
             fadeOut(tween(TOOL_ANIMATION_MILLIS))
     ) {
         content()
