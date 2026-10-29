@@ -31,10 +31,13 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +45,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -72,6 +77,14 @@ import com.connor.podcasts2.data.nowIso
 import com.connor.podcasts2.data.parseDateMs
 import kotlinx.coroutines.launch
 
+/** Episode list view filter (filter icon in the podcast top bar). */
+private enum class EpisodeFilter(val mode: String, val label: String) {
+    ALL("all", "All episodes"),
+    UNPLAYED("unplayed", "Unplayed"),
+    PLAYED("played", "Played"),
+    DOWNLOADED("downloaded", "Downloaded")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PodcastScreen(
@@ -89,7 +102,10 @@ fun PodcastScreen(
     var refreshing by remember { mutableStateOf(false) }
     var showUnsubscribe by remember { mutableStateOf(false) }
     var showGain by remember { mutableStateOf(false) }
+    var showFilterMenu by remember { mutableStateOf(false) }
     var selection by remember(slug) { mutableStateOf<Set<String>>(emptySet()) }
+    var filter by remember(slug) { mutableStateOf(app.settings.episodeFilter(slug)) }
+    val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     // Bulk mark played/unplayed: write local state, then push each one so
@@ -98,6 +114,7 @@ fun PodcastScreen(
     fun setSelectionFinished(finished: Boolean) {
         val s = sub ?: return
         val targets = snapshot?.episodes.orEmpty().filter { it.guid in selection }
+        if (targets.isEmpty()) return
         scope.launch {
             for (ep in targets) {
                 val st = app.episodes.update(s.slug, ep.guid) {
@@ -105,6 +122,7 @@ fun PodcastScreen(
                 }
                 runCatching { app.sync.pushEp(st) }
             }
+            snackbar.showSnackbar("Marked ${targets.size} ${if (finished) "played" else "unplayed"}")
         }
     }
 
@@ -116,11 +134,21 @@ fun PodcastScreen(
         }
     }
 
-    val allGuids = snapshot?.episodes.orEmpty().map { it.guid }.toSet()
+    // View filter: which episodes the list shows. Applies to select-all too,
+    // so "select all" means everything currently visible.
+    val allEpisodes = snapshot?.episodes.orEmpty()
+    val episodes = when (filter) {
+        EpisodeFilter.UNPLAYED.mode -> allEpisodes.filter { states["$slug\t${it.guid}"]?.finished != true }
+        EpisodeFilter.PLAYED.mode -> allEpisodes.filter { states["$slug\t${it.guid}"]?.finished == true }
+        EpisodeFilter.DOWNLOADED.mode -> allEpisodes.filter { downloads["$slug\t${it.guid}"]?.state == DownloadState.DONE }
+        else -> allEpisodes
+    }
+    val allGuids = episodes.map { it.guid }.toSet()
     BackHandler(enabled = selection.isNotEmpty()) { selection = emptySet() }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (selection.isEmpty()) {
                 NowPlayingBar(onOpenPlayer)
@@ -134,15 +162,19 @@ fun PodcastScreen(
                     onMarkUnplayed = { setSelectionFinished(false) },
                     onDownload = {
                         val s = sub ?: return@SelectionSheet
-                        snapshot?.episodes.orEmpty()
-                            .filter { it.guid in selection }
-                            .forEach { app.downloadManager.enqueue(s, it) }
+                        val targets = snapshot?.episodes.orEmpty().filter { it.guid in selection }
+                        targets.forEach { app.downloadManager.enqueue(s, it) }
+                        if (targets.isNotEmpty()) scope.launch {
+                            snackbar.showSnackbar("Downloading ${targets.size} episodes")
+                        }
                     },
                     onDeleteDownloads = {
                         val s = sub ?: return@SelectionSheet
-                        snapshot?.episodes.orEmpty()
-                            .filter { it.guid in selection }
-                            .forEach { app.downloadManager.delete(s, it) }
+                        val targets = snapshot?.episodes.orEmpty().filter { it.guid in selection }
+                        targets.forEach { app.downloadManager.delete(s, it) }
+                        if (targets.isNotEmpty()) scope.launch {
+                            snackbar.showSnackbar("Deleted ${targets.size} downloads")
+                        }
                     },
                     onSelectAll = { selection = allGuids },
                     onInvert = { selection = allGuids - selection }
@@ -183,6 +215,37 @@ fun PodcastScreen(
                             Icon(Icons.Filled.DoneAll, contentDescription = "Select all")
                         }
                     } else {
+                        Box {
+                            IconButton(onClick = { showFilterMenu = true }) {
+                                Icon(
+                                    Icons.Filled.FilterList,
+                                    contentDescription = "Filter episodes",
+                                    tint = if (filter == EpisodeFilter.ALL.mode)
+                                        MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showFilterMenu,
+                                onDismissRequest = { showFilterMenu = false }
+                            ) {
+                                for (f in EpisodeFilter.entries) {
+                                    DropdownMenuItem(
+                                        text = { Text(f.label) },
+                                        trailingIcon = {
+                                            if (filter == f.mode) {
+                                                Icon(Icons.Filled.Check, contentDescription = null)
+                                            }
+                                        },
+                                        onClick = {
+                                            filter = f.mode
+                                            app.settings.setEpisodeFilter(slug, f.mode)
+                                            showFilterMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
                         IconButton(onClick = { showGain = !showGain }) {
                             Text("dB", style = MaterialTheme.typography.labelLarge)
                         }
@@ -240,8 +303,7 @@ fun PodcastScreen(
                     modifier = Modifier.padding(horizontal = 20.dp)
                 )
             }
-            val episodes = snapshot?.episodes.orEmpty()
-            if (episodes.isEmpty() && !refreshing) {
+            if (allEpisodes.isEmpty() && !refreshing) {
                 Column(
                     Modifier.fillMaxSize().padding(24.dp),
                     verticalArrangement = Arrangement.Center,
@@ -257,6 +319,13 @@ fun PodcastScreen(
                             refreshing = false
                         }
                     }) { Text("Refresh") }
+                }
+            } else if (episodes.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "No ${filter.lowercase()} episodes",
+                        style = MaterialTheme.typography.titleMedium
+                    )
                 }
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {

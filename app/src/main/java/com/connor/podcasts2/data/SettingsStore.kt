@@ -46,6 +46,15 @@ class SettingsStore(context: Context) {
         prefs.edit { putString(KEY_DEVICE, _deviceName.value) }
     }
 
+    /** Per-podcast episode list filter (all/unplayed/played/downloaded).
+     *  Local-only, not synced. */
+    fun episodeFilter(slug: String): String =
+        prefs.getString("filter_$slug", null) ?: "all"
+
+    fun setEpisodeFilter(slug: String, mode: String) {
+        prefs.edit { putString("filter_$slug", mode) }
+    }
+
     fun setDefaultGainDb(gain: Float) {
         _defaultGainDb.value = gain
         prefs.edit {
