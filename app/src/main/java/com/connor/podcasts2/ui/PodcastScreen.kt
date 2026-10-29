@@ -1,7 +1,11 @@
 package com.connor.podcasts2.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,16 +18,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,6 +42,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,6 +57,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.App
@@ -75,7 +89,24 @@ fun PodcastScreen(
     var refreshing by remember { mutableStateOf(false) }
     var showUnsubscribe by remember { mutableStateOf(false) }
     var showGain by remember { mutableStateOf(false) }
+    var selection by remember(slug) { mutableStateOf<Set<String>>(emptySet()) }
     val scope = rememberCoroutineScope()
+
+    // Bulk mark played/unplayed: write local state, then push each one so
+    // other synced devices see it (push is a no-op offline; flushOutdated
+    // catches leftovers on next app open).
+    fun setSelectionFinished(finished: Boolean) {
+        val s = sub ?: return
+        val targets = snapshot?.episodes.orEmpty().filter { it.guid in selection }
+        scope.launch {
+            for (ep in targets) {
+                val st = app.episodes.update(s.slug, ep.guid) {
+                    it.copy(finished = finished, positionMs = if (finished) it.positionMs else 0)
+                }
+                runCatching { app.sync.pushEp(st) }
+            }
+        }
+    }
 
     LaunchedEffect(slug) {
         if (sub != null && snapshot == null) {
@@ -85,31 +116,79 @@ fun PodcastScreen(
         }
     }
 
+    val allGuids = snapshot?.episodes.orEmpty().map { it.guid }.toSet()
+    BackHandler(enabled = selection.isNotEmpty()) { selection = emptySet() }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = { NowPlayingBar(onOpenPlayer) },
+        bottomBar = {
+            if (selection.isEmpty()) {
+                NowPlayingBar(onOpenPlayer)
+            } else {
+                SelectionSheet(
+                    count = selection.size,
+                    canDeleteDownloads = selection.any {
+                        downloads["$slug\t$it"]?.state == DownloadState.DONE
+                    },
+                    onMarkPlayed = { setSelectionFinished(true) },
+                    onMarkUnplayed = { setSelectionFinished(false) },
+                    onDownload = {
+                        val s = sub ?: return@SelectionSheet
+                        snapshot?.episodes.orEmpty()
+                            .filter { it.guid in selection }
+                            .forEach { app.downloadManager.enqueue(s, it) }
+                    },
+                    onDeleteDownloads = {
+                        val s = sub ?: return@SelectionSheet
+                        snapshot?.episodes.orEmpty()
+                            .filter { it.guid in selection }
+                            .forEach { app.downloadManager.delete(s, it) }
+                    },
+                    onSelectAll = { selection = allGuids },
+                    onInvert = { selection = allGuids - selection }
+                )
+            }
+        },
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(sub?.title ?: slug,
+                    if (selection.isNotEmpty()) {
+                        Text("Select episodes",
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleLarge)
-                        if (refreshing) Text("Refreshing…",
-                            style = MaterialTheme.typography.labelSmall)
+                    } else {
+                        Column {
+                            Text(sub?.title ?: slug,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleLarge)
+                            if (refreshing) Text("Refreshing…",
+                                style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    if (selection.isNotEmpty()) {
+                        IconButton(onClick = { selection = emptySet() }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear selection")
+                        }
+                    } else {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showGain = !showGain }) {
-                        Text("dB", style = MaterialTheme.typography.labelLarge)
-                    }
-                    IconButton(onClick = { showUnsubscribe = true }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Unsubscribe")
+                    if (selection.isNotEmpty()) {
+                        IconButton(onClick = { selection = allGuids }) {
+                            Icon(Icons.Filled.DoneAll, contentDescription = "Select all")
+                        }
+                    } else {
+                        IconButton(onClick = { showGain = !showGain }) {
+                            Text("dB", style = MaterialTheme.typography.labelLarge)
+                        }
+                        IconButton(onClick = { showUnsubscribe = true }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Unsubscribe")
+                        }
                     }
                 }
             )
@@ -187,6 +266,11 @@ fun PodcastScreen(
                             episode = ep,
                             state = states["$slug\t${ep.guid}"],
                             record = downloads["$slug\t${ep.guid}"],
+                            selecting = selection.isNotEmpty(),
+                            selected = ep.guid in selection,
+                            onToggleSelect = {
+                                selection = if (ep.guid in selection) selection - ep.guid else selection + ep.guid
+                            },
                             onPlay = {
                                 if (app.downloadManager.fileFor(sub!!, ep) == null) {
                                     app.downloadManager.enqueue(sub, ep)
@@ -259,27 +343,63 @@ fun GainPanel(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeRow(
     sub: Subscription?,
     episode: Episode,
     state: com.connor.podcasts2.data.EpisodeState?,
     record: com.connor.podcasts2.data.DownloadRecord?,
+    selecting: Boolean,
+    selected: Boolean,
+    onToggleSelect: () -> Unit,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
     Column(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onPlay)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                else Color.Transparent
+            )
+            .combinedClickable(
+                onClick = { if (selecting) onToggleSelect() else onPlay() },
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onToggleSelect()
+                }
+            )
             .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
     ) {
         Row {
-            // AntennaPod marks unplayed episodes with a leading dot.
-            Box(Modifier.width(12.dp)) {
-                if (state == null || !state.finished) {
-                    Box(
+            // In selection mode a check circle replaces AntennaPod's leading
+            // unplayed dot.
+            Box(Modifier.width(24.dp)) {
+                when {
+                    selecting -> Box(
+                        Modifier
+                            .align(Alignment.Center)
+                            .size(22.dp)
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                CircleShape
+                            )
+                            .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    state == null || !state.finished -> Box(
                         Modifier
                             .align(Alignment.Center)
                             .size(8.dp)
@@ -343,5 +463,88 @@ private fun EpisodeRow(
                 Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
             }
         }
+    }
+}
+
+/** Mock 2: rounded bottom sheet with a labeled action grid. Non-modal: the
+ *  list above stays interactive so rows can be toggled while it is open. */
+@Composable
+private fun SelectionSheet(
+    count: Int,
+    canDeleteDownloads: Boolean,
+    onMarkPlayed: () -> Unit,
+    onMarkUnplayed: () -> Unit,
+    onDownload: () -> Unit,
+    onDeleteDownloads: () -> Unit,
+    onSelectAll: () -> Unit,
+    onInvert: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shadowElevation = 8.dp
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .padding(top = 10.dp, bottom = 16.dp)
+        ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(width = 32.dp, height = 4.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
+                )
+            }
+            Text(
+                "$count selected",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp)
+            )
+            Row {
+                SelectionTile("Mark played", Icons.Filled.Check, true, onMarkPlayed, Modifier.weight(1f))
+                SelectionTile("Mark unplayed", Icons.Filled.Undo, true, onMarkUnplayed, Modifier.weight(1f))
+                SelectionTile("Download", Icons.Filled.Download, true, onDownload, Modifier.weight(1f))
+            }
+            Row {
+                SelectionTile("Delete downloads", Icons.Filled.Delete, canDeleteDownloads, onDeleteDownloads, Modifier.weight(1f))
+                SelectionTile("Invert", Icons.Filled.SwapHoriz, true, onInvert, Modifier.weight(1f))
+                SelectionTile("Select all", Icons.Filled.DoneAll, true, onSelectAll, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionTile(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tint = if (enabled) MaterialTheme.colorScheme.onSurface
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+    Column(
+        modifier
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (enabled) MaterialTheme.colorScheme.primary else tint,
+            modifier = Modifier.size(24.dp)
+        )
+        Spacer(Modifier.height(7.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
