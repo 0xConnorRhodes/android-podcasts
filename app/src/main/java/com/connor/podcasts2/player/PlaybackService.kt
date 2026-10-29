@@ -1,7 +1,9 @@
 package com.connor.podcasts2.player
 
 import android.content.Intent
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
+import android.os.Build
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.exoplayer.ExoPlayer
@@ -16,9 +18,9 @@ import kotlinx.coroutines.launch
 /**
  * Shared preamp state: the effective dB gain for whatever is playing. The
  * UI writes it (global default / per-podcast override); [PlaybackService]
- * applies it to the player's audio session through a [LoudnessEnhancer] —
- * the same mechanism the audiobook player uses, so volume is adjusted at
- * playback time and files are never re-encoded.
+ * applies it to the player's audio session — DynamicsProcessing input
+ * gain (true dB) on API 28+, LoudnessEnhancer fallback below that.
+ * Volume is adjusted at playback time; files are never re-encoded.
  */
 object Preamp {
     private val _gainDb = MutableStateFlow(0f)
@@ -30,17 +32,60 @@ object Preamp {
 
     /**
      * LoudnessEnhancer.setTargetGain takes millibels — true conversion.
-     * All three audio apps (this, audiobook_player, audio_preamp) now pass
-     * true millibels, so dB values are interchangeable across them. Stored
-     * gains were relabeled once (SubsStore/SettingsStore migrations) to
-     * keep loudness unchanged.
+     * FEEDS THE LE FALLBACK ONLY: per-session LoudnessEnhancer with a
+     * negative target gain over-attenuates grossly on many stacks (a -5 dB
+     * dial measured ~-56 dB of real attenuation — effectively mute — and
+     * "barely audible past -4" was reported on-device), so negative gains
+     * must go through DynamicsProcessing.setInputGainAllChannelsTo (which
+     * takes true dB and attenuates exactly). Same scale as audio_preamp:
+     * 1 slider unit = 1 true dB.
      */
     fun toTargetGain(db: Float): Int = (db * 1000).toInt()
 }
 
+/**
+ * Per-session preamp effect. DynamicsProcessing input gain is the primary
+ * path (attenuates in exact true dB); LoudnessEnhancer is the sub-API-28
+ * fallback. Construction failure of the primary silently degrades to the
+ * fallback, and a failed attach means "no preamp" — never a crash.
+ */
+private class SessionPreamp(sessionId: Int) {
+    private val dp: DynamicsProcessing?
+    private val le: LoudnessEnhancer?
+
+    init {
+        var d: DynamicsProcessing? = null
+        if (Build.VERSION.SDK_INT >= 28) {
+            d = try {
+                DynamicsProcessing(sessionId).apply { enabled = true }
+            } catch (_: RuntimeException) {
+                null
+            }
+        }
+        dp = d
+        le = if (d == null) {
+            LoudnessEnhancer(sessionId).apply { enabled = true }
+        } else null
+    }
+
+    fun setGainDb(db: Float) {
+        val d = dp
+        if (d != null) {
+            d.setInputGainAllChannelsTo(db)
+            return
+        }
+        le?.setTargetGain(Preamp.toTargetGain(db))
+    }
+
+    fun release() {
+        runCatching { dp?.release() }
+        runCatching { le?.release() }
+    }
+}
+
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
-    private var enhancer: LoudnessEnhancer? = null
+    private var preamp: SessionPreamp? = null
     private var appliedGain = Float.NaN
     private val scope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate
@@ -112,21 +157,21 @@ class PlaybackService : MediaSessionService() {
 
     private fun attach(sessionId: Int) {
         try {
-            enhancer?.release()
-            enhancer = LoudnessEnhancer(sessionId).apply { enabled = true }
+            preamp?.release()
+            preamp = SessionPreamp(sessionId)
             appliedGain = Float.NaN
             applyGain()
         } catch (_: RuntimeException) {
-            enhancer = null
+            preamp = null
         }
     }
 
     private fun applyGain() {
         val target = Preamp.gainDb.value
-        val e = enhancer ?: return
+        val e = preamp ?: return
         if (target == appliedGain) return
         try {
-            e.setTargetGain(Preamp.toTargetGain(target))
+            e.setGainDb(target)
             appliedGain = target
         } catch (_: RuntimeException) {
         }
@@ -143,8 +188,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         scope.cancel()
-        enhancer?.release()
-        enhancer = null
+        preamp?.release()
+        preamp = null
         mediaSession?.run {
             player.release()
             release()
