@@ -68,18 +68,37 @@ HTTPD_PID=$!
 trap 'kill $HTTPD_PID 2>/dev/null || true' EXIT
 adb_e reverse tcp:8123 tcp:8123
 
-# --- RMS of the last <secs> of captured audio before byte offset <pos> -------
-rms_val() { # POS SECS
-    python3 - "$WAV" "$1" "$2" <<'EOF'
-import struct, math, sys
-path, pos, secs = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-win = secs * 176400
+# --- RMS of the CURRENT steady regime ----------------------------------------
+# The wav tip lags wall clock (guest buffering), so naive "last 4 s"
+# windows can straddle a regime change. Instead: bucket the last ~60 s of
+# capture into 1 s RMS values and take the newest RUN of buckets that are
+# stable within 0.6 dB (>= 6 s long) — that is the regime actually on the
+# wire at capture time.
+regime_rms() { # POS
+    python3 - "$WAV" "$1" <<'EOF'
+import struct, math, sys, statistics
+path, pos = sys.argv[1], int(sys.argv[2])
+sec = 176400
 with open(path, "rb") as f:
-    f.seek(44 + max(0, pos - 44 - win))
-    d = f.read(win)
+    f.seek(44 + max(0, pos - 44 - 60 * sec))
+    d = f.read(60 * sec)
 smp = struct.unpack(f"<{len(d)//2}h", d[: len(d)//2*2])
-r = math.sqrt(sum(x*x for x in smp) / len(smp)) if smp else 0.0
-print(r if r > 0 else 0.000001)
+buckets = []
+for i in range(0, len(smp) - sec, sec):
+    c = smp[i:i+sec]
+    buckets.append(math.sqrt(sum(x*x for x in c) / len(c)))
+if not buckets:
+    print(0.000001); sys.exit()
+# newest stable run: walk backwards while each bucket stays within 0.6 dB
+# of the run's running median
+run = [buckets[-1]]
+for v in reversed(buckets[:-1]):
+    med = statistics.median(run)
+    if med > 0 and abs(20 * math.log10(v / med)) <= 0.6:
+        run.append(v)
+    else:
+        break
+print(f"{statistics.median(run):.6f}")
 EOF
 }
 wsize() { stat -c %s "$WAV"; }
@@ -105,7 +124,7 @@ for i in $(seq 15); do started && break; sleep 2; done
 started || { echo "e2e: FAIL — playback never started" >&2; exit 1; }
 sleep 16   # settle past wav lag into the steady regime
 
-L1=$(wsize); R1=$(rms_val "$L1" 4)
+L1=$(wsize); R1=$(regime_rms "$L1")
 [ "$(python3 -c "print(1 if $R1 > 1 else 0)")" = "1" ] || {
     echo "e2e: FAIL — captured audio silent while episode should play" >&2
     exit 1
@@ -141,7 +160,7 @@ vol_diag "podcasts2 slider dialed: $DIALED dB"
 okd=$(python3 -c "print(1 if abs($DIALED + 5) <= 1.5 else 0)")
 [ "$okd" = "1" ] || { echo "e2e: FAIL — wanted -5, slider landed at $DIALED" >&2; exit 1; }
 sleep 16
-L2=$(wsize); R2=$(rms_val "$L2" 4)
+L2=$(wsize); R2=$(regime_rms "$L2")
 D_P2=$(python3 -c "print(f'{20 * __import__(\"math\").log10($R1 / $R2):.2f}')")
 vol_diag "podcasts2 at ${DIALED} dB: rms $R2 (delta ${D_P2} dB)"
 e2e_screenshot 02-podcasts2-minus5
@@ -157,7 +176,7 @@ PY
 )"
 adb_e shell input tap "$SX" "$SY"
 sleep 16
-L3=$(wsize); R3=$(rms_val "$L3" 4)
+L3=$(wsize); R3=$(regime_rms "$L3")
 BACK=$(python3 -c "print(f'{abs(20 * __import__(\"math\").log10($R1 / $R3)):.2f}')")
 vol_diag "podcasts2 back at 0: rms $R3 (|delta| ${BACK} dB)"
 okb=$(python3 -c "print(1 if float('$BACK') <= 2.0 else 0)")
@@ -174,13 +193,13 @@ e2e_wait_text "active" 20
 for i in $(seq 10); do e2e_tap_text "preamp minus"; sleep 0.2; done
 e2e_wait_text "-5.0 dB" 10
 sleep 16
-L4=$(wsize); R4=$(rms_val "$L4" 4)
+L4=$(wsize); R4=$(regime_rms "$L4")
 D_PRE=$(python3 -c "print(f'{20 * __import__(\"math\").log10($R3 / $R4):.2f}')")
 vol_diag "audio_preamp at -5 dB: rms $R4 (delta ${D_PRE} dB)"
 e2e_screenshot 03-preamp-minus5
 
 # --- equivalence ------------------------------------------------------------------
-DIFF=$(python3 -c "print(f'{abs(float(\'$D_P2\') - float(\'$D_PRE\')):.2f}')")
+DIFF=$(python3 -c "import sys; print(f'{abs(float(sys.argv[1]) - float(sys.argv[2])):.2f}')" "$D_P2" "$D_PRE")
 okq=$(python3 -c "print(1 if float('$DIFF') <= 1.5 else 0)")
 [ "$okq" = "1" ] || {
     echo "e2e: FAIL — scaling mismatch: podcasts2 ${D_P2} dB vs audio_preamp ${D_PRE} dB at the same -5 dial (diff ${DIFF} dB > 1.5)" >&2
