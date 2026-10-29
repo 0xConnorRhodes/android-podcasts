@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -32,7 +33,6 @@ import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -504,7 +504,7 @@ private fun SelectionSheet(
             )
             Row {
                 SelectionTile("Mark played", Icons.Filled.Check, true, onMarkPlayed, Modifier.weight(1f))
-                SelectionTile("Mark unplayed", Icons.Filled.Undo, true, onMarkUnplayed, Modifier.weight(1f))
+                SelectionTile("Mark unplayed", Icons.AutoMirrored.Filled.Undo, true, onMarkUnplayed, Modifier.weight(1f))
                 SelectionTile("Download", Icons.Filled.Download, true, onDownload, Modifier.weight(1f))
             }
             Row {
