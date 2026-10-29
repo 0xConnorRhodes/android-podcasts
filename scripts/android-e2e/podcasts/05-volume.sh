@@ -103,6 +103,16 @@ EOF
 }
 wsize() { stat -c %s "$WAV"; }
 started() { adb_e shell dumpsys audio 2>/dev/null | grep -q "state:started"; }
+# Wait until the capture has advanced >= $1 seconds of audio past the given
+# byte offset — the tip then reflects post-change audio whatever the lag.
+wait_captured() { # FROM_SIZE SECS
+  local need=$(( $(stat -c %s "$WAV") + $2 * 176400 ))
+  for i in $(seq 40); do
+    [ "$(stat -c %s "$WAV")" -ge "$need" ] && return 0
+    sleep 3
+  done
+  return 1
+}
 
 # --- fresh app, hermetic, subscribe, play ------------------------------------
 adb_e shell settings put global podcasts2_disable_sync 1
@@ -122,9 +132,9 @@ e2e_tap_text "E2E Episode One"   # row click plays + opens the player
 # wait until audio is actually flowing
 for i in $(seq 15); do started && break; sleep 2; done
 started || { echo "e2e: FAIL — playback never started" >&2; exit 1; }
-sleep 16   # settle past wav lag into the steady regime
-
-L1=$(wsize); R1=$(regime_rms "$L1")
+L1=$(wsize)
+wait_captured "$L1" 30 || { echo "e2e: FAIL — capture stalled" >&2; exit 1; }
+R1=$(regime_rms "$(wsize)")
 [ "$(python3 -c "print(1 if $R1 > 1 else 0)")" = "1" ] || {
     echo "e2e: FAIL — captured audio silent while episode should play" >&2
     exit 1
@@ -159,14 +169,23 @@ print(m.group(1) if m else 'none')")
 vol_diag "podcasts2 slider dialed: $DIALED dB"
 okd=$(python3 -c "print(1 if abs($DIALED + 5) <= 1.5 else 0)")
 [ "$okd" = "1" ] || { echo "e2e: FAIL — wanted -5, slider landed at $DIALED" >&2; exit 1; }
-sleep 16
-L2=$(wsize); R2=$(regime_rms "$L2")
+L2=$(wsize)
+wait_captured "$L2" 30 || { echo "e2e: FAIL — capture stalled" >&2; exit 1; }
+R2=$(regime_rms "$(wsize)")
 D_P2=$(python3 -c "print(f'{20 * __import__(\"math\").log10($R1 / $R2):.2f}')")
 vol_diag "podcasts2 at ${DIALED} dB: rms $R2 (delta ${D_P2} dB)"
 e2e_screenshot 02-podcasts2-minus5
 
-# --- restore podcasts2 to ~0 ---------------------------------------------------
-read SX SY EX EY <<< "$(python3 - <<'PY'
+# --- restore podcasts2 to 0 (label-driven; slider taps are imprecise) --------
+restore_to_zero() {
+  for try in 1 2 3 4 5; do
+    adb_e shell uiautomator dump /data/local/tmp/u05.xml >/dev/null 2>&1
+    V=$(adb_e shell cat /data/local/tmp/u05.xml 2>/dev/null | python3 -c "
+import re, sys
+m = re.search(r'Preamp (-?\\d+) dB', sys.stdin.read())
+print(m.group(1) if m else 'none')")
+    [ "$V" = "0" ] && return 0
+    read SX SY EX EY <<< "$(python3 - <<'PY'
 import re
 txt = open("/tmp/u05.xml", errors="replace").read()
 m = re.search(r'class="android.widget.SeekBar"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', txt)
@@ -174,9 +193,15 @@ left, top, right, bot = map(int, m.groups())
 print(left + (right-left)//2, (top+bot)//2)
 PY
 )"
-adb_e shell input tap "$SX" "$SY"
-sleep 16
-L3=$(wsize); R3=$(regime_rms "$L3")
+    adb_e shell input tap "$SX" "$SY"
+    sleep 3
+  done
+  return 1
+}
+restore_to_zero || { echo "e2e: FAIL — could not restore podcasts2 slider to 0" >&2; exit 1; }
+L3=$(wsize)
+wait_captured "$L3" 30 || { echo "e2e: FAIL — capture stalled" >&2; exit 1; }
+R3=$(regime_rms "$(wsize)")
 BACK=$(python3 -c "print(f'{abs(20 * __import__(\"math\").log10($R1 / $R3)):.2f}')")
 vol_diag "podcasts2 back at 0: rms $R3 (|delta| ${BACK} dB)"
 okb=$(python3 -c "print(1 if float('$BACK') <= 2.0 else 0)")
@@ -192,8 +217,9 @@ e2e_tap_text "preamp toggle"
 e2e_wait_text "active" 20
 for i in $(seq 10); do e2e_tap_text "preamp minus"; sleep 0.2; done
 e2e_wait_text "-5.0 dB" 10
-sleep 16
-L4=$(wsize); R4=$(regime_rms "$L4")
+L4=$(wsize)
+wait_captured "$L4" 30 || { echo "e2e: FAIL — capture stalled" >&2; exit 1; }
+R4=$(regime_rms "$(wsize)")
 D_PRE=$(python3 -c "print(f'{20 * __import__(\"math\").log10($R3 / $R4):.2f}')")
 vol_diag "audio_preamp at -5 dB: rms $R4 (delta ${D_PRE} dB)"
 e2e_screenshot 03-preamp-minus5
