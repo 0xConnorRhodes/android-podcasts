@@ -2,6 +2,11 @@ package com.connor.podcasts2.ui
 
 import android.text.Html
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -22,6 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Forward30
@@ -36,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -65,11 +73,14 @@ private const val MIN_SPEED = 0.5f
 private const val MAX_SPEED = 2.5f
 private const val SPEED_STEP = 0.05f
 
+private const val TOOL_ANIMATION_MILLIS = 220
+
 /**
  * AntennaPod-style now playing screen: collapse chevron up top, big rounded
  * cover art (swappable for a shownotes pane), episode metadata, a pill row of
- * Shownotes / speed / dB, the seek bar, and the main controls row of
- * rewind / big play-pause / forward / next episode.
+ * Shownotes / speed / dB (speed expands into chevrons + slider), the seek bar,
+ * and the controls row of rewind / big play-pause / forward centered with
+ * next episode at the right edge.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,6 +94,14 @@ fun PlayerScreen(onBack: () -> Unit) {
     var showNotes by rememberSaveable { mutableStateOf(false) }
     var showPreamp by rememberSaveable { mutableStateOf(false) }
     var speedExpanded by rememberSaveable { mutableStateOf(false) }
+    // Mirror of the controller speed: chevron taps and slider drags update it
+    // directly so the label tracks even while paused (no playback state change
+    // would otherwise trigger recomposition). Re-read per episode.
+    var speed by remember(np?.guid) { mutableFloatStateOf(speedNow(app)) }
+    val onSpeedChange: (Float) -> Unit = {
+        speed = it
+        app.player.setSpeed(it)
+    }
 
     val now = np
     val sub = now?.let { n -> subs.firstOrNull { it.slug == n.slug && !it.deleted } }
@@ -167,23 +186,52 @@ fun PlayerScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
 
                 // AntennaPod's pill row: Shownotes / speed / dB (preamp, the
-                // app's per-podcast volume control). The speed pill opens the
-                // variable speed slider, like the audiobook player's tool row.
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = {
-                        if (episode?.description != null) showNotes = !showNotes
-                    }) {
-                        Icon(Icons.Filled.Info, contentDescription = null,
-                            modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Shownotes")
+                // app's per-podcast volume control). Tapping speed expands
+                // into the audiobook player's speed tool: the pill centers
+                // itself flanked by ± chevrons for fine stepping while the
+                // slider below opens; Shownotes and dB fold away until it
+                // collapses again.
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Spacer(Modifier.weight(1f))
+                    ToolPillVisibility(visible = !speedExpanded) {
+                        OutlinedButton(onClick = {
+                            if (episode?.description != null) showNotes = !showNotes
+                        }) {
+                            Icon(Icons.Filled.Info, contentDescription = null,
+                                modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Shownotes")
+                        }
+                    }
+                    ToolPillVisibility(visible = speedExpanded) {
+                        OutlinedIconButton(onClick = {
+                            onSpeedChange((speed - SPEED_STEP).coerceAtLeast(MIN_SPEED))
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Decrease speed")
+                        }
                     }
                     OutlinedButton(onClick = { speedExpanded = !speedExpanded }) {
-                        Text("${"%.2f".format(speedNow(app))}x")
+                        Text("${"%.2f".format(speed)}x")
                     }
-                    OutlinedButton(onClick = { showPreamp = !showPreamp }) {
-                        Text("dB")
+                    ToolPillVisibility(visible = speedExpanded) {
+                        OutlinedIconButton(onClick = {
+                            onSpeedChange((speed + SPEED_STEP).coerceAtMost(MAX_SPEED))
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Increase speed")
+                        }
                     }
+                    ToolPillVisibility(visible = !speedExpanded) {
+                        OutlinedButton(onClick = { showPreamp = !showPreamp }) {
+                            Text("dB")
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(8.dp))
 
@@ -191,9 +239,9 @@ fun PlayerScreen(onBack: () -> Unit) {
                 // toggles it. Expanding takes height from the weighted cover
                 // pane above, so the controls below never move.
                 SpeedSlider(
-                    speed = speedNow(app),
+                    speed = speed,
                     expanded = speedExpanded,
-                    onSpeedChange = { app.player.setSpeed(it) }
+                    onSpeedChange = onSpeedChange
                 )
 
                 if (showPreamp && sub != null) {
@@ -253,36 +301,43 @@ fun PlayerScreen(onBack: () -> Unit) {
 
                 Spacer(Modifier.height(20.dp))
 
-                // Control order: rewind | play/pause | forward | next. Speed
+                // Rewind / play / forward centered on screen, play exactly
+                // mid-screen; next episode pins to the right edge. Speed
                 // lives in the pill row above, where its slider opens.
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ControlsButton(onClick = { app.player.skip(-30) }) {
-                        Icon(Icons.Filled.Replay30, contentDescription = "Back 30s",
-                            modifier = Modifier.size(32.dp))
-                    }
-                    FilledIconButton(
-                        onClick = { app.player.togglePlayPause() },
-                        modifier = Modifier.size(76.dp),
-                        shape = CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
+                Box(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (now.isPlaying) "Pause" else "Play",
-                            modifier = Modifier.size(44.dp)
-                        )
+                        ControlsButton(onClick = { app.player.skip(-30) }) {
+                            Icon(Icons.Filled.Replay30, contentDescription = "Back 30s",
+                                modifier = Modifier.size(32.dp))
+                        }
+                        FilledIconButton(
+                            onClick = { app.player.togglePlayPause() },
+                            modifier = Modifier.size(76.dp),
+                            shape = CircleShape,
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Icon(
+                                if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (now.isPlaying) "Pause" else "Play",
+                                modifier = Modifier.size(44.dp)
+                            )
+                        }
+                        ControlsButton(onClick = { app.player.skip(30) }) {
+                            Icon(Icons.Filled.Forward30, contentDescription = "Forward 30s",
+                                modifier = Modifier.size(32.dp))
+                        }
                     }
-                    ControlsButton(onClick = { app.player.skip(30) }) {
-                        Icon(Icons.Filled.Forward30, contentDescription = "Forward 30s",
-                            modifier = Modifier.size(32.dp))
-                    }
-                    ControlsButton(onClick = { app.player.skipToNext() }) {
+                    ControlsButton(
+                        onClick = { app.player.skipToNext() },
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    ) {
                         Icon(Icons.Filled.SkipNext, contentDescription = "Next episode",
                             modifier = Modifier.size(32.dp))
                     }
@@ -308,8 +363,28 @@ fun PlayerScreen(onBack: () -> Unit) {
 
 /** Small icon-style button used for the secondary controls. */
 @Composable
-private fun ControlsButton(onClick: () -> Unit, content: @Composable () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(52.dp), content = content)
+private fun ControlsButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    IconButton(onClick = onClick, modifier = modifier.size(52.dp), content = content)
+}
+
+/**
+ * Pill slot that folds away while the speed tool is expanded (and vice
+ * versa), ported from the audiobook player's tool-row animation.
+ */
+@Composable
+private fun ToolPillVisibility(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = scaleIn(tween(TOOL_ANIMATION_MILLIS)) + fadeIn(tween(TOOL_ANIMATION_MILLIS)),
+        exit = scaleOut(targetScale = 0f, tween(TOOL_ANIMATION_MILLIS)) +
+            fadeOut(tween(TOOL_ANIMATION_MILLIS))
+    ) {
+        content()
+    }
 }
 
 private fun speedNow(app: App): Float =
