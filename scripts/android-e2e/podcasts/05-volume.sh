@@ -216,8 +216,8 @@ okb=$(python3 -c "print(1 if float('$BACK') <= 2.0 else 0)")
 # same ~1 dB-per-unit reference.
 vol_diag "reference: audio_preamp measures 1.00 dB per unit (its 05-volume)"
 
-# cleanup
-e2e_tap_text "preamp toggle"
-e2e_wait_text "Off" 15
-e2e_screenshot 04-off
+# cleanup: restore the podcast to default (no gain) and screenshot
+e2e_tap_text "Use default" 2>/dev/null || true
+sleep 2
+e2e_screenshot 04-done
 vol_diag "PASS — podcasts2 slider attenuates captured output ${D_P2} dB at the -5 dial (reference: ~5 dB)"
