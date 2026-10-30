@@ -103,9 +103,12 @@ class PlayerConnection(
         }, ContextCompat.getMainExecutor(app))
     }
 
-    /** Play an episode: local file if downloaded, else stream the enclosure. */
+    /** Play an episode now: local file if downloaded, else stream the
+     *  enclosure. If the episode is queued, it leaves the queue (it is the
+     *  current episode); the rest of the queue stays behind it. */
     fun play(sub: Subscription, episode: Episode) {
         val a = app.applicationContext as App
+        a.queue.remove(sub.slug, episode.guid)
         val file = a.downloadManager.fileFor(sub, episode)
         val uri: Uri = file?.let { Uri.fromFile(it) }
             ?: Uri.parse(com.connor.podcasts2.data.enclosureTransportUrl(episode.enclosureUrl))
@@ -162,24 +165,30 @@ class PlayerConnection(
         if (c.isPlaying) c.pause() else c.play()
     }
 
-    /** Jump to the next unfinished episode of the current podcast (the same
-     *  auto-advance onEnded uses, minus the finished mark). */
-    fun skipToNext() {
+    /** Advance to the queue head (the same move the end-of-episode
+     *  auto-advance makes, minus the finished mark). With an empty queue
+     *  playback stops — the queue is the only episode sequence.
+     *  Returns true if a queued episode started. */
+    fun skipToNext(): Boolean {
+        saveCurrent(finished = false)
+        return advanceToQueueHead()
+    }
+
+    /** Resolve a queue entry to its episode and play it, skipping entries
+     *  whose feed or episode vanished (unsubscribed / refreshed away).
+     *  Consumes entries as it goes; returns false when the queue is empty. */
+    private fun advanceToQueueHead(): Boolean {
         val a = app.applicationContext as App
-        val key = currentKey ?: return
-        val sub = a.subs.bySlug(key.first) ?: return
-        val snapshot = a.feeds.get(key.first) ?: return
-        val idx = snapshot.episodes.indexOfFirst { it.guid == key.second }
-        if (idx < 0) return
-        for (next in snapshot.episodes.subList(idx + 1, snapshot.episodes.size)) {
-            val st = a.episodes.get(key.first, next.guid)
-            if (st?.finished == true) continue
-            saveCurrent(finished = false)
-            if (a.downloadManager.fileFor(sub, next) == null) {
-                a.downloadManager.enqueue(sub, next)
+        while (true) {
+            val item = a.queue.popHead() ?: return false
+            val sub = a.subs.bySlug(item.slug) ?: continue
+            val episode = a.feeds.get(item.slug)?.episodes?.firstOrNull { it.guid == item.guid }
+                ?: continue
+            if (a.downloadManager.fileFor(sub, episode) == null) {
+                a.downloadManager.enqueue(sub, episode)
             }
-            play(sub, next)
-            return
+            play(sub, episode)
+            return true
         }
     }
 
@@ -208,22 +217,9 @@ class PlayerConnection(
     private fun onEnded() {
         saveCurrent(finished = true)
         pushCurrent(finished = true)
-        val a = app.applicationContext as App
-        val key = currentKey ?: return
-        val sub = a.subs.bySlug(key.first) ?: return
-        val snapshot = a.feeds.get(key.first) ?: return
-        val idx = snapshot.episodes.indexOfFirst { it.guid == key.second }
-        if (idx < 0) return
-        // auto-advance to the next unfinished episode in feed order
-        for (next in snapshot.episodes.subList(idx + 1, snapshot.episodes.size)) {
-            val st = a.episodes.get(key.first, next.guid)
-            if (st?.finished == true) continue
-            if (a.downloadManager.fileFor(sub, next) == null) {
-                a.downloadManager.enqueue(sub, next)
-            }
-            play(sub, next)
-            return
-        }
+        // Queue-strict advance: the Up Next queue replaces the old
+        // next-unfinished-episode-in-feed-order behavior. Empty queue = stop.
+        advanceToQueueHead()
     }
 
     private fun saveCurrent(finished: Boolean, mutate: (com.connor.podcasts2.data.EpisodeState) -> com.connor.podcasts2.data.EpisodeState = { it }) {

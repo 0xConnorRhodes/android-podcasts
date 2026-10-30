@@ -34,6 +34,8 @@ class App : Application() {
         private set
     lateinit var downloads: DownloadStore
         private set
+    lateinit var queue: com.connor.podcasts2.data.QueueStore
+        private set
     lateinit var network: NetworkMonitor
         private set
     lateinit var fetcher: FeedFetcher
@@ -56,6 +58,7 @@ class App : Application() {
         episodes = EpisodeStore(this)
         feeds = FeedCache(this)
         downloads = DownloadStore(this)
+        queue = com.connor.podcasts2.data.QueueStore(this)
         network = NetworkMonitor(this)
         val client = podcasts2HttpClient()
         fetcher = FeedFetcher(client, network)

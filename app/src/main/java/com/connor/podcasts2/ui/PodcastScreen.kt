@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
@@ -39,6 +42,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,6 +51,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -71,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.App
 import com.connor.podcasts2.data.DownloadState
 import com.connor.podcasts2.data.Episode
+import com.connor.podcasts2.data.QueueItem
 import com.connor.podcasts2.data.Subscription
 import com.connor.podcasts2.data.effectiveGainDb
 import com.connor.podcasts2.data.nowIso
@@ -90,7 +96,8 @@ private enum class EpisodeFilter(val mode: String, val label: String) {
 fun PodcastScreen(
     slug: String,
     onBack: () -> Unit,
-    onOpenPlayer: () -> Unit
+    onOpenPlayer: () -> Unit,
+    onOpenQueue: () -> Unit
 ) {
     val app = App.get()
     val subs by app.subs.subs.collectAsState()
@@ -107,6 +114,29 @@ fun PodcastScreen(
     var filter by remember(slug) { mutableStateOf(app.settings.episodeFilter(slug)) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    fun setOneFinished(s: Subscription, ep: Episode, finished: Boolean) {
+        scope.launch {
+            val st = app.episodes.update(s.slug, ep.guid) {
+                it.copy(finished = finished, positionMs = if (finished) it.positionMs else 0)
+            }
+            runCatching { app.sync.pushEp(st) }
+            snackbar.showSnackbar(if (finished) "Marked played" else "Marked unplayed")
+        }
+    }
+
+    /** Queue one episode (head or tail) with an Undo snackbar. */
+    fun queueEpisode(ep: Episode, next: Boolean) {
+        val item = QueueItem(slug, ep.guid)
+        if (next) app.queue.addNext(item) else app.queue.addLast(item)
+        scope.launch {
+            val r = snackbar.showSnackbar(
+                "1 episode added to Up Next",
+                actionLabel = "Undo"
+            )
+            if (r == SnackbarResult.ActionPerformed) app.queue.remove(item.slug, item.guid)
+        }
+    }
 
     // Bulk mark played/unplayed: write local state, then push each one so
     // other synced devices see it (push is a no-op offline; flushOutdated
@@ -151,7 +181,7 @@ fun PodcastScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (selection.isEmpty()) {
-                NowPlayingBar(onOpenPlayer)
+                NowPlayingBar(onOpenPlayer, onOpenQueue)
             } else {
                 SelectionSheet(
                     count = selection.size,
@@ -352,6 +382,16 @@ fun PodcastScreen(
                             },
                             onDelete = {
                                 if (sub != null) app.downloadManager.delete(sub, ep)
+                            },
+                            onQueueNext = { queueEpisode(ep, next = true) },
+                            onQueueLast = { queueEpisode(ep, next = false) },
+                            onTogglePlayed = {
+                                sub?.let { s ->
+                                    setOneFinished(
+                                        s, ep,
+                                        states["$slug\t${ep.guid}"]?.finished != true
+                                    )
+                                }
                             }
                         )
                     }
@@ -424,7 +464,10 @@ private fun EpisodeRow(
     onToggleSelect: () -> Unit,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onQueueNext: () -> Unit,
+    onQueueLast: () -> Unit,
+    onTogglePlayed: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
     Column(
@@ -527,6 +570,73 @@ private fun EpisodeRow(
                     IconButton(onClick = onDownload) {
                         Icon(Icons.Filled.Download, contentDescription = "Download")
                     }
+            }
+            // Row menu: queue placement + the same download/played actions.
+            // Hidden while selecting so it doesn't read as a selection
+            // action; the selection sheet owns bulk operations.
+            if (!selecting) {
+                var menuOpen by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Play next") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.PlaylistPlay,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            onClick = { menuOpen = false; onQueueNext() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Play last") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.PlaylistAdd,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            onClick = { menuOpen = false; onQueueLast() }
+                        )
+                        HorizontalDivider()
+                        if (record?.state == DownloadState.DONE) {
+                            DropdownMenuItem(
+                                text = { Text("Delete download") },
+                                leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                                onClick = { menuOpen = false; onDelete() }
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("Download") },
+                                leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                                onClick = { menuOpen = false; onDownload() }
+                            )
+                        }
+                        if (state?.finished == true) {
+                            DropdownMenuItem(
+                                text = { Text("Mark unplayed") },
+                                leadingIcon = {
+                                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null)
+                                },
+                                onClick = { menuOpen = false; onTogglePlayed() }
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("Mark played") },
+                                leadingIcon = { Icon(Icons.Filled.DoneAll, contentDescription = null) },
+                                onClick = { menuOpen = false; onTogglePlayed() }
+                            )
+                        }
+                    }
+                }
             }
             IconButton(onClick = onPlay) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
