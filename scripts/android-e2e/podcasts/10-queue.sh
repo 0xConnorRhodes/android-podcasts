@@ -94,6 +94,7 @@ e2e_wait_text "Collapse" 30           # full player is up, episode one playing
 # --- the miniplayer queue button opens the full-screen queue page ------------
 adb_e shell input keyevent 4          # collapse to the list; miniplayer bar shows
 sleep 1
+e2e_screenshot 03b-miniplayer-badge  # badge on the miniplayer queue button
 e2e_tap_text "Up Next queue"
 e2e_wait_text "NOW PLAYING" 10
 e2e_wait_text "UP NEXT" 10
