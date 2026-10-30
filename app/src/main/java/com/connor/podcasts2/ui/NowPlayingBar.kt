@@ -30,11 +30,25 @@ import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.App
 
 /**
+ * The queue-count badge: deliberately monochrome (dark-gray pill, white
+ * text) instead of Material's red default, so a full queue never reads as
+ * an unread-notification alert. Shared by the miniplayer and the player
+ * page's cover-corner queue button.
+ */
+@Composable
+fun QueueCountBadge(count: Int) {
+    Badge(
+        containerColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        contentColor = MaterialTheme.colorScheme.surface
+    ) { Text("$count") }
+}
+
+/**
  * AntennaPod-style miniplayer: cover art, episode title over podcast name,
  * a bare play/pause button, and a hairline progress bar along the bottom
  * edge of the bar. Pinned above the bottom of the screen; tapping anywhere
- * else on it opens the full player. The queue button (with a live count
- * badge) opens the Up Next sheet.
+ * else on it opens the full player. The queue button (with a count badge)
+ * opens the player on the Up Next queue page.
  */
 @Composable
 fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
@@ -89,7 +103,7 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                             BadgedBox(
                                 badge = {
                                     if (queueCount.isNotEmpty()) {
-                                        Badge { Text("${queueCount.size}") }
+                                        QueueCountBadge(queueCount.size)
                                     }
                                 }
                             ) {
