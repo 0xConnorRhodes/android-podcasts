@@ -9,8 +9,15 @@ import com.connor.podcasts2.data.parseChaptersJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 
+// Robolectric: parseChaptersJson uses org.json, which is a stub in plain JVM
+// unit tests (returnDefaultValues=true makes every parse yield emptyList).
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ChaptersTest {
 
     // --- parseChaptersJson ------------------------------------------------
@@ -69,7 +76,7 @@ class ChaptersTest {
     @Test
     fun `finds chapter by position`() {
         assertEquals(0, findChapterIndex(chapters, 0))
-        assertEquals(1, findChapterIndex(chapters, 389_999))
+        assertEquals(0, findChapterIndex(chapters, 389_999))
         assertEquals(1, findChapterIndex(chapters, 390_000))
         assertEquals(2, findChapterIndex(chapters, 5_430_000))
         assertEquals(-1, findChapterIndex(emptyList(), 5_430_000))
