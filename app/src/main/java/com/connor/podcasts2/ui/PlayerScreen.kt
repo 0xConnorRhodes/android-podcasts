@@ -16,6 +16,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -264,7 +265,14 @@ fun PlayerScreen(onBack: () -> Unit) {
                         title = now.podcast,
                         contentDescription = "Cover art",
                         cornerRadius = 16.dp,
-                        modifier = Modifier.aspectRatio(1f)
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            // Double-tap the cover toggles play/pause.
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onDoubleTap = { app.player.togglePlayPause() }
+                                )
+                            }
                     )
                 }
             }
