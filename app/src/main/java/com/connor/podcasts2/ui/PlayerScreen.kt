@@ -303,6 +303,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .offset(x = 10.dp, y = 10.dp)
+                                .size(52.dp)
                         ) {
                             // Badge is a sibling of the IconButton, not its child:
                             // IconButton clips content to a circle, which cut the
