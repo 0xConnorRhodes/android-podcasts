@@ -1,6 +1,8 @@
 package com.connor.podcasts2.ui
 
 import android.text.Html
+import android.text.SpannedString
+import android.text.style.URLSpan
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -28,6 +30,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.LinkAnnotation
+import androidx.compose.foundation.text.TextLinkStyles
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -70,9 +74,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.App
@@ -627,8 +636,9 @@ private fun SpeedSlider(
     }
 }
 
-/** Show notes as plain text: RSS bodies are HTML, so decode entities and
- *  strip tags the same way AntennaPod's shownotes view flattens them. */
+/** Show notes: RSS bodies are HTML, so flatten the markup but keep <a href>
+ *  links highlighted and tappable (LinkAnnotation.Url opens the browser),
+ *  like AntennaPod's shownotes view. */
 @Composable
 private fun ShowNotesText(description: String?) {
     if (description.isNullOrBlank()) {
@@ -639,9 +649,37 @@ private fun ShowNotesText(description: String?) {
         )
         return
     }
-    val text = remember(description) {
-        runCatching { Html.fromHtml(description, Html.FROM_HTML_MODE_LEGACY).toString() }
-            .getOrDefault(description)
+    val linkColor = MaterialTheme.colorScheme.primary
+    val text = remember(description, linkColor) {
+        notesToAnnotatedString(description, linkColor)
     }
     Text(text, style = MaterialTheme.typography.bodyMedium)
+}
+
+/** Html.fromHtml keeps a URLSpan for every <a> tag while flattening the rest
+ *  of the markup; convert each span into a Compose link annotation so the
+ *  link text is highlighted and a tap launches the url. */
+private fun notesToAnnotatedString(html: String, linkColor: Color): AnnotatedString {
+    val spanned = runCatching { Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY) }
+        .getOrDefault(SpannedString(html))
+    return buildAnnotatedString {
+        append(spanned.toString())
+        for (span in spanned.getSpans(0, spanned.length, URLSpan::class.java)) {
+            val start = spanned.getSpanStart(span)
+            val end = spanned.getSpanEnd(span)
+            if (start < end && span.url.isNotBlank()) {
+                addLink(
+                    LinkAnnotation.Url(
+                        span.url,
+                        TextLinkStyles(
+                            style = SpanStyle(
+                                color = linkColor,
+                                textDecoration = TextDecoration.Underline
+                            )
+                        )
+                    )
+                )
+            }
+        }
+    }
 }
