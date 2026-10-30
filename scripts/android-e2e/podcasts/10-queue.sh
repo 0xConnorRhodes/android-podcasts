@@ -101,10 +101,13 @@ e2e_wait_text "E2E Queue Second" 10   # the queued row, on the queue page
 e2e_screenshot 04-queue-page
 
 # --- swipe right: queue page -> player page; swipe left: back again ----------
-adb_e shell input swipe 150 1700 850 1700 250
+# y=2250 is empty space on BOTH pages: on the player it sits below the skip
+# silence toggle (the slider above consumes horizontal drags as seeks, and
+# the cover art toggles play/pause), on the queue page it's blank list area.
+adb_e shell input swipe 150 2250 850 2250 250
 e2e_wait_text "Collapse" 10
 e2e_screenshot 05-swiped-to-player
-adb_e shell input swipe 850 1700 150 1700 250
+adb_e shell input swipe 850 2250 150 2250 250
 e2e_wait_text "NOW PLAYING" 10
 e2e_screenshot 06-swiped-to-queue
 
