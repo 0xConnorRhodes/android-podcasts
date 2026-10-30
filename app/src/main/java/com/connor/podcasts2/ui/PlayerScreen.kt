@@ -13,6 +13,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.graphics.ExperimentalAnimationGraphicsApi
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
@@ -532,6 +533,7 @@ fun PlayerScreen(onBack: () -> Unit) {
  * playback and a dark circle pops from the center while a pause/play glyph
  * morphs inside it (the shared avd_pause_to_play animated vector).
  */
+@OptIn(ExperimentalAnimationGraphicsApi::class)
 @Composable
 private fun CoverWithPlayPauseBurst(
     coverUrl: String?,
