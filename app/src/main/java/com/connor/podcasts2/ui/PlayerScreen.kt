@@ -61,7 +61,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay30
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -313,18 +312,20 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                     CircleShape
                                 )
                         ) {
-                            BadgedBox(
-                                badge = {
-                                    if (queueCount.isNotEmpty()) {
-                                        QueueCountBadge(queueCount.size)
-                                    }
-                                }
-                            ) {
+                            // Manual badge placement (not BadgedBox): keeps the
+                            // count fully inside the button circle, nothing to clip.
+                            Box(Modifier.fillMaxSize()) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.PlaylistPlay,
                                     contentDescription = "Up Next queue",
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.align(Alignment.Center)
                                 )
+                                if (queueCount.isNotEmpty()) {
+                                    QueueCountBadge(
+                                        queueCount.size,
+                                        Modifier.align(Alignment.TopEnd)
+                                    )
+                                }
                             }
                         }
                     }
