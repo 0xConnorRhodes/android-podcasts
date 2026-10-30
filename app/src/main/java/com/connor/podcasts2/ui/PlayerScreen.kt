@@ -6,12 +6,16 @@ import android.text.style.URLSpan
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.graphics.res.animatedVectorResource
+import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
+import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
@@ -72,6 +76,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -84,6 +89,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -99,6 +105,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.App
+import com.connor.podcasts2.R
 import com.connor.podcasts2.data.Chapter
 import com.connor.podcasts2.data.chapterBackTarget
 import com.connor.podcasts2.data.chapterForwardTarget
@@ -106,6 +113,7 @@ import com.connor.podcasts2.data.effectiveGainDb
 import com.connor.podcasts2.data.findChapterIndex
 import com.connor.podcasts2.data.nowIso
 import com.connor.podcasts2.data.parseDateMs
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -260,19 +268,12 @@ fun PlayerScreen(onBack: () -> Unit) {
                     // square fits the SMALLER dimension, so unfolded/foldable
                     // screens (near-square windows) can't balloon it to the
                     // full window width. Box centers it.
-                    PodcastArtwork(
+                    CoverWithPlayPauseBurst(
                         coverUrl = now.coverUrl,
                         title = now.podcast,
-                        contentDescription = "Cover art",
-                        cornerRadius = 16.dp,
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            // Double-tap the cover toggles play/pause.
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onDoubleTap = { app.player.togglePlayPause() }
-                                )
-                            }
+                        playing = now.isPlaying,
+                        onPlayPause = { app.player.togglePlayPause() },
+                        modifier = Modifier.aspectRatio(1f)
                     )
                 }
             }
@@ -523,6 +524,95 @@ fun PlayerScreen(onBack: () -> Unit) {
                 showChapters = false
             }
         )
+    }
+}
+
+/**
+ * Cover art with the audiobook player's play/pause burst: double-tap toggles
+ * playback and a dark circle pops from the center while a pause/play glyph
+ * morphs inside it (the shared avd_pause_to_play animated vector).
+ */
+@Composable
+private fun CoverWithPlayPauseBurst(
+    coverUrl: String?,
+    title: String,
+    playing: Boolean,
+    onPlayPause: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var burstKey by remember { mutableIntStateOf(0) }
+    var burstShowsPause by remember { mutableStateOf(false) }
+    val overlayAlpha = remember { Animatable(0f) }
+    val overlayScale = remember { Animatable(0.75f) }
+
+    LaunchedEffect(burstKey) {
+        if (burstKey == 0) return@LaunchedEffect
+        overlayAlpha.snapTo(0.95f)
+        overlayScale.snapTo(0.72f)
+        coroutineScope {
+            val scaleAnim = launch {
+                overlayScale.animateTo(
+                    targetValue = 1.18f,
+                    animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)
+                )
+            }
+            val fadeAnim = launch {
+                overlayAlpha.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = 400,
+                        delayMillis = 140,
+                        easing = FastOutLinearInEasing
+                    )
+                )
+            }
+            scaleAnim.join()
+            fadeAnim.join()
+        }
+    }
+
+    Box(
+        modifier.pointerInput(playing) {
+            detectTapGestures(
+                onDoubleTap = {
+                    burstShowsPause = playing
+                    burstKey += 1
+                    onPlayPause()
+                }
+            )
+        }
+    ) {
+        PodcastArtwork(
+            coverUrl = coverUrl,
+            title = title,
+            contentDescription = "Cover art",
+            cornerRadius = 16.dp,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(88.dp)
+                .graphicsLayer {
+                    alpha = overlayAlpha.value
+                    scaleX = overlayScale.value
+                    scaleY = overlayScale.value
+                }
+                .background(Color(0x99000000), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                modifier = Modifier.size(44.dp),
+                painter = rememberAnimatedVectorPainter(
+                    animatedImageVector = AnimatedImageVector.animatedVectorResource(
+                        id = R.drawable.avd_pause_to_play
+                    ),
+                    atEnd = !burstShowsPause
+                ),
+                contentDescription = null,
+                tint = Color.White
+            )
+        }
     }
 }
 
