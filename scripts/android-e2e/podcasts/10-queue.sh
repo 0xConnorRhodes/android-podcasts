@@ -103,9 +103,12 @@ e2e_wait_text "E2E Queue Second" 45
 e2e_screenshot 05-advanced
 note "auto-advance played the queued episode"
 
-# --- queue drained: reopen the sheet and assert it is empty ------------------
+# --- queue drained: reopen the sheet and assert it counts zero ---------------
+# (with an episode still playing the sheet shows the now-playing card and a
+# zero-count header; the "Nothing queued" text is only for no-playback at all)
 e2e_tap_text "Up Next queue"
-e2e_wait_text "Nothing queued" 10
+e2e_wait_text "NOW PLAYING" 10
+e2e_wait_text "0 episodes" 10
 e2e_screenshot 06-empty
 note "queue drained after advance"
 
