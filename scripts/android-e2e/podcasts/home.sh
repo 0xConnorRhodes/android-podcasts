@@ -28,7 +28,7 @@ cat > "$FIXTURE_DIR/feed.xml" <<'XML'
     <title>E2E Episode One</title>
     <guid>e2e-1</guid>
     <itunes:duration>3725</itunes:duration>
-    <enclosure url="http://127.0.0.1:8123/e2e-1.mp3" type="audio/mpeg" length="1000"/>
+    <enclosure url="http://127.0.0.1:8123/e2e-1.wav" type="audio/wav" length="264600"/>
   </item>
   <item>
     <title>E2E Episode Two</title>
@@ -39,7 +39,18 @@ cat > "$FIXTURE_DIR/feed.xml" <<'XML'
 </channel>
 </rss>
 XML
-printf 'x' > "$FIXTURE_DIR/e2e-1.mp3"
+# Episode one gets a REAL 3 s wav: the swipe scenario plays it, and ExoPlayer
+# must parse it for nowPlaying (mini bar) to settle — a 1-byte bogus mp3
+# errors playback out from under the bar mid-scenario.
+python3 - "$FIXTURE_DIR/e2e-1.wav" <<'EOF'
+import wave, math, struct, sys
+w = wave.open(sys.argv[1], "w")
+w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+frames = bytearray()
+for i in range(44100 * 3):
+    frames += struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 44100)))
+w.writeframes(bytes(frames)); w.close()
+EOF
 printf 'x' > "$FIXTURE_DIR/e2e-2.mp3"
 
 python3 -m http.server 8123 --directory "$FIXTURE_DIR" >/dev/null 2>&1 &
@@ -68,3 +79,29 @@ e2e_tap_text "E2E Show"
 e2e_wait_text "E2E Episode One" 30
 e2e_wait_text "E2E Episode Two" 15
 e2e_screenshot 03-episodes
+
+# 4. playing an episode opens the player; swiping down on it collapses back
+#    to the podcast screen with the episode in the mini player bar
+#    (the chevron's gesture twin — regression guard for the swipe dismiss)
+e2e_tap_text "E2E Episode One"
+e2e_wait_text "Collapse" 30            # full player is up
+sleep 2                                # let playback settle
+e2e_screenshot 04-player
+
+# Swipe down mid-screen (cover-art area), well past the 150dp dismiss
+# threshold. Coordinates from the emulator's real display size.
+SIZE=$(adb_e shell wm size | tr -dc '0-9x')
+W=${SIZE%x*}; H=${SIZE#*x}
+X=$((W / 2)); Y1=$((H * 35 / 100)); Y2=$((H * 90 / 100))
+adb_e shell input swipe $X $Y1 $X $Y2 250
+e2e_wait_text "E2E Show" 15            # podcast screen header is back
+# The player must be gone, not mid pop-transition: poll for the chevron's
+# disappearance ("E2E Show" can peek through during the exit animation).
+GONE=0
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    if ! e2e_text_on_screen "Collapse"; then GONE=1; break; fi
+    sleep 1
+done
+[ "$GONE" = 1 ] || { echo "e2e: player still up after swipe-down" >&2; exit 1; }
+e2e_assert_text "E2E Episode One"      # mini bar keeps the playing episode
+e2e_screenshot 05-swipe-collapsed

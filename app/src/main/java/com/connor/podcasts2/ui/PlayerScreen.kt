@@ -4,6 +4,9 @@ import android.text.Html
 import android.text.SpannedString
 import android.text.style.URLSpan
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,6 +14,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,11 +74,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -83,6 +91,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.App
 import com.connor.podcasts2.data.Chapter
@@ -92,6 +101,8 @@ import com.connor.podcasts2.data.effectiveGainDb
 import com.connor.podcasts2.data.findChapterIndex
 import com.connor.podcasts2.data.nowIso
 import com.connor.podcasts2.data.parseDateMs
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** Speed slider range and step, matching the audiobook player's fine control. */
 private const val MIN_SPEED = 0.5f
@@ -141,7 +152,43 @@ fun PlayerScreen(onBack: () -> Unit) {
     }
     val duration = now?.durationMs ?: 0L
 
+    // Swipe-down-to-collapse, the chevron's gesture twin: the whole player
+    // follows the finger, and past 150dp it pops back to the previous screen
+    // (mini player bar takes over), otherwise it springs back up. Drags that
+    // start on the scrollable show-notes pane are consumed by the scroll
+    // first, so swiping still scrolls notes.
+    val back = rememberUpdatedState(onBack)
+    val dragY = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
     Scaffold(
+        modifier = Modifier
+            .offset { IntOffset(0, dragY.value.roundToInt()) }
+            .pointerInput(Unit) {
+                val dismissPx = 150.dp.toPx()
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            dragY.snapTo((dragY.value + dragAmount).coerceAtLeast(0f))
+                        }
+                    },
+                    onDragEnd = {
+                        scope.launch {
+                            if (dragY.value >= dismissPx) back.value()
+                            else dragY.animateTo(
+                                0f,
+                                spring(stiffness = Spring.StiffnessMediumLow)
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            dragY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                        }
+                    }
+                )
+            },
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             // AntennaPod collapses the player with a downward chevron.
