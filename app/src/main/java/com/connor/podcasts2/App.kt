@@ -44,6 +44,8 @@ class App : Application() {
         private set
     lateinit var player: PlayerConnection
         private set
+    lateinit var chapters: com.connor.podcasts2.player.ChaptersStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -73,6 +75,18 @@ class App : Application() {
         downloadManager = DownloadManager(this, client, downloads, fetcher)
         player = PlayerConnection(this, sync)
         player.connect()
+        chapters = com.connor.podcasts2.player.ChaptersStore(
+            client = client,
+            episodeOf = { slug, guid ->
+                feeds.get(slug)?.episodes?.firstOrNull { it.guid == guid }
+            },
+            fileFor = { slug, guid ->
+                val sub = subs.bySlug(slug) ?: return@ChaptersStore null
+                val ep = feeds.get(slug)?.episodes?.firstOrNull { it.guid == guid } ?: return@ChaptersStore null
+                downloadManager.fileFor(sub, ep)
+            }
+        )
+        chapters.attach(player)
 
         applicationScope.launch {
             sync.pull()

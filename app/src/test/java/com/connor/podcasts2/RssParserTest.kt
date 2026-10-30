@@ -15,7 +15,7 @@ class RssParserTest {
 
     private val feed = """
         <?xml version="1.0" encoding="UTF-8"?>
-        <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+        <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:podcast="https://podcastindex.org/namespace/1.0">
         <channel>
           <title>Test Show</title>
           <itunes:image href="https://example.com/cover.jpg"/>
@@ -26,6 +26,7 @@ class RssParserTest {
             <itunes:duration>1:02:05</itunes:duration>
             <description>short teaser</description>
             <content:encoded><![CDATA[<h2>Full show notes</h2>with links]]></content:encoded>
+            <podcast:chapters url="https://example.com/ep1-chapters.json" type="application/json+chapters"/>
             <enclosure url="https://example.com/ep1.mp3" type="audio/mpeg" length="12345678"/>
           </item>
           <item>
@@ -63,6 +64,9 @@ class RssParserTest {
         assertNotNull(ep1.pubDate)
         // content:encoded wins over the teaser description
         assertEquals("<h2>Full show notes</h2>with links", ep1.description)
+        // podcast:chapters sidecar URL captured; episodes without one are null
+        assertEquals("https://example.com/ep1-chapters.json", ep1.chaptersUrl)
+        assertNull(snapshot.episodes[1].chaptersUrl)
 
         val ep4 = snapshot.episodes[2]
         assertEquals("https://example.com/ep4.mp3", ep4.guid)

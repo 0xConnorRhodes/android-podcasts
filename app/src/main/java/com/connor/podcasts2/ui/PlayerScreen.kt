@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -19,9 +20,13 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +34,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardDoubleArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Forward30
@@ -38,10 +45,13 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
@@ -50,6 +60,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -60,11 +71,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.App
+import com.connor.podcasts2.data.Chapter
+import com.connor.podcasts2.data.chapterBackTarget
+import com.connor.podcasts2.data.chapterForwardTarget
 import com.connor.podcasts2.data.effectiveGainDb
+import com.connor.podcasts2.data.findChapterIndex
 import com.connor.podcasts2.data.nowIso
 import com.connor.podcasts2.data.parseDateMs
 
@@ -79,8 +95,12 @@ private const val TOOL_ANIMATION_MILLIS = 220
  * AntennaPod-style now playing screen: collapse chevron up top, big rounded
  * cover art (swappable for a shownotes pane), episode metadata, a pill row of
  * Shownotes / speed / dB (speed expands into chevrons + slider), the seek bar,
- * and the controls row of rewind / big play-pause / forward centered with
- * next episode at the right edge.
+ * and the controls row of prev-chapter / rewind / big play-pause / forward /
+ * next-chapter centered with next episode at the right edge.
+ *
+ * Episodes with chapters (Podcasting 2.0 JSON sidecar or ID3 CHAP frames, see
+ * ChaptersStore) additionally show a circled chapter chip right of the episode
+ * title that opens a bottom sheet chapter picker.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,7 +113,9 @@ fun PlayerScreen(onBack: () -> Unit) {
     val skipSilence by app.settings.skipSilence.collectAsState()
     var showNotes by rememberSaveable { mutableStateOf(false) }
     var showPreamp by rememberSaveable { mutableStateOf(false) }
+    var showChapters by rememberSaveable { mutableStateOf(false) }
     var speedExpanded by rememberSaveable { mutableStateOf(false) }
+    val chapters by app.chapters.chapters.collectAsState()
     // Mirror of the controller speed: chevron taps and slider drags update it
     // directly so the label tracks even while paused (no playback state change
     // would otherwise trigger recomposition). Re-read per episode.
@@ -176,13 +198,29 @@ fun PlayerScreen(onBack: () -> Unit) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    now.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                // Episode title with the circled current-chapter chip to its
+                // right; the chip IS the chapters button (tap = picker sheet).
+                val chapterIdx = findChapterIndex(chapters, position)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        now.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (chapterIdx >= 0) {
+                        Spacer(Modifier.width(10.dp))
+                        ChapterChip(
+                            chapter = chapters[chapterIdx],
+                            onClick = { showChapters = true }
+                        )
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
 
                 // AntennaPod's pill row: Shownotes / speed / dB (preamp, the
@@ -310,6 +348,18 @@ fun PlayerScreen(onBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        // Chapter skips, only when the episode has chapters.
+                        // Back: restart the chapter, or the previous one when
+                        // already near its start (chapterBackTarget).
+                        if (chapters.isNotEmpty()) {
+                            ControlsButton(onClick = {
+                                chapterBackTarget(chapters, position)?.let { app.player.seekTo(it) }
+                            }) {
+                                Icon(Icons.AutoMirrored.Filled.KeyboardDoubleArrowLeft,
+                                    contentDescription = "Previous chapter",
+                                    modifier = Modifier.size(30.dp))
+                            }
+                        }
                         ControlsButton(onClick = { app.player.skip(-30) }) {
                             Icon(Icons.Filled.Replay30, contentDescription = "Back 30s",
                                 modifier = Modifier.size(32.dp))
@@ -332,6 +382,15 @@ fun PlayerScreen(onBack: () -> Unit) {
                         ControlsButton(onClick = { app.player.skip(30) }) {
                             Icon(Icons.Filled.Forward30, contentDescription = "Forward 30s",
                                 modifier = Modifier.size(32.dp))
+                        }
+                        if (chapters.isNotEmpty()) {
+                            ControlsButton(onClick = {
+                                chapterForwardTarget(chapters, position)?.let { app.player.seekTo(it) }
+                            }) {
+                                Icon(Icons.AutoMirrored.Filled.KeyboardDoubleArrowRight,
+                                    contentDescription = "Next chapter",
+                                    modifier = Modifier.size(30.dp))
+                            }
                         }
                     }
                     ControlsButton(
@@ -356,6 +415,144 @@ fun PlayerScreen(onBack: () -> Unit) {
                     )
                 }
                 Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Chapter picker sheet (design 1: bottom sheet list). Only reachable
+    // through the chapter chip, so only episodes with chapters open it.
+    if (showChapters && chapters.isNotEmpty() && now != null) {
+        ChapterSheet(
+            chapters = chapters,
+            positionMs = position,
+            durationMs = now.durationMs,
+            onDismiss = { showChapters = false },
+            onJump = {
+                app.player.seekTo(it)
+                showChapters = false
+            }
+        )
+    }
+}
+
+/** The circled current-chapter name shown right of the episode title. */
+@Composable
+private fun ChapterChip(chapter: Chapter, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        modifier = Modifier.heightIn(min = 32.dp)
+    ) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .background(MaterialTheme.colorScheme.primary, CircleShape)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            chapter.title,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 150.dp)
+        )
+    }
+}
+
+/**
+ * Chapters bottom sheet: numbered list with start times, the playing chapter
+ * highlighted with elapsed time and an in-chapter progress bar; tap a row to
+ * jump. Design 1 from the June 2026 mockup round.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChapterSheet(
+    chapters: List<Chapter>,
+    positionMs: Long,
+    durationMs: Long,
+    onDismiss: () -> Unit,
+    onJump: (Long) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val idx = findChapterIndex(chapters, positionMs)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Chapters", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.weight(1f))
+            if (idx >= 0) {
+                Text(
+                    "Chapter ${idx + 1} of ${chapters.size} · tap to jump",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        HorizontalDivider()
+        LazyColumn(Modifier.fillMaxWidth()) {
+            itemsIndexed(chapters) { i, ch ->
+                val active = i == idx
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (active) Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
+                            else Modifier
+                        )
+                        .clickable { onJump(ch.startMs) }
+                        .padding(horizontal = 24.dp, vertical = 12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${i + 1}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (active) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.width(28.dp)
+                        )
+                        Text(
+                            ch.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (active) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            formatMs(ch.startMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (active) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (active) {
+                        val end = ch.endMs ?: durationMs
+                        val elapsed = (positionMs - ch.startMs).coerceIn(0L, (end - ch.startMs).coerceAtLeast(0L))
+                        Text(
+                            "${formatMs(elapsed)} elapsed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 28.dp, top = 2.dp)
+                        )
+                        LinearProgressIndicator(
+                            progress = {
+                                if (end > ch.startMs) elapsed.toFloat() / (end - ch.startMs) else 0f
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 28.dp, top = 6.dp)
+                        )
+                    }
+                }
+                if (i < chapters.lastIndex) HorizontalDivider()
             }
         }
     }
