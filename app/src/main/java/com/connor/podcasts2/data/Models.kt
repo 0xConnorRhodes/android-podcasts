@@ -34,7 +34,18 @@ data class Episode(
     val sizeBytes: Long? = null,
     /** Show notes: content:encoded, else itunes:summary, else description.
      *  May contain HTML; display through [android.text.Html]. */
-    val description: String? = null
+    val description: String? = null,
+    /** Podcasting 2.0 chapters sidecar (<podcast:chapters url=...>), if the
+     *  episode ships one. Null = fall back to ID3 chapters in the media. */
+    val chaptersUrl: String? = null
+)
+
+/** One chapter of an episode. [endMs] is exclusive and may be null when the
+ *  sidecar doesn't provide it (filled from the next chapter at parse time). */
+data class Chapter(
+    val title: String,
+    val startMs: Long,
+    val endMs: Long? = null
 )
 
 /** Parsed feed snapshot cached on disk per slug. */
@@ -143,6 +154,7 @@ fun Episode.toJson(): JSONObject = JSONObject().apply {
     if (enclosureType != null) put("enclosureType", enclosureType)
     if (sizeBytes != null) put("sizeBytes", sizeBytes)
     if (description != null) put("description", description)
+    if (chaptersUrl != null) put("chaptersUrl", chaptersUrl)
 }
 
 fun episodeFromJson(o: JSONObject): Episode = Episode(
@@ -153,7 +165,8 @@ fun episodeFromJson(o: JSONObject): Episode = Episode(
     enclosureUrl = o.optString("enclosureUrl"),
     enclosureType = if (o.has("enclosureType") && !o.isNull("enclosureType")) o.optString("enclosureType") else null,
     sizeBytes = if (o.has("sizeBytes") && !o.isNull("sizeBytes")) o.optLong("sizeBytes") else null,
-    description = if (o.has("description") && !o.isNull("description")) o.optString("description") else null
+    description = if (o.has("description") && !o.isNull("description")) o.optString("description") else null,
+    chaptersUrl = if (o.has("chaptersUrl") && !o.isNull("chaptersUrl")) o.optString("chaptersUrl") else null
 )
 
 fun FeedSnapshot.toJson(): JSONObject = JSONObject().apply {

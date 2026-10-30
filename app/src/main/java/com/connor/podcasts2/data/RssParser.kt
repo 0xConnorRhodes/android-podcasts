@@ -34,6 +34,7 @@ object RssParser {
         var itemEnclosureType: String? = null
         var itemSize: Long? = null
         var itemDuration: Long? = null
+        var itemChaptersUrl: String? = null
         // show-notes candidates; best available wins at END_TAG item
         var itemContentEncoded = ""
         var itemSummary = ""
@@ -51,6 +52,7 @@ object RssParser {
                             itemTitle = ""; itemGuid = ""; itemDate = null
                             itemEnclosureUrl = ""; itemEnclosureType = null
                             itemSize = null; itemDuration = null
+                            itemChaptersUrl = null
                             itemContentEncoded = ""; itemSummary = ""; itemDescription = ""
                         }
                         name == "enclosure" && inItem -> {
@@ -61,6 +63,10 @@ object RssParser {
                         // <itunes:image href="..."/> at channel level
                         name == "image" && inChannel && !inItem ->
                             coverUrl = parser.getAttributeValue(null, "href") ?: coverUrl
+                        // <podcast:chapters url="..." type="application/json+chapters"/>
+                        // — usually self-closing, so read the attribute on START_TAG
+                        name == "chapters" && inItem ->
+                            itemChaptersUrl = parser.getAttributeValue(null, "url") ?: itemChaptersUrl
                     }
                     tag = name
                     text.setLength(0)
@@ -83,7 +89,8 @@ object RssParser {
                                     sizeBytes = itemSize,
                                     // full show notes first: content:encoded is
                                     // usually the long-form notes, description a teaser
-                                    description = shownotes(itemContentEncoded, itemSummary, itemDescription)
+                                    description = shownotes(itemContentEncoded, itemSummary, itemDescription),
+                                    chaptersUrl = itemChaptersUrl?.takeIf { it.isNotBlank() }
                                 )
                                 if (episodes.none { it.guid == guid }) episodes.add(episode)
                             }
