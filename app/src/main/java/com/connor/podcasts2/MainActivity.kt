@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -107,7 +108,12 @@ private fun AppNav() {
             // itself off-screen, then clears the flag): unmount instantly.
             exit = ExitTransition.None
         ) {
-            PlayerScreen(onBack = { playerOpen = false }, initialPage = playerOpenPage)
+            // key() by the requested page: pager state restores its saved page
+            // via rememberSaveable on re-entry, which would ignore initialPage.
+            // A new key forces a fresh pagerState that honors it.
+            key(playerOpenPage) {
+                PlayerScreen(onBack = { playerOpen = false }, initialPage = playerOpenPage)
+            }
         }
     }
 }
