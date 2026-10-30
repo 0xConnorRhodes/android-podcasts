@@ -82,7 +82,13 @@ e2e_tap_text "Play last"
 e2e_wait_text "1 episode added to Up Next" 10
 e2e_screenshot 03-snackbar
 
+# --- play episode one now (tap-play keeps the queue behind it) ---------------
+e2e_tap_text "E2E Queue First"
+e2e_wait_text "Collapse" 30           # full player is up, episode one playing
+
 # --- the miniplayer queue button opens the Up Next sheet ---------------------
+adb_e shell input keyevent 4          # collapse to the list; miniplayer bar shows
+sleep 1
 e2e_tap_text "Up Next queue"
 e2e_wait_text "NOW PLAYING" 10
 e2e_wait_text "E2E Queue Second" 10   # the queued row, in the sheet
@@ -90,21 +96,17 @@ e2e_screenshot 04-sheet
 adb_e shell input keyevent 4          # back dismisses the sheet
 sleep 1
 
-# --- playback of episode one; its end consumes the queue head ----------------
-e2e_tap_text "E2E Queue First"
-e2e_wait_text "Collapse" 30           # full player is up, episode one playing
-# episode one is 2 s: its STATE_ENDED must advance to the queue head.
+# episode one is 2 s: its STATE_ENDED must advance to the queue head. The
+# player screen is behind the sheet, so collapse it first and read the
+# advance off the miniplayer bar's title.
 e2e_wait_text "E2E Queue Second" 45
 e2e_screenshot 05-advanced
 note "auto-advance played the queued episode"
 
 # --- queue drained: reopen the sheet and assert it is empty ------------------
-adb_e shell input keyevent 4          # collapse player back to the list
-sleep 1
 e2e_tap_text "Up Next queue"
 e2e_wait_text "Nothing queued" 10
 e2e_screenshot 06-empty
 note "queue drained after advance"
 
-vol_note="PASS"
 echo "e2e: PASS — queue add, sheet, auto-advance, drain all verified" >&2
