@@ -299,27 +299,31 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                             onPlayPause = { app.player.togglePlayPause() },
                             modifier = Modifier.aspectRatio(1f)
                         )
-                        IconButton(
-                            onClick = {
-                                scope.launch { pagerState.animateScrollToPage(1) }
-                            },
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .offset(x = 10.dp, y = 10.dp)
-                                .size(52.dp)
-                                .background(
-                                    MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    CircleShape
-                                )
                         ) {
-                            // Manual badge placement (not BadgedBox): keeps the
-                            // count fully inside the button circle, nothing to clip.
-                            Box(Modifier.fillMaxSize()) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.PlaylistPlay,
-                                    contentDescription = "Up Next queue",
-                                    modifier = Modifier.align(Alignment.Center)
-                                )
+                            // Badge is a sibling of the IconButton, not its child:
+                            // IconButton clips content to a circle, which cut the
+                            // badge's corner off.
+                            Box {
+                                IconButton(
+                                    onClick = {
+                                        scope.launch { pagerState.animateScrollToPage(1) }
+                                    },
+                                    modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        CircleShape
+                                    )
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.PlaylistPlay,
+                                        contentDescription = "Up Next queue"
+                                    )
+                                }
                                 if (queueCount.isNotEmpty()) {
                                     QueueCountBadge(
                                         queueCount.size,

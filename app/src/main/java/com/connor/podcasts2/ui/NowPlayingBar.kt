@@ -104,22 +104,23 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = onOpenQueue) {
-                            // Manual badge placement (not BadgedBox): the badge
-                            // stays fully inside the button box so nothing in the
-                            // bar can clip it.
-                            Box(Modifier.fillMaxSize()) {
+                        // Badge is a sibling of the IconButton, not its child:
+                        // IconButton clips content to a circle, which cut the
+                        // badge's corner off in the bar.
+                        Box {
+                            IconButton(onClick = onOpenQueue) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.PlaylistPlay,
-                                    contentDescription = "Up Next queue",
-                                    modifier = Modifier.align(Alignment.Center)
+                                    contentDescription = "Up Next queue"
                                 )
-                                if (queueCount.isNotEmpty()) {
-                                    QueueCountBadge(
-                                        queueCount.size,
-                                        Modifier.align(Alignment.TopEnd)
-                                    )
-                                }
+                            }
+                            if (queueCount.isNotEmpty()) {
+                                QueueCountBadge(
+                                    queueCount.size,
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = (-2).dp, y = 1.dp)
+                                )
                             }
                         }
                         IconButton(onClick = { app.player.togglePlayPause() }) {
