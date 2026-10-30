@@ -7,12 +7,20 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -52,43 +60,47 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppNav() {
     val nav = rememberNavController()
-    // Quick crossfade between the list screens; the player overrides its own
-    // enter with a slide up from the bottom edge (it draws on top during the
-    // transition). The dismiss slide lives in PlayerScreen itself, which
-    // animates the pane down and then pops back.
-    NavHost(
-        navController = nav,
-        startDestination = "home",
-        enterTransition = { fadeIn(tween(220)) },
-        exitTransition = { fadeOut(tween(220)) },
-        popEnterTransition = { fadeIn(tween(220)) },
-        popExitTransition = { fadeOut(tween(220)) }
-    ) {
-        composable("home") {
-            HomeScreen(
-                onOpenPodcast = { slug -> nav.navigate("pod/$slug") },
-                onOpenSettings = { nav.navigate("settings") },
-                onOpenPlayer = { nav.navigate("player") }
-            )
-        }
-        composable("pod/{slug}") { entry ->
-            val slug = entry.arguments?.getString("slug") ?: return@composable
-            PodcastScreen(
-                slug = slug,
-                onBack = { nav.popBackStack() },
-                onOpenPlayer = { nav.navigate("player") }
-            )
-        }
-        composable(
-            "player",
-            enterTransition = {
-                slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it }
-            }
+    // The player is NOT a nav destination: it is an overlay drawn on top of
+    // the current screen, so the swipe-down dismiss reveals the live page
+    // (with the mini player bar) mid-gesture instead of the window
+    // background. List screens crossfade quickly between each other.
+    var playerOpen by rememberSaveable { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+        NavHost(
+            navController = nav,
+            startDestination = "home",
+            enterTransition = { fadeIn(tween(220)) },
+            exitTransition = { fadeOut(tween(220)) },
+            popEnterTransition = { fadeIn(tween(220)) },
+            popExitTransition = { fadeOut(tween(220)) }
         ) {
-            PlayerScreen(onBack = { nav.popBackStack() })
+            composable("home") {
+                HomeScreen(
+                    onOpenPodcast = { slug -> nav.navigate("pod/$slug") },
+                    onOpenSettings = { nav.navigate("settings") },
+                    onOpenPlayer = { playerOpen = true }
+                )
+            }
+            composable("pod/{slug}") { entry ->
+                val slug = entry.arguments?.getString("slug") ?: return@composable
+                PodcastScreen(
+                    slug = slug,
+                    onBack = { nav.popBackStack() },
+                    onOpenPlayer = { playerOpen = true }
+                )
+            }
+            composable("settings") {
+                SettingsScreen(onBack = { nav.popBackStack() })
+            }
         }
-        composable("settings") {
-            SettingsScreen(onBack = { nav.popBackStack() })
+        AnimatedVisibility(
+            visible = playerOpen,
+            enter = slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it },
+            // Closing is choreographed inside PlayerScreen (the pane slides
+            // itself off-screen, then clears the flag): unmount instantly.
+            exit = ExitTransition.None
+        ) {
+            PlayerScreen(onBack = { playerOpen = false })
         }
     }
 }

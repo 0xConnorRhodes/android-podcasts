@@ -158,8 +158,9 @@ fun PlayerScreen(onBack: () -> Unit) {
 
     // Swipe-down-to-collapse, the chevron's gesture twin: the whole player
     // follows the finger; past 150dp the drag hands off to a slide that
-    // carries the pane fully off the bottom of the screen (toward the mini
-    // player bar on the screen below) before popping back. Under the
+    // carries the pane fully off the bottom of the screen, revealing the
+    // live screen beneath (the player is an overlay above it, see AppNav)
+    // with the mini player bar, then onBack() closes the overlay. Under the
     // threshold it springs back up. Drags that start on the scrollable
     // show-notes pane are consumed by the scroll first, so swiping still
     // scrolls notes.
