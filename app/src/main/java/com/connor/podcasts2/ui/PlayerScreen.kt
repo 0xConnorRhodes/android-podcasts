@@ -288,10 +288,11 @@ fun PlayerScreen(onBack: () -> Unit) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                // Episode title with the circled current-chapter chip to its
-                // right; the chip IS the chapters button (tap = picker sheet).
-                // Centered as one block; the width caps keep a wide title+chip
-                // pair from pushing each other off-screen (title ellipsizes).
+                // Episode title with the current-chapter chip to its right;
+                // the chip IS the chapters button (tap = picker sheet).
+                // Centered as one block; the title's width cap keeps the pair
+                // from pushing itself off-screen (title ellipsizes first, then
+                // the chip uses whatever width is left up to the screen edge).
                 val chapterIdx = findChapterIndex(chapters, position)
                 Row(
                     Modifier.fillMaxWidth(),
@@ -627,19 +628,12 @@ private fun ChapterChip(chapter: Chapter, onClick: () -> Unit) {
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 5.dp),
         modifier = Modifier.heightIn(min = 40.dp)
     ) {
-        Box(
-            Modifier
-                .size(9.dp)
-                .background(MaterialTheme.colorScheme.primary, CircleShape)
-        )
-        Spacer(Modifier.width(8.dp))
         Text(
             chapter.title,
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.primary,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 160.dp)
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
