@@ -8,9 +8,9 @@ import com.connor.podcasts2.data.parseChaptersJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -85,7 +85,7 @@ class ChaptersStore(
     private fun fetchJson(url: String): List<Chapter> = try {
         client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
-            parseChaptersJson(resp.body.string())
+            parseChaptersJson(resp.body?.string() ?: return emptyList())
         }
     } catch (e: Exception) {
         Log.w(TAG, "chapters fetch failed: $url", e)
@@ -107,7 +107,7 @@ class ChaptersStore(
                     Log.i(TAG, "id3 probe ${resp.code} for $url")
                     return emptyList()
                 }
-                val body = resp.body
+                val body = resp.body ?: return emptyList()
                 val buf = ByteArray(maxId3Scan.toInt())
                 var n = 0
                 val input = body.byteStream()

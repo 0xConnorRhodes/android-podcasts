@@ -114,7 +114,7 @@ object Id3Chapters {
         if (flags and 0x40 != 0 && pos + 4 <= bytes.size) {
             val extSize = if (major == 4) syncsafe(bytes, pos) else {
                 // v2.3 stores the extended header size excluding its own 4 size bytes.
-                u32(bytes, pos) + 4
+                u32(bytes, pos).toInt() + 4
             }
             pos += extSize
         }
@@ -124,7 +124,7 @@ object Id3Chapters {
         while (pos + 10 <= tagEnd) {
             val id = frameId(bytes, pos)
             if (!id.all { it in 'A'..'Z' || it in '0'..'9' }) break // padding/garbage
-            val size = if (major == 4) syncsafe(bytes, pos + 4) else u32(bytes, pos + 4)
+            val size = if (major == 4) syncsafe(bytes, pos + 4) else u32(bytes, pos + 4).toInt()
             if (size <= 0 || pos + 10 + size > bytes.size) break
             val body = bytes.copyOfRange(pos + 10, pos + 10 + size)
             if (id == "CHAP") chapters += chapFrame(body)
@@ -151,7 +151,7 @@ object Id3Chapters {
         while (p + 10 <= body.size) {
             val subId = frameId(body, p)
             if (!subId.all { it in 'A'..'Z' || it in '0'..'9' }) break
-            val subSize = u32(body, p + 4)
+            val subSize = u32(body, p + 4).toInt()
             if (subSize <= 0 || p + 10 + subSize > body.size) break
             if (subId == "TIT2" && title == null) {
                 title = decodeText(body, p + 10, subSize)
@@ -160,7 +160,7 @@ object Id3Chapters {
         }
         if (startMs < 0) return null
         // endMs 0xFFFFFFFF (or 0) means "until next chapter"
-        val endMs = if (endMsRaw <= 0 || endMsRaw >= 0xFFFFFFFEuL) null else endMsRaw
+        val endMs = if (endMsRaw <= 0 || endMsRaw >= 4_294_967_294L) null else endMsRaw
         return Chapter(title = title?.trim().orEmpty().ifBlank { "Chapter" }, startMs = startMs, endMs = endMs)
     }
 
