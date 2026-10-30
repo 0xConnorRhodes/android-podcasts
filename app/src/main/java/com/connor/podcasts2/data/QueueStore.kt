@@ -1,0 +1,117 @@
+package com.connor.podcasts2.data
+
+import android.content.Context
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One queued episode: which podcast feed, which item inside it. The feed
+ *  snapshot resolves it back to title/artwork/enclosure at render or play
+ *  time, so queue storage stays tiny and survives feed refreshes. */
+data class QueueItem(val slug: String, val guid: String) {
+    val key: String get() = "$slug\t$guid"
+}
+
+/**
+ * The Up Next queue: a single global, ordered, locally-persisted list.
+ * Playback consumes the head when an episode ends (see PlayerConnection);
+ * empty queue means playback stops — the queue replaces the old
+ * per-podcast feed-order auto-advance.
+ *
+ * Same SharedPreferences-JSON-blob persistence pattern as SubsStore.
+ * Each episode appears at most once: queueing repositions it instead of
+ * duplicating it.
+ */
+class QueueStore(context: Context) {
+    private val prefs = context.applicationContext
+        .getSharedPreferences("queue", Context.MODE_PRIVATE)
+
+    private val flow = MutableStateFlow(load())
+    val items: StateFlow<List<QueueItem>> = flow
+
+    val size: Int get() = flow.value.size
+
+    fun indexOf(slug: String, guid: String): Int =
+        flow.value.indexOfFirst { it.slug == slug && it.guid == guid }
+
+    fun contains(slug: String, guid: String): Boolean = indexOf(slug, guid) >= 0
+
+    /** Insert at the head (Play next). An existing entry moves here. */
+    fun addNext(item: QueueItem) {
+        val next = listOf(item) + flow.value.filter { it.key != item.key }
+        flow.value = next
+        persist(next)
+    }
+
+    /** Append at the tail (Play last). An existing entry moves here. */
+    fun addLast(item: QueueItem) {
+        val next = flow.value.filter { it.key != item.key } + item
+        flow.value = next
+        persist(next)
+    }
+
+    fun remove(slug: String, guid: String) {
+        val next = flow.value.filter { !(it.slug == slug && it.guid == guid) }
+        if (next.size == flow.value.size) return
+        flow.value = next
+        persist(next)
+    }
+
+    fun head(): QueueItem? = flow.value.firstOrNull()
+
+    /** Take the head off the queue (the finished-episode advance). */
+    fun popHead(): QueueItem? {
+        val head = flow.value.firstOrNull() ?: return null
+        val next = flow.value.drop(1)
+        flow.value = next
+        persist(next)
+        return head
+    }
+
+    fun move(from: Int, to: Int) {
+        val current = flow.value
+        if (from !in current.indices || to !in current.indices || from == to) return
+        val item = current[from]
+        val next = current.toMutableList().apply {
+            removeAt(from)
+            add(to, item)
+        }
+        flow.value = next
+        persist(next)
+    }
+
+    fun clear() {
+        flow.value = emptyList()
+        persist(flow.value)
+    }
+
+    private fun load(): List<QueueItem> {
+        val raw = prefs.getString(KEY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(QueueItem(o.optString("slug"), o.optString("guid")))
+                }
+            }.filter { it.slug.isNotBlank() && it.guid.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persist(items: List<QueueItem>) {
+        prefs.edit {
+            putString(
+                KEY,
+                JSONArray().apply {
+                    for (i in items) put(JSONObject().put("slug", i.slug).put("guid", i.guid))
+                }.toString()
+            )
+        }
+    }
+
+    companion object {
+        private const val KEY = "queue"
+    }
+}

@@ -9,8 +9,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -30,13 +33,15 @@ import com.connor.podcasts2.App
  * AntennaPod-style miniplayer: cover art, episode title over podcast name,
  * a bare play/pause button, and a hairline progress bar along the bottom
  * edge of the bar. Pinned above the bottom of the screen; tapping anywhere
- * else on it opens the full player.
+ * else on it opens the full player. The queue button (with a live count
+ * badge) opens the Up Next sheet.
  */
 @Composable
-fun NowPlayingBar(onOpenPlayer: () -> Unit) {
+fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
     val app = App.get()
     val np by app.player.nowPlaying.collectAsState()
     val position by app.player.positionMs.collectAsState()
+    val queueCount by app.queue.items.collectAsState()
 
     AnimatedVisibility(visible = np != null) {
         np?.let { now ->
@@ -79,6 +84,20 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        IconButton(onClick = onOpenQueue) {
+                            BadgedBox(
+                                badge = {
+                                    if (queueCount.isNotEmpty()) {
+                                        Badge { Text("${queueCount.size}") }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.PlaylistPlay,
+                                    contentDescription = "Up Next queue"
+                                )
+                            }
                         }
                         IconButton(onClick = { app.player.togglePlayPause() }) {
                             Icon(

@@ -30,6 +30,7 @@ import com.connor.podcasts2.ui.HomeScreen
 import com.connor.podcasts2.ui.PlayerScreen
 import com.connor.podcasts2.ui.PodcastScreen
 import com.connor.podcasts2.ui.SettingsScreen
+import com.connor.podcasts2.ui.UpNextSheet
 import com.connor.podcasts2.ui.theme.PodcastsTheme
 
 class MainActivity : ComponentActivity() {
@@ -66,6 +67,9 @@ private fun AppNav() {
     // (with the mini player bar) mid-gesture instead of the window
     // background. List screens crossfade quickly between each other.
     var playerOpen by rememberSaveable { mutableStateOf(false) }
+    // The Up Next sheet overlays whatever screen is showing, same pattern
+    // as the player pane.
+    var queueOpen by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         NavHost(
             navController = nav,
@@ -79,7 +83,8 @@ private fun AppNav() {
                 HomeScreen(
                     onOpenPodcast = { slug -> nav.navigate("pod/$slug") },
                     onOpenSettings = { nav.navigate("settings") },
-                    onOpenPlayer = { playerOpen = true }
+                    onOpenPlayer = { playerOpen = true },
+                    onOpenQueue = { queueOpen = true }
                 )
             }
             composable("pod/{slug}") { entry ->
@@ -87,7 +92,8 @@ private fun AppNav() {
                 PodcastScreen(
                     slug = slug,
                     onBack = { nav.popBackStack() },
-                    onOpenPlayer = { playerOpen = true }
+                    onOpenPlayer = { playerOpen = true },
+                    onOpenQueue = { queueOpen = true }
                 )
             }
             composable("settings") {
@@ -102,6 +108,9 @@ private fun AppNav() {
             exit = ExitTransition.None
         ) {
             PlayerScreen(onBack = { playerOpen = false })
+        }
+        if (queueOpen) {
+            UpNextSheet(onDismiss = { queueOpen = false })
         }
     }
 }

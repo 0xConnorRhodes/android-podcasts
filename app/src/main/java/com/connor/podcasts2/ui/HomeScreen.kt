@@ -65,7 +65,8 @@ import kotlinx.coroutines.launch
 fun HomeScreen(
     onOpenPodcast: (String) -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenPlayer: () -> Unit
+    onOpenPlayer: () -> Unit,
+    onOpenQueue: () -> Unit
 ) {
     val app = App.get()
     val subs by app.subs.subs.collectAsState()
@@ -144,7 +145,7 @@ fun HomeScreen(
                 }
             )
         },
-        bottomBar = { NowPlayingBar(onOpenPlayer) }
+        bottomBar = { NowPlayingBar(onOpenPlayer, onOpenQueue) }
     ) { padding ->
         PullToRefreshBox(
             isRefreshing = refreshing.value,
