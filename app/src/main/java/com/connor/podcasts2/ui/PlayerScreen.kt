@@ -677,7 +677,9 @@ private fun notesToAnnotatedString(html: String, linkColor: Color): AnnotatedStr
                                 textDecoration = TextDecoration.Underline
                             )
                         )
-                    )
+                    ),
+                    start,
+                    end
                 )
             }
         }
