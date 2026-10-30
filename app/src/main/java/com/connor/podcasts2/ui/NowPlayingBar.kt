@@ -13,7 +13,6 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -33,11 +32,15 @@ import com.connor.podcasts2.App
  * The queue-count badge: deliberately monochrome (dark-gray pill, white
  * text) instead of Material's red default, so a full queue never reads as
  * an unread-notification alert. Shared by the miniplayer and the player
- * page's cover-corner queue button.
+ * page's cover-corner queue button. Positioned by the caller — keep it
+ * fully inside the button's bounds (align TopEnd of the icon button's box);
+ * the default BadgedBox placement overhangs the box and gets clipped in
+ * the miniplayer bar.
  */
 @Composable
-fun QueueCountBadge(count: Int) {
+fun QueueCountBadge(count: Int, modifier: Modifier = Modifier) {
     Badge(
+        modifier = modifier,
         containerColor = MaterialTheme.colorScheme.onSurfaceVariant,
         contentColor = MaterialTheme.colorScheme.surface
     ) { Text("$count") }
@@ -100,17 +103,21 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                             )
                         }
                         IconButton(onClick = onOpenQueue) {
-                            BadgedBox(
-                                badge = {
-                                    if (queueCount.isNotEmpty()) {
-                                        QueueCountBadge(queueCount.size)
-                                    }
-                                }
-                            ) {
+                            // Manual badge placement (not BadgedBox): the badge
+                            // stays fully inside the button box so nothing in the
+                            // bar can clip it.
+                            Box(Modifier.fillMaxSize()) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.PlaylistPlay,
-                                    contentDescription = "Up Next queue"
+                                    contentDescription = "Up Next queue",
+                                    modifier = Modifier.align(Alignment.Center)
                                 )
+                                if (queueCount.isNotEmpty()) {
+                                    QueueCountBadge(
+                                        queueCount.size,
+                                        Modifier.align(Alignment.TopEnd)
+                                    )
+                                }
                             }
                         }
                         IconButton(onClick = { app.player.togglePlayPause() }) {
