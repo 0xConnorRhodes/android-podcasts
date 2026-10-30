@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +51,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
@@ -58,6 +61,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -138,10 +143,11 @@ private const val TOOL_ANIMATION_MILLIS = 220
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlayerScreen(onBack: () -> Unit) {
+fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
     val app = App.get()
     val np by app.player.nowPlaying.collectAsState()
     val position by app.player.positionMs.collectAsState()
+    val queueCount by app.queue.items.collectAsState()
     val subs by app.subs.subs.collectAsState()
     val defaultGain by app.settings.defaultGainDb.collectAsState()
     val skipSilence by app.settings.skipSilence.collectAsState()
@@ -191,7 +197,18 @@ fun PlayerScreen(onBack: () -> Unit) {
             }
         }
     }
-    BackHandler(onBack = collapse)
+    // Player (page 0) and the Up Next queue (page 1) are pages of one
+    // horizontal pager: swipe left/right between them; the queue button on
+    // the cover art jumps straight to the queue page. Back from the queue
+    // page returns to the player first; back on the player collapses.
+    val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, 1)) { 2 }
+    BackHandler {
+        if (pagerState.currentPage == 1 || pagerState.targetPage == 1) {
+            scope.launch { pagerState.animateScrollToPage(0) }
+        } else {
+            collapse()
+        }
+    }
 
     Scaffold(
         modifier = Modifier
@@ -222,26 +239,32 @@ fun PlayerScreen(onBack: () -> Unit) {
                     }
                 )
             },
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            // AntennaPod collapses the player with a downward chevron; the
-            // collapse slides the pane down like the swipe gesture does.
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = collapse) {
-                    Icon(Icons.Filled.KeyboardArrowDown,
-                        contentDescription = "Collapse", modifier = Modifier.size(32.dp))
-                }
-                Spacer(Modifier.weight(1f))
-            }
-        }
+        containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
-        Column(
-            Modifier
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+        ) { page ->
+            when (page) {
+                1 -> QueuePage()
+                else -> Column(Modifier.fillMaxSize()) {
+                    // AntennaPod collapses the player with a downward chevron; the
+                    // collapse slides the pane down like the swipe gesture does.
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = collapse) {
+                            Icon(Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "Collapse", modifier = Modifier.size(32.dp))
+                        }
+                        Spacer(Modifier.weight(1f))
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
             // Cover art or show notes occupy the same pane, AntennaPod-style.
             Box(
                 Modifier
@@ -268,14 +291,44 @@ fun PlayerScreen(onBack: () -> Unit) {
                     // aspectRatio alone: within the weight-allocated pane the
                     // square fits the SMALLER dimension, so unfolded/foldable
                     // screens (near-square windows) can't balloon it to the
-                    // full window width. Box centers it.
-                    CoverWithPlayPauseBurst(
-                        coverUrl = now.coverUrl,
-                        title = now.podcast,
-                        playing = now.isPlaying,
-                        onPlayPause = { app.player.togglePlayPause() },
-                        modifier = Modifier.aspectRatio(1f)
-                    )
+                    // full window width. Box centers it. The queue button is
+                    // pinned to the art's bottom-right corner (one-hand reach).
+                    Box(Modifier.aspectRatio(1f)) {
+                        CoverWithPlayPauseBurst(
+                            coverUrl = now.coverUrl,
+                            title = now.podcast,
+                            playing = now.isPlaying,
+                            onPlayPause = { app.player.togglePlayPause() },
+                            modifier = Modifier.aspectRatio(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                scope.launch { pagerState.animateScrollToPage(1) }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 10.dp, y = 10.dp)
+                                .size(52.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    CircleShape
+                                )
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (queueCount.isNotEmpty()) {
+                                        Badge { Text("${queueCount.size}") }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.PlaylistPlay,
+                                    contentDescription = "Up Next queue",
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -509,6 +562,8 @@ fun PlayerScreen(onBack: () -> Unit) {
                     )
                 }
                 Spacer(Modifier.height(16.dp))
+                    }
+                }
             }
         }
     }

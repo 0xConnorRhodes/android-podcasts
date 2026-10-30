@@ -8,9 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,11 +22,10 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -43,10 +42,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -56,7 +55,7 @@ import com.connor.podcasts2.data.FeedSnapshot
 import com.connor.podcasts2.data.QueueItem
 import com.connor.podcasts2.data.Subscription
 
-/** Total-duration label for the sheet header: "1h 37m" / "42m" / "38s". */
+/** Total-duration label for the page header: "1h 37m" / "42m" / "38s". */
 private fun queueTotalLabel(totalMs: Long): String {
     val h = totalMs / 3_600_000
     val m = (totalMs % 3_600_000) / 60_000
@@ -78,14 +77,14 @@ private data class ResolvedQueueEntry(
 )
 
 /**
- * The Up Next bottom sheet, opened from the miniplayer's queue button.
- * Pocket Casts-style: a NOW PLAYING card on top, then the queue — drag a
- * row to reorder, swipe it away to remove, tap to play it now, Clear for
- * the whole list (with a confirm).
+ * The full-screen Up Next queue page — the right page of the player's
+ * horizontal pager (swipe left from the player, or tap the player's queue
+ * button). A NOW PLAYING card on top, then the queue: drag a row to
+ * reorder, swipe it away to remove, tap to play it now, Clear for the
+ * whole list (with a confirm).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun UpNextSheet(onDismiss: () -> Unit) {
+fun QueuePage() {
     val app = App.get()
     val items by app.queue.items.collectAsState()
     val np by app.player.nowPlaying.collectAsState()
@@ -118,128 +117,123 @@ fun UpNextSheet(onDismiss: () -> Unit) {
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.extraLarge
-    ) {
-        Column(Modifier.padding(bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp)
+        ) {
+            Column {
+                Text("Queue", style = MaterialTheme.typography.titleLarge)
+                val totalMs = resolved.sumOf { entry ->
+                    val ep = entry.episode
+                    states["${entry.item.slug}\t${ep.guid}"]?.durationMs?.takeIf { it > 0 }
+                        ?: (ep.durationSec ?: 0L) * 1000
+                }
+                Text(
+                    "${resolved.size} episode${if (resolved.size == 1) "" else "s"} · ${queueTotalLabel(totalMs)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (items.isNotEmpty()) {
+                TextButton(onClick = { showClear = true }) {
+                    Icon(Icons.Filled.Delete, contentDescription = null,
+                        modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Clear")
+                }
+            }
+        }
+
+        val now = np
+        if (now != null) {
+            Text(
+                "NOW PLAYING",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 22.dp, top = 6.dp)
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 8.dp)
             ) {
-                Column {
-                    Text("Up Next", style = MaterialTheme.typography.titleLarge)
-                    val totalMs = resolved.sumOf { entry ->
-                        val ep = entry.episode
-                        states["${entry.item.slug}\t${ep.guid}"]?.durationMs?.takeIf { it > 0 }
-                            ?: (ep.durationSec ?: 0L) * 1000
-                    }
-                    Text(
-                        "${resolved.size} episode${if (resolved.size == 1) "" else "s"} · ${queueTotalLabel(totalMs)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                if (items.isNotEmpty()) {
-                    TextButton(onClick = { showClear = true }) {
-                        Icon(Icons.Filled.Delete, contentDescription = null,
-                            modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Clear")
-                    }
-                }
-            }
-
-            val now = np
-            if (now != null) {
-                Text(
-                    "NOW PLAYING",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 22.dp, top = 6.dp)
+                PodcastArtwork(
+                    coverUrl = now.coverUrl,
+                    title = now.podcast,
+                    contentDescription = null,
+                    modifier = Modifier.size(56.dp)
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 22.dp, vertical = 8.dp)
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp)
                 ) {
-                    PodcastArtwork(
-                        coverUrl = now.coverUrl,
-                        title = now.podcast,
-                        contentDescription = null,
-                        modifier = Modifier.size(56.dp)
+                    Text(
+                        now.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .padding(horizontal = 12.dp)
-                    ) {
-                        Text(
-                            now.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val left = (now.durationMs - position).coerceAtLeast(0)
-                        Text(
-                            "${now.podcast} · ${formatMs(left)} left of ${formatMs(now.durationMs)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (now.durationMs > 0) {
-                            androidx.compose.material3.LinearProgressIndicator(
-                                progress = {
-                                    (position.toFloat() / now.durationMs).coerceIn(0f, 1f)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp)
-                            )
-                        }
-                    }
-                    IconButton(onClick = { app.player.togglePlayPause() }) {
-                        Icon(
-                            if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (now.isPlaying) "Pause" else "Play"
+                    val left = (now.durationMs - position).coerceAtLeast(0)
+                    Text(
+                        "${now.podcast} · ${formatMs(left)} left of ${formatMs(now.durationMs)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (now.durationMs > 0) {
+                        LinearProgressIndicator(
+                            progress = {
+                                (position.toFloat() / now.durationMs).coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
                         )
                     }
                 }
+                IconButton(onClick = { app.player.togglePlayPause() }) {
+                    Icon(
+                        if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (now.isPlaying) "Pause" else "Play"
+                    )
+                }
             }
+        }
 
-            if (items.isEmpty() && now == null) {
-                Text(
-                    "Nothing queued up. Add episodes from a podcast's ⋮ menu.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 22.dp, vertical = 32.dp)
-                )
-            } else if (resolved.isNotEmpty()) {
-                Text(
-                    "UP NEXT",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 22.dp, top = 6.dp)
-                )
-                QueueRows(
-                    entries = resolved,
-                    onPlay = { entry ->
-                        app.player.play(entry.sub, entry.episode)
-                        onDismiss()
-                    },
-                    onRemove = { entry -> app.queue.remove(entry.item.slug, entry.item.guid) },
-                    onMove = { from, to -> app.queue.move(from, to) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 400.dp)
-                )
-            }
+        if (items.isEmpty()) {
+            Text(
+                "Nothing queued up. Add episodes from a podcast's ⋮ menu.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 32.dp)
+            )
+        } else if (resolved.isNotEmpty()) {
+            Text(
+                "UP NEXT",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 22.dp, top = 6.dp)
+            )
+            QueueRows(
+                entries = resolved,
+                onPlay = { entry ->
+                    app.player.play(entry.sub, entry.episode)
+                },
+                onRemove = { entry -> app.queue.remove(entry.item.slug, entry.item.guid) },
+                onMove = { from, to -> app.queue.move(from, to) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
         }
     }
 
@@ -339,7 +333,7 @@ private fun QueueRows(
                             shadowElevation = if (isDragging) 16f else 0f
                         }
                         .height(68.dp)
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .background(MaterialTheme.colorScheme.background)
                         .clickable { onPlay(entry) }
                         .pointerInput(entry.item.key) {
                             detectDragGesturesAfterLongPress(

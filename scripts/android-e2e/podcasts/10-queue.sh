@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
-# podcasts2: Up Next queue end-to-end.
+# podcasts2: Up Next queue end-to-end (player pager edition).
 #
-# Verifies the Pocket Casts-style queue against a fresh emulator:
+# Verifies the queue against a fresh emulator:
 #   1. "Play last" from an episode row's ⋮ menu adds to the queue
 #      (Undo snackbar appears)
-#   2. the miniplayer queue button opens the Up Next sheet showing the
-#      queued episode
-#   3. when the playing episode ends, the queue head auto-advances
-#      (queue-strict advance) and the sheet then drains to empty
+#   2. the miniplayer queue button opens the FULL-SCREEN queue page —
+#      the right page of the player's horizontal pager
+#   3. swiping right returns to the player page, swiping left returns to
+#      the queue page
+#   4. when the playing episode ends, the queue head auto-advances
+#      (queue-strict advance) and the queue then reads empty
 #
-# Fixture: two 2 s tone wavs served over the emulator's loopback via
+# Fixture: two 12 s tone wavs served over the emulator's loopback via
 # `adb reverse`; feed order puts "Queue Second" on top so the first
-# "More options" button in the dump is that row's menu.
+# "More options" button in the dump is that row's menu. 12 s is long
+# enough that the first episode is still playing (queue non-empty) while
+# the queue page is inspected, and short enough that the 45 s
+# auto-advance wait fires well within budget.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 note() { echo "scenario: $*" >&2; }
@@ -29,18 +34,18 @@ cat > "$FIXTURE_DIR/feed.xml" <<'XML'
     <title>E2E Queue Second</title>
     <guid>q-2</guid>
     <itunes:duration>2</itunes:duration>
-    <enclosure url="http://127.0.0.1:8123/q-2.wav" type="audio/wav" length="176444"/>
+    <enclosure url="http://127.0.0.1:8123/q-2.wav" type="audio/wav" length="1058664"/>
   </item>
   <item>
     <title>E2E Queue First</title>
     <guid>q-1</guid>
     <itunes:duration>2</itunes:duration>
-    <enclosure url="http://127.0.0.1:8123/q-1.wav" type="audio/wav" length="176444"/>
+    <enclosure url="http://127.0.0.1:8123/q-1.wav" type="audio/wav" length="1058664"/>
   </item>
 </channel>
 </rss>
 XML
-# Both episodes get REAL 2 s wavs: each must play through to STATE_ENDED
+# Both episodes get REAL 12 s wavs: each must play through to STATE_ENDED
 # for the auto-advance under test; a bogus file errors out instead.
 python3 - "$FIXTURE_DIR/q-1.wav" "$FIXTURE_DIR/q-2.wav" <<'EOF'
 import wave, math, struct, sys
@@ -48,7 +53,7 @@ for path, hz in (sys.argv[1], 520), (sys.argv[2], 660):
     w = wave.open(path, "w")
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
     frames = bytearray()
-    for i in range(44100 * 2):
+    for i in range(44100 * 12):
         frames += struct.pack("<h", int(9000 * math.sin(2 * math.pi * hz * i / 44100)))
     w.writeframes(bytes(frames)); w.close()
 EOF
@@ -86,30 +91,38 @@ e2e_screenshot 03-snackbar
 e2e_tap_text "E2E Queue First"
 e2e_wait_text "Collapse" 30           # full player is up, episode one playing
 
-# --- the miniplayer queue button opens the Up Next sheet ---------------------
+# --- the miniplayer queue button opens the full-screen queue page ------------
 adb_e shell input keyevent 4          # collapse to the list; miniplayer bar shows
 sleep 1
 e2e_tap_text "Up Next queue"
 e2e_wait_text "NOW PLAYING" 10
-e2e_wait_text "E2E Queue Second" 10   # the queued row, in the sheet
-e2e_screenshot 04-sheet
-adb_e shell input keyevent 4          # back dismisses the sheet
-sleep 1
+e2e_wait_text "UP NEXT" 10
+e2e_wait_text "E2E Queue Second" 10   # the queued row, on the queue page
+e2e_screenshot 04-queue-page
 
-# episode one is 2 s: its STATE_ENDED must advance to the queue head. The
-# player screen is behind the sheet, so collapse it first and read the
-# advance off the miniplayer bar's title.
-e2e_wait_text "E2E Queue Second" 45
-e2e_screenshot 05-advanced
+# --- swipe right: queue page -> player page; swipe left: back again ----------
+adb_e shell input swipe 150 1700 850 1700 250
+e2e_wait_text "Collapse" 10
+e2e_screenshot 05-swiped-to-player
+adb_e shell input swipe 850 1700 150 1700 250
+e2e_wait_text "NOW PLAYING" 10
+e2e_screenshot 06-swiped-to-queue
+
+# --- episode one ends: queue-strict advance consumes the head ----------------
+adb_e shell input keyevent 4          # queue page -> player page
+e2e_wait_text "Collapse" 10
+adb_e shell input keyevent 4          # player -> collapse to the list
+sleep 1
+e2e_wait_text "E2E Queue Second" 45   # miniplayer bar now shows the queued episode
+e2e_screenshot 07-advanced
 note "auto-advance played the queued episode"
 
-# --- queue drained: reopen the sheet and assert it counts zero ---------------
-# (with an episode still playing the sheet shows the now-playing card and a
-# zero-count header; the "Nothing queued" text is only for no-playback at all)
+# --- queue drained: reopen the queue page and assert it reads empty ----------
 e2e_tap_text "Up Next queue"
 e2e_wait_text "NOW PLAYING" 10
 e2e_wait_text "0 episodes" 10
-e2e_screenshot 06-empty
+e2e_wait_text "Nothing queued" 10
+e2e_screenshot 08-empty
 note "queue drained after advance"
 
-echo "e2e: PASS — queue add, sheet, auto-advance, drain all verified" >&2
+echo "e2e: PASS — queue add, queue page, pager swipes, auto-advance, drain verified" >&2

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -30,7 +31,6 @@ import com.connor.podcasts2.ui.HomeScreen
 import com.connor.podcasts2.ui.PlayerScreen
 import com.connor.podcasts2.ui.PodcastScreen
 import com.connor.podcasts2.ui.SettingsScreen
-import com.connor.podcasts2.ui.UpNextSheet
 import com.connor.podcasts2.ui.theme.PodcastsTheme
 
 class MainActivity : ComponentActivity() {
@@ -67,9 +67,9 @@ private fun AppNav() {
     // (with the mini player bar) mid-gesture instead of the window
     // background. List screens crossfade quickly between each other.
     var playerOpen by rememberSaveable { mutableStateOf(false) }
-    // The Up Next sheet overlays whatever screen is showing, same pattern
-    // as the player pane.
-    var queueOpen by rememberSaveable { mutableStateOf(false) }
+    // Which pager page the player opens on: 0 = player, 1 = Up Next queue.
+    // The miniplayer's queue button lands directly on the queue page.
+    var playerOpenPage by rememberSaveable { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize()) {
         NavHost(
             navController = nav,
@@ -83,8 +83,8 @@ private fun AppNav() {
                 HomeScreen(
                     onOpenPodcast = { slug -> nav.navigate("pod/$slug") },
                     onOpenSettings = { nav.navigate("settings") },
-                    onOpenPlayer = { playerOpen = true },
-                    onOpenQueue = { queueOpen = true }
+                    onOpenPlayer = { playerOpenPage = 0; playerOpen = true },
+                    onOpenQueue = { playerOpenPage = 1; playerOpen = true }
                 )
             }
             composable("pod/{slug}") { entry ->
@@ -92,8 +92,8 @@ private fun AppNav() {
                 PodcastScreen(
                     slug = slug,
                     onBack = { nav.popBackStack() },
-                    onOpenPlayer = { playerOpen = true },
-                    onOpenQueue = { queueOpen = true }
+                    onOpenPlayer = { playerOpenPage = 0; playerOpen = true },
+                    onOpenQueue = { playerOpenPage = 1; playerOpen = true }
                 )
             }
             composable("settings") {
@@ -107,10 +107,7 @@ private fun AppNav() {
             // itself off-screen, then clears the flag): unmount instantly.
             exit = ExitTransition.None
         ) {
-            PlayerScreen(onBack = { playerOpen = false })
-        }
-        if (queueOpen) {
-            UpNextSheet(onDismiss = { queueOpen = false })
+            PlayerScreen(onBack = { playerOpen = false }, initialPage = playerOpenPage)
         }
     }
 }
