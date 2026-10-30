@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# podcasts2: Up Next queue end-to-end.
+#
+# Verifies the Pocket Casts-style queue against a fresh emulator:
+#   1. "Play last" from an episode row's ⋮ menu adds to the queue
+#      (Undo snackbar appears)
+#   2. the miniplayer queue button opens the Up Next sheet showing the
+#      queued episode
+#   3. when the playing episode ends, the queue head auto-advances
+#      (queue-strict advance) and the sheet then drains to empty
+#
+# Fixture: two 2 s tone wavs served over the emulator's loopback via
+# `adb reverse`; feed order puts "Queue Second" on top so the first
+# "More options" button in the dump is that row's menu.
+. "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+
+note() { echo "scenario: $*" >&2; }
+
+PKG="${E2E_PKG:?}"
+adb_e shell settings put global podcasts2_disable_sync 1
+
+FIXTURE_DIR="$(mktemp -d)"
+cat > "$FIXTURE_DIR/feed.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/podcasting-1.0.dtd">
+<channel>
+  <title>E2E Show</title>
+  <item>
+    <title>E2E Queue Second</title>
+    <guid>q-2</guid>
+    <itunes:duration>2</itunes:duration>
+    <enclosure url="http://127.0.0.1:8123/q-2.wav" type="audio/wav" length="176444"/>
+  </item>
+  <item>
+    <title>E2E Queue First</title>
+    <guid>q-1</guid>
+    <itunes:duration>2</itunes:duration>
+    <enclosure url="http://127.0.0.1:8123/q-1.wav" type="audio/wav" length="176444"/>
+  </item>
+</channel>
+</rss>
+XML
+# Both episodes get REAL 2 s wavs: each must play through to STATE_ENDED
+# for the auto-advance under test; a bogus file errors out instead.
+python3 - "$FIXTURE_DIR/q-1.wav" "$FIXTURE_DIR/q-2.wav" <<'EOF'
+import wave, math, struct, sys
+for path, hz in (sys.argv[1], 520), (sys.argv[2], 660):
+    w = wave.open(path, "w")
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
+    frames = bytearray()
+    for i in range(44100 * 2):
+        frames += struct.pack("<h", int(9000 * math.sin(2 * math.pi * hz * i / 44100)))
+    w.writeframes(bytes(frames)); w.close()
+EOF
+
+python3 -m http.server 8123 --directory "$FIXTURE_DIR" >/dev/null 2>&1 &
+HTTPD_PID=$!
+trap 'kill $HTTPD_PID 2>/dev/null || true' EXIT
+adb_e reverse tcp:8123 tcp:8123
+
+adb_e shell pm clear "$PKG" >/dev/null
+e2e_launch "$PKG/.MainActivity"
+adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+e2e_wait_text "No subscriptions yet" 30
+
+e2e_tap_text "Add feed"
+e2e_wait_text "Paste an RSS feed URL or a video channel URL." 15
+adb_e shell "input text 'http://127.0.0.1:8123/feed.xml'"
+e2e_tap_text "Subscribe"
+e2e_wait_text "E2E Show" 30
+
+e2e_tap_text "E2E Show"
+e2e_wait_text "E2E Queue Second" 30
+e2e_wait_text "E2E Queue First" 15
+e2e_screenshot 01-episodes
+
+# --- queue episode two (the TOP row → first "More options" in the dump) ------
+e2e_tap_text "More options"
+e2e_wait_text "Play last" 10
+e2e_screenshot 02-row-menu
+e2e_tap_text "Play last"
+e2e_wait_text "1 episode added to Up Next" 10
+e2e_screenshot 03-snackbar
+
+# --- the miniplayer queue button opens the Up Next sheet ---------------------
+e2e_tap_text "Up Next queue"
+e2e_wait_text "NOW PLAYING" 10
+e2e_wait_text "E2E Queue Second" 10   # the queued row, in the sheet
+e2e_screenshot 04-sheet
+adb_e shell input keyevent 4          # back dismisses the sheet
+sleep 1
+
+# --- playback of episode one; its end consumes the queue head ----------------
+e2e_tap_text "E2E Queue First"
+e2e_wait_text "Collapse" 30           # full player is up, episode one playing
+# episode one is 2 s: its STATE_ENDED must advance to the queue head.
+e2e_wait_text "E2E Queue Second" 45
+e2e_screenshot 05-advanced
+note "auto-advance played the queued episode"
+
+# --- queue drained: reopen the sheet and assert it is empty ------------------
+adb_e shell input keyevent 4          # collapse player back to the list
+sleep 1
+e2e_tap_text "Up Next queue"
+e2e_wait_text "Nothing queued" 10
+e2e_screenshot 06-empty
+note "queue drained after advance"
+
+vol_note="PASS"
+echo "e2e: PASS — queue add, sheet, auto-advance, drain all verified" >&2
