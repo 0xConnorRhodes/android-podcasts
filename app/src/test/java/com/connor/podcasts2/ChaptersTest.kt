@@ -35,9 +35,10 @@ class ChaptersTest {
         assertEquals(3, chapters.size)
         assertEquals("Intro", chapters[0].title)
         assertEquals(0L, chapters[0].startMs)
-        assertEquals(6500L, chapters[1].startMs)
-        // missing endTime filled from the next chapter's start
-        assertEquals(6100L, chapters[1].endMs)
+        // Intro has no endTime: filled from the next chapter's start
+        assertEquals(6500L, chapters[0].endMs)
+        // News has an explicit endTime: preserved
+        assertEquals(30000L, chapters[1].endMs)
         assertEquals(null, chapters[2].endMs)
     }
 
