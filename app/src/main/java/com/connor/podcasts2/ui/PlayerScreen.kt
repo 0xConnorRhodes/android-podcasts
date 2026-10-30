@@ -34,9 +34,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.KeyboardDoubleArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Info
@@ -355,7 +355,7 @@ fun PlayerScreen(onBack: () -> Unit) {
                             ControlsButton(onClick = {
                                 chapterBackTarget(chapters, position)?.let { app.player.seekTo(it) }
                             }) {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardDoubleArrowLeft,
+                                Icon(Icons.Filled.KeyboardDoubleArrowLeft,
                                     contentDescription = "Previous chapter",
                                     modifier = Modifier.size(30.dp))
                             }
@@ -387,7 +387,7 @@ fun PlayerScreen(onBack: () -> Unit) {
                             ControlsButton(onClick = {
                                 chapterForwardTarget(chapters, position)?.let { app.player.seekTo(it) }
                             }) {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardDoubleArrowRight,
+                                Icon(Icons.Filled.KeyboardDoubleArrowRight,
                                     contentDescription = "Next chapter",
                                     modifier = Modifier.size(30.dp))
                             }
