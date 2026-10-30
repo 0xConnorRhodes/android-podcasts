@@ -200,9 +200,12 @@ fun PlayerScreen(onBack: () -> Unit) {
                 )
                 // Episode title with the circled current-chapter chip to its
                 // right; the chip IS the chapters button (tap = picker sheet).
+                // Centered as one block; the width caps keep a wide title+chip
+                // pair from pushing each other off-screen (title ellipsizes).
                 val chapterIdx = findChapterIndex(chapters, position)
                 Row(
                     Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -211,7 +214,7 @@ fun PlayerScreen(onBack: () -> Unit) {
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier.widthIn(max = 190.dp)
                     )
                     if (chapterIdx >= 0) {
                         Spacer(Modifier.width(10.dp))
@@ -435,27 +438,28 @@ fun PlayerScreen(onBack: () -> Unit) {
     }
 }
 
-/** The circled current-chapter name shown right of the episode title. */
+/** The circled current-chapter name shown right of the episode title.
+ *  Same text size as the episode title (titleLarge). */
 @Composable
 private fun ChapterChip(chapter: Chapter, onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-        modifier = Modifier.heightIn(min = 32.dp)
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 5.dp),
+        modifier = Modifier.heightIn(min = 40.dp)
     ) {
         Box(
             Modifier
-                .size(7.dp)
+                .size(9.dp)
                 .background(MaterialTheme.colorScheme.primary, CircleShape)
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             chapter.title,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.primary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 150.dp)
+            modifier = Modifier.widthIn(max = 160.dp)
         )
     }
 }
