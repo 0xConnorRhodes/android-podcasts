@@ -145,7 +145,7 @@ class ChaptersTest {
         tag.write(syncsafe(body.size))
         tag.write(body)
         // trailing audio "bytes" that must not confuse the parser
-        tag.write(byteArrayOf(0xFF, 0xFB, 0x90, 0x00))
+        tag.write(byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x00))
         return tag.toByteArray()
     }
 
@@ -162,7 +162,7 @@ class ChaptersTest {
 
     @Test
     fun `non-id3 bytes yield no chapters`() {
-        assertTrue(Id3Chapters.parse(byteArrayOf(0xFF, 0xFB, 0x90, 0x00)).isEmpty())
+        assertTrue(Id3Chapters.parse(byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x00)).isEmpty())
         assertTrue(Id3Chapters.parse(ByteArray(0)).isEmpty())
     }
 
