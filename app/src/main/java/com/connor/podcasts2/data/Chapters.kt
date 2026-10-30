@@ -127,7 +127,7 @@ object Id3Chapters {
             val size = if (major == 4) syncsafe(bytes, pos + 4) else u32(bytes, pos + 4).toInt()
             if (size <= 0 || pos + 10 + size > bytes.size) break
             val body = bytes.copyOfRange(pos + 10, pos + 10 + size)
-            if (id == "CHAP") chapters += chapFrame(body)
+            if (id == "CHAP") chapFrame(body)?.let { chapters.add(it) }
             pos += 10 + size
         }
         // File order is the play order in practice; keep it, but repair any
