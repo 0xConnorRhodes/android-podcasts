@@ -3,8 +3,10 @@ package com.connor.podcasts2.ui
 import android.text.Html
 import android.text.SpannedString
 import android.text.style.URLSpan
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -72,6 +74,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -82,6 +85,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -153,16 +157,34 @@ fun PlayerScreen(onBack: () -> Unit) {
     val duration = now?.durationMs ?: 0L
 
     // Swipe-down-to-collapse, the chevron's gesture twin: the whole player
-    // follows the finger, and past 150dp it pops back to the previous screen
-    // (mini player bar takes over), otherwise it springs back up. Drags that
-    // start on the scrollable show-notes pane are consumed by the scroll
-    // first, so swiping still scrolls notes.
+    // follows the finger; past 150dp the drag hands off to a slide that
+    // carries the pane fully off the bottom of the screen (toward the mini
+    // player bar on the screen below) before popping back. Under the
+    // threshold it springs back up. Drags that start on the scrollable
+    // show-notes pane are consumed by the scroll first, so swiping still
+    // scrolls notes.
     val back = rememberUpdatedState(onBack)
     val dragY = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    var screenH by remember { mutableIntStateOf(0) }
+    var dismissing by remember { mutableStateOf(false) }
+    val collapse = {
+        if (!dismissing) {
+            dismissing = true
+            scope.launch {
+                dragY.animateTo(
+                    screenH.toFloat(),
+                    tween(300, easing = FastOutSlowInEasing)
+                )
+                back.value()
+            }
+        }
+    }
+    BackHandler(onBack = collapse)
 
     Scaffold(
         modifier = Modifier
+            .onSizeChanged { screenH = it.height }
             .offset { IntOffset(0, dragY.value.roundToInt()) }
             .pointerInput(Unit) {
                 val dismissPx = 150.dp.toPx()
@@ -174,9 +196,9 @@ fun PlayerScreen(onBack: () -> Unit) {
                         }
                     },
                     onDragEnd = {
-                        scope.launch {
-                            if (dragY.value >= dismissPx) back.value()
-                            else dragY.animateTo(
+                        if (dragY.value >= dismissPx) collapse()
+                        else scope.launch {
+                            dragY.animateTo(
                                 0f,
                                 spring(stiffness = Spring.StiffnessMediumLow)
                             )
@@ -191,9 +213,10 @@ fun PlayerScreen(onBack: () -> Unit) {
             },
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            // AntennaPod collapses the player with a downward chevron.
+            // AntennaPod collapses the player with a downward chevron; the
+            // collapse slides the pane down like the swipe gesture does.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = collapse) {
                     Icon(Icons.Filled.KeyboardArrowDown,
                         contentDescription = "Collapse", modifier = Modifier.size(32.dp))
                 }
