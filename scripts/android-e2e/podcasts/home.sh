@@ -68,7 +68,7 @@ e2e_wait_text "No subscriptions yet" 30
 e2e_screenshot 01-empty
 
 e2e_tap_text "Add feed"
-e2e_wait_text "Paste an RSS feed URL or a video channel URL." 15
+e2e_wait_text "Paste an RSS feed URL, a video channel URL, or an Apple Podcasts link." 15
 adb_e shell "input text 'http://127.0.0.1:8123/feed.xml'"
 e2e_tap_text "Subscribe"
 e2e_wait_text "E2E Show" 30
