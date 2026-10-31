@@ -108,6 +108,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.connor.podcasts2.App
 import com.connor.podcasts2.R
 import com.connor.podcasts2.data.Chapter
@@ -691,7 +692,7 @@ private fun ChapterChip(chapter: Chapter, onClick: () -> Unit) {
     ) {
         Text(
             chapter.title,
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
             color = MaterialTheme.colorScheme.primary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
