@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Pause
@@ -51,10 +54,12 @@ fun QueueCountBadge(count: Int, modifier: Modifier = Modifier) {
 
 /**
  * AntennaPod-style miniplayer: cover art, episode title over podcast name,
- * a bare play/pause button, and a hairline progress bar along the bottom
- * edge of the bar. Pinned above the bottom of the screen; tapping anywhere
- * else on it opens the full player. The queue button (with a count badge)
- * opens the player on the Up Next queue page.
+ * a bare play/pause button, and a hairline progress bar directly under the
+ * text row. The bar's surface runs all the way to the bottom edge of the
+ * screen, so the strip behind the system gesture indicator stays part of
+ * the tappable mini player — the text row itself always sits above the
+ * gesture area. Tapping anywhere on it opens the full player; the queue
+ * button (with a count badge) opens the player on the Up Next queue page.
  */
 @Composable
 fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
@@ -75,7 +80,7 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(64.dp)
+                            .height(76.dp)
                             .clickable(onClick = onOpenPlayer)
                             .padding(horizontal = 12.dp)
                     ) {
@@ -84,7 +89,7 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                             title = now.podcast,
                             contentDescription = null,
                             cornerRadius = 8.dp,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(56.dp)
                         )
                         Column(
                             Modifier
@@ -132,8 +137,8 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                         }
                     }
                     if (now.durationMs > 0) {
-                        // AntennaPod runs the progress hairline along the very
-                        // bottom edge of the bar.
+                        // Progress hairline sits under the text row, above the
+                        // gesture strip, so the indicator never covers it.
                         LinearProgressIndicator(
                             progress = { (position.toFloat() / now.durationMs).coerceIn(0f, 1f) },
                             trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -142,6 +147,15 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                                 .height(3.dp)
                         )
                     }
+                    // Full-bleed bottom: keep the bar's surface behind the
+                    // gesture-navigation strip and leave it tappable, so the
+                    // mini player is an easy thumb target right to the edge.
+                    Spacer(
+                        Modifier
+                            .fillMaxWidth()
+                            .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                            .clickable(onClick = onOpenPlayer)
+                    )
                 }
             }
         }
