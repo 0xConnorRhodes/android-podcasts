@@ -345,7 +345,7 @@ fun AddFeedDialog(
         title = { Text("Add podcast") },
         text = {
             Column {
-                Text("Paste an RSS feed URL or a video channel URL.")
+                Text("Paste an RSS feed URL, a video channel URL, or an Apple Podcasts link.")
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = url,
@@ -370,13 +370,18 @@ fun AddFeedDialog(
                     scope.launch {
                         val trimmed = url.trim()
                         val isYt = "youtube.com" in trimmed || "youtu.be" in trimmed
-                        val feedUrl: String? = if (isYt) {
-                            app.fetcher.addChannelFeed(trimmed).getOrNull()
-                        } else {
-                            trimmed
+                        val isApple = "podcasts.apple.com" in trimmed
+                        val feedUrl: String? = when {
+                            isYt -> app.fetcher.addChannelFeed(trimmed).getOrNull()
+                            isApple -> app.fetcher.resolveApplePodcast(trimmed).getOrNull()
+                            else -> trimmed
                         }
                         if (feedUrl == null) {
-                            error = "Couldn't register that video channel"
+                            error = when {
+                                isYt -> "Couldn't register that video channel"
+                                isApple -> "Couldn't resolve that Apple Podcasts link"
+                                else -> "Couldn't fetch that feed"
+                            }
                             busy = false
                             return@launch
                         }

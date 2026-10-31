@@ -101,8 +101,41 @@ class FeedFetcher(
         }
     }
 
+    /** Resolve an Apple Podcasts show link (podcasts.apple.com/…/id123)
+     *  to the show's RSS feed URL via the public iTunes lookup API. The
+     *  phone does this itself — it's a plain public GET, no server hop
+     *  and no api key, like fetching any other feed. */
+    suspend fun resolveApplePodcast(url: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val id = extractApplePodcastId(url)
+                ?: return@withContext Result.failure(RuntimeException("no podcast id in url"))
+            val req = Request.Builder().url("https://itunes.apple.com/lookup?id=$id").get().build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@use Result.failure(RuntimeException("HTTP ${resp.code}"))
+                }
+                val data = JSONObject(resp.body?.string() ?: "{}")
+                val feed = data.optJSONArray("results")?.optJSONObject(0)
+                    ?.optString("feedUrl", "") ?: ""
+                if (feed.isBlank()) {
+                    Result.failure(RuntimeException("no feedUrl in lookup response"))
+                } else {
+                    Result.success(feed)
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     companion object {
         fun isApiUrl(url: String): Boolean = url.startsWith(BuildConfig.SERVER_API_BASE)
+
+        /** Podcast id from an Apple Podcasts URL: path style
+         *  `/podcast/the-vergecast/id430333725` or query style `?id=430333725`. */
+        fun extractApplePodcastId(url: String): String? =
+            Regex("""[?&]id=(\d+)""").find(url)?.groupValues?.get(1)
+                ?: Regex("""/id(\d+)""").find(url)?.groupValues?.get(1)
     }
 }
 

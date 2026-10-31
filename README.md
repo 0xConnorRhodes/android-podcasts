@@ -15,6 +15,10 @@ and keep playback progress in sync between the phone and Emacs.
     RSS feed and hands it back. From then on it behaves exactly like any
     other podcast — same list, same play button, same sync. yt-dlp runs
     on the server only; the phone just downloads a file.
+  - An Apple Podcasts link (e.g. `https://podcasts.apple.com/us/podcast/the-vergecast/id430333725`)
+    resolves to the show's real RSS feed on the phone, via the public
+    iTunes lookup API, then subscribes like a plain RSS URL. The server
+    is never in the path.
 - **Downloads**: tap the download icon on an episode. Play on an
   undownloaded episode and it downloads first. Files live in the app's
   private storage and are deleted from the podcast screen.
