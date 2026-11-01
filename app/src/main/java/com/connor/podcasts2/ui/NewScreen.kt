@@ -1,0 +1,339 @@
+package com.connor.podcasts2.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.connor.podcasts2.App
+import com.connor.podcasts2.data.Episode
+import com.connor.podcasts2.data.EpisodeState
+import com.connor.podcasts2.data.FeedSnapshot
+import com.connor.podcasts2.data.QueueItem
+import com.connor.podcasts2.data.Subscription
+import com.connor.podcasts2.data.parseDateMs
+import kotlinx.coroutines.launch
+
+/** One inbox row: which feed, which unstarted/unfinished item inside it. */
+private data class NewEntry(
+    val sub: Subscription,
+    val snapshot: FeedSnapshot?,
+    val episode: Episode,
+    val state: EpisodeState?
+)
+
+/**
+ * AntennaPod-style inbox: every not-yet-finished episode across all
+ * subscriptions, newest first. Reached from the Home top-bar inbox icon.
+ * Rows carry the feed's cover art (episodes from different shows mix here,
+ * so the artwork is what tells them apart), a filter chip row (All /
+ * Unplayed / In progress), and a per-row add-to-queue button; tapping a
+ * row plays the episode like everywhere else.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NewScreen(
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    onOpenQueue: () -> Unit
+) {
+    val app = App.get()
+    val subs by app.subs.subs.collectAsState()
+    val states by app.episodes.states.collectAsState()
+    val refreshing = remember { mutableStateOf(false) }
+    var filter by rememberSaveable { mutableStateOf("all") }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    // FeedCache is a plain memory+disk cache, not a Flow (same as the
+    // subscription screens): re-read per composition, recomposition is
+    // driven by the subs/states flows plus the refreshing flag flips.
+    val live = subs.filter { !it.deleted }
+    val all = buildList {
+        for (sub in live) {
+            val snapshot = app.feeds.get(sub.slug) ?: continue
+            for (ep in snapshot.episodes) {
+                val state = states["${sub.slug}\t${ep.guid}"]
+                if (state?.finished != true) {
+                    add(NewEntry(sub, snapshot, ep, state))
+                }
+            }
+        }
+    }.sortedWith(compareByDescending { parseDateMs(it.episode.pubDate) ?: 0L })
+
+    fun durationMs(e: NewEntry): Long =
+        e.state?.takeIf { it.durationMs > 0 }?.durationMs
+            ?: (e.episode.durationSec ?: 0L) * 1000
+
+    // "In progress" uses the same condition as the row progress bar in
+    // PodcastScreen (a state with a known duration, not finished).
+    fun inProgress(e: NewEntry) = e.state != null && e.state.durationMs > 0 && !e.state.finished
+
+    val entries = when (filter) {
+        "unplayed" -> all.filterNot { inProgress(it) }
+        "progress" -> all.filter { inProgress(it) }
+        else -> all
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("New", style = MaterialTheme.typography.titleLarge)
+                        if (refreshing.value) Text(
+                            "Refreshing…",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = {
+                        scope.launch {
+                            refreshing.value = true
+                            app.refreshAll()
+                            app.sync.pull()
+                            refreshing.value = false
+                        }
+                    }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                    }
+                }
+            )
+        },
+        bottomBar = { NowPlayingBar(onOpenPlayer, onOpenQueue) }
+    ) { padding ->
+        PullToRefreshBox(
+            isRefreshing = refreshing.value,
+            onRefresh = {
+                scope.launch {
+                    refreshing.value = true
+                    app.refreshAll()
+                    app.sync.pull()
+                    refreshing.value = false
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            if (all.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "No new episodes",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+            } else {
+                Column {
+                    Text(
+                        "${entries.size} ${if (entries.size == 1) "episode" else "episodes"} · " +
+                            totalLabel(entries) + " · newest first",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp)
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Chip("All", all.size, filter == "all") { filter = "all" }
+                        Chip("Unplayed", all.size - all.count { inProgress(it) },
+                            filter == "unplayed") { filter = "unplayed" }
+                        Chip("In progress", all.count { inProgress(it) },
+                            filter == "progress") { filter = "progress" }
+                    }
+                    if (entries.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                            Text(
+                                "No new episodes",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    } else {
+                        LazyColumn(Modifier.fillMaxSize()) {
+                            items(entries, key = { "${it.sub.slug}\t${it.episode.guid}" }) { entry ->
+                                NewRow(
+                                    entry = entry,
+                                    onPlay = {
+                                        if (app.downloadManager.fileFor(entry.sub, entry.episode) == null) {
+                                            app.downloadManager.enqueue(entry.sub, entry.episode)
+                                        }
+                                        app.player.play(entry.sub, entry.episode)
+                                        onOpenPlayer()
+                                    },
+                                    onQueue = {
+                                        val item = QueueItem(entry.sub.slug, entry.episode.guid)
+                                        app.queue.addLast(item)
+                                        scope.launch {
+                                            val r = snackbar.showSnackbar(
+                                                "1 episode added to Up Next",
+                                                actionLabel = "Undo"
+                                            )
+                                            if (r == SnackbarResult.ActionPerformed) {
+                                                app.queue.remove(item.slug, item.guid)
+                                            }
+                                        }
+                                    }
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 75.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Chip(label: String, count: Int, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        leadingIcon = if (selected) {
+            { Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(16.dp)) }
+        } else null,
+        label = { Text("$label · $count") }
+    )
+}
+
+@Composable
+private fun NewRow(
+    entry: NewEntry,
+    onPlay: () -> Unit,
+    onQueue: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onPlay)
+            .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PodcastArtwork(
+                coverUrl = entry.snapshot?.coverUrl,
+                title = entry.sub.title,
+                contentDescription = entry.sub.title,
+                modifier = Modifier.size(48.dp)
+            )
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(start = 13.dp)
+            ) {
+                Text(
+                    entry.sub.title,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    entry.episode.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 4.dp)
+                ) {
+                    val meta = listOfNotNull(
+                        formatDateMs(parseDateMs(entry.episode.pubDate)),
+                        formatSec(entry.episode.durationSec)
+                    ).joinToString(" · ")
+                    Text(
+                        meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (entry.state != null && entry.state.durationMs > 0 && !entry.state.finished) {
+                        LinearProgressIndicator(
+                            progress = {
+                                (entry.state.positionMs.toFloat() / entry.state.durationMs)
+                                    .coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier
+                                .width(64.dp)
+                                .padding(horizontal = 8.dp)
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = onQueue) {
+                Icon(
+                    Icons.Filled.PlaylistAdd,
+                    contentDescription = "Add to Up Next"
+                )
+            }
+        }
+    }
+}
+
+/** "7h 45m" / "42m" total-listen label for the summary line. */
+private fun totalLabel(entries: List<NewEntry>): String {
+    var ms = 0L
+    for (e in entries) {
+        ms += e.state?.takeIf { it.durationMs > 0 }?.durationMs
+            ?: (e.episode.durationSec ?: 0L) * 1000
+    }
+    val min = ms / 60000
+    val h = min / 60
+    return if (h > 0) "${h}h ${min % 60}m" else "${min}m"
+}

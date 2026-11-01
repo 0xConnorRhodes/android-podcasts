@@ -29,6 +29,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.connor.podcasts2.ui.HomeScreen
+import com.connor.podcasts2.ui.NewScreen
 import com.connor.podcasts2.ui.PlayerScreen
 import com.connor.podcasts2.ui.PodcastScreen
 import com.connor.podcasts2.ui.SettingsScreen
@@ -83,6 +84,15 @@ private fun AppNav() {
             composable("home") {
                 HomeScreen(
                     onOpenPodcast = { slug -> nav.navigate("pod/$slug") },
+                    onOpenSettings = { nav.navigate("settings") },
+                    onOpenPlayer = { playerOpenPage = 0; playerOpen = true },
+                    onOpenQueue = { playerOpenPage = 1; playerOpen = true },
+                    onOpenNew = { nav.navigate("new") }
+                )
+            }
+            composable("new") {
+                NewScreen(
+                    onBack = { nav.popBackStack() },
                     onOpenSettings = { nav.navigate("settings") },
                     onOpenPlayer = { playerOpenPage = 0; playerOpen = true },
                     onOpenQueue = { playerOpenPage = 1; playerOpen = true }
