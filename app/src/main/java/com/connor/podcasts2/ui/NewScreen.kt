@@ -14,8 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -318,7 +318,7 @@ private fun NewRow(
             }
             IconButton(onClick = onQueue) {
                 Icon(
-                    Icons.Filled.PlaylistAdd,
+                    Icons.AutoMirrored.Filled.PlaylistAdd,
                     contentDescription = "Add to Up Next"
                 )
             }
