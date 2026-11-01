@@ -8,7 +8,9 @@ import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.URLSpan
 import android.text.style.UnderlineSpan
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,8 +20,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -43,9 +48,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -57,7 +64,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.connor.podcasts2.App
 import com.connor.podcasts2.data.Chapter
 import com.connor.podcasts2.data.Episode
@@ -66,13 +72,15 @@ import com.connor.podcasts2.data.Subscription
 import com.connor.podcasts2.data.findChapterIndex
 import com.connor.podcasts2.data.parseDateMs
 import com.connor.podcasts2.ui.theme.DialogBarContrast
+import kotlinx.coroutines.launch
 
 /**
- * Episode detail overlay: show notes + chapters in one stacked scroll under a
- * header with Play / Up next / mark-played actions (design 1 from the Nov 2026
- * mockup round). Opened by tapping an episode row on the New, Podcast, and
- * Queue pages; playing happens through the Play button or a chapter tap, never
- * by opening the sheet itself.
+ * Episode detail overlay (design 2 from the Nov 2026 mockup round): header
+ * with Play / Up next / mark-played actions, then a Show notes | Chapters
+ * segmented pill control and a swipeable pager — tap a pill or swipe
+ * horizontally to flip between the two views. Opened by tapping an episode
+ * row on the New, Podcast, and Queue pages; playing happens through the Play
+ * button or a chapter tap, never by opening the sheet itself.
  *
  * Chapters load for ANY episode (not just the playing one) via
  * ChaptersStore.load; tapping a chapter of the current episode seeks there,
@@ -204,81 +212,168 @@ fun EpisodeSheet(
                 }
             }
 
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                val notes = episode.description?.takeIf { it.isNotBlank() }
-                if (notes != null) {
-                    SectionLabel("SHOW NOTES")
-                    val linkColor = MaterialTheme.colorScheme.primary
-                    Text(
-                        remember(notes, linkColor) {
-                            ShowNotes.annotated(notes, linkColor)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-                    )
-                }
-                val loaded = chapters
-                if (!loaded.isNullOrEmpty()) {
-                    HorizontalDivider(Modifier.padding(top = if (notes != null) 12.dp else 0.dp))
-                    SectionLabel("CHAPTERS · ${loaded.size}")
-                    val activeIdx = if (isCurrent) findChapterIndex(loaded, position) else -1
-                    loaded.forEachIndexed { i, ch ->
-                        val active = i == activeIdx
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (isCurrent) app.player.seekTo(ch.startMs) else onPlay(ch.startMs)
-                                }
-                                .padding(horizontal = 20.dp, vertical = 12.dp)
-                        ) {
+            // Notes | Chapters: segmented pill control synced with a
+            // swipeable pager (tap a pill or swipe horizontally). Episodes
+            // without chapters skip the control and show notes alone.
+            val hasChapters = !chapters.isNullOrEmpty()
+            val scope = rememberCoroutineScope()
+            val pagerState = rememberPagerState(pageCount = { if (hasChapters) 2 else 1 })
+            if (hasChapters) {
+                SegmentedTabs(
+                    chapterCount = chapters!!.size,
+                    selected = pagerState.currentPage,
+                    onSelect = { page -> scope.launch { pagerState.animateScrollToPage(page) } }
+                )
+            }
+            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth()) { page ->
+                if (page == 0) {
+                    // Notes pane
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        val notes = episode.description?.takeIf { it.isNotBlank() }
+                        if (notes != null) {
+                            val linkColor = MaterialTheme.colorScheme.primary
                             Text(
-                                "${i + 1}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(28.dp)
+                                remember(notes, linkColor) {
+                                    ShowNotes.annotated(notes, linkColor)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                             )
+                        } else {
                             Text(
-                                ch.title,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (active) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f).padding(end = 12.dp)
-                            )
-                            Text(
-                                formatMs(ch.startMs),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                "No show notes for this episode.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                             )
                         }
-                        if (i < loaded.lastIndex) {
-                            HorizontalDivider(Modifier.padding(start = 48.dp))
+                        Spacer(Modifier.height(24.dp))
+                    }
+                } else {
+                    // Chapters pane
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        val loaded = chapters.orEmpty()
+                        val activeIdx = if (isCurrent) findChapterIndex(loaded, position) else -1
+                        loaded.forEachIndexed { i, ch ->
+                            val active = i == activeIdx
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (isCurrent) app.player.seekTo(ch.startMs) else onPlay(ch.startMs)
+                                    }
+                                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                            ) {
+                                Text(
+                                    "${i + 1}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.width(28.dp)
+                                )
+                                Text(
+                                    ch.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = if (active) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                                )
+                                Text(
+                                    formatMs(ch.startMs),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (i < loaded.lastIndex) {
+                                HorizontalDivider(Modifier.padding(start = 48.dp))
+                            }
                         }
+                        Spacer(Modifier.height(24.dp))
                     }
                 }
-                Spacer(Modifier.height(24.dp))
             }
         }
     }
 }
 
+/** Segmented pill control: [Show notes | Chapters] in a rounded track, the
+ *  selected pill washed in the app's primary tint (same selection language as
+ *  the New-page filter chips); Chapters carries a count badge. */
 @Composable
-private fun SectionLabel(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelMedium,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.4.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 4.dp)
-    )
+internal fun SegmentedTabs(
+    chapterCount: Int,
+    selected: Int,
+    onSelect: (Int) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        TabPill("Show notes", badge = null, selected = selected == 0, onClick = { onSelect(0) },
+            modifier = Modifier.weight(1f))
+        TabPill("Chapters", badge = chapterCount, selected = selected == 1, onClick = { onSelect(1) },
+            modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+internal fun TabPill(
+    label: String,
+    badge: Int?,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                else Color.Transparent
+            )
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (badge != null) {
+            Spacer(Modifier.width(7.dp))
+            Text(
+                "$badge",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier
+                    .background(MaterialTheme.colorScheme.primary, CircleShape)
+                    .padding(horizontal = 7.dp, vertical = 1.dp)
+            )
+        }
+    }
 }
 
 /** HTML show notes as [AnnotatedString]: plain text plus bold/italic,
