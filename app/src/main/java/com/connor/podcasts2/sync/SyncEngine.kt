@@ -8,6 +8,7 @@ import com.connor.podcasts2.net.SyncBackend
 import com.connor.podcasts2.net.epDocToState
 import com.connor.podcasts2.data.Subscription
 import com.connor.podcasts2.data.subFromJson
+import com.connor.podcasts2.telemetry.Telemetry
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -76,8 +77,17 @@ class SyncEngine(
      *  server updatedAt or null. */
     suspend fun pushEp(state: EpisodeState): String? {
         if (!isOnline) return null
-        val at = api.putEp(state, deviceName())
+        val at = putEpTimed(state)
         if (at != null) episodes.setLastSync(state.slug, state.guid, at)
+        return at
+    }
+
+    /** putEp with the duration + outcome folded into telemetry's in-memory
+     *  push counters (one synchronized block; flushed as a rollup). */
+    private suspend fun putEpTimed(state: EpisodeState): String? {
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        val at = api.putEp(state, deviceName())
+        Telemetry.recordSyncPush(android.os.SystemClock.elapsedRealtime() - t0, at != null)
         return at
     }
 
@@ -96,7 +106,7 @@ class SyncEngine(
             val dirty = episodes.all().filter { it.updatedAt.isNotEmpty() && it.updatedAt > it.lastSync }
             for (state in dirty) {
                 if (!online()) break
-                val at = api.putEp(state, deviceName())
+                val at = putEpTimed(state)
                 if (at != null) episodes.setLastSync(state.slug, state.guid, at)
             }
         }
