@@ -14,9 +14,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Episode sheet's Show notes | Chapters segmented pills: render + tap wiring. */
+/** Episode sheet's Show notes | Chapters segmented pills: render + tap wiring.
+ *  application override: the manifest App wires media3 playback on onCreate,
+ *  and Robolectric's shadowed bindService NPEs inside media3 when the compose
+ *  idling loop drains the main looper — this test needs no app state. */
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = android.app.Application::class)
 class SegmentedTabsTest {
 
     @get:Rule val rule = createComposeRule()
