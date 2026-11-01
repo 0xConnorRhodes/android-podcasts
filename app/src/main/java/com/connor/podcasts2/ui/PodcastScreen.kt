@@ -112,6 +112,7 @@ fun PodcastScreen(
     var showFilterMenu by remember { mutableStateOf(false) }
     var selection by remember(slug) { mutableStateOf<Set<String>>(emptySet()) }
     var filter by remember(slug) { mutableStateOf(app.settings.episodeFilter(slug)) }
+    var showEpisode by remember(slug) { mutableStateOf<Episode?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -370,6 +371,9 @@ fun PodcastScreen(
                             onToggleSelect = {
                                 selection = if (ep.guid in selection) selection - ep.guid else selection + ep.guid
                             },
+                            // Row tap opens the notes/chapters sheet; the
+                            // play icon on the title line is what plays.
+                            onOpen = { showEpisode = ep },
                             onPlay = {
                                 if (app.downloadManager.fileFor(sub!!, ep) == null) {
                                     app.downloadManager.enqueue(sub, ep)
@@ -398,6 +402,36 @@ fun PodcastScreen(
                 }
             }
         }
+    }
+
+    val sheetEpisode = showEpisode
+    if (sheetEpisode != null && sub != null) {
+        EpisodeSheet(
+            sub = sub,
+            snapshot = snapshot,
+            episode = sheetEpisode,
+            onDismiss = { showEpisode = null },
+            onPlay = { startMs ->
+                val s = sub
+                val ep = sheetEpisode
+                showEpisode = null
+                if (app.downloadManager.fileFor(s, ep) == null) {
+                    app.downloadManager.enqueue(s, ep)
+                }
+                app.player.play(s, ep, startMs)
+                onOpenPlayer()
+            },
+            onQueue = {
+                queueEpisode(sheetEpisode, next = false)
+                showEpisode = null
+            },
+            onTogglePlayed = {
+                setOneFinished(
+                    sub, sheetEpisode,
+                    states["$slug\t${sheetEpisode.guid}"]?.finished != true
+                )
+            }
+        )
     }
 
     if (showUnsubscribe && sub != null) {
@@ -462,6 +496,7 @@ private fun EpisodeRow(
     selecting: Boolean,
     selected: Boolean,
     onToggleSelect: () -> Unit,
+    onOpen: () -> Unit,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
@@ -478,7 +513,7 @@ private fun EpisodeRow(
                 else Color.Transparent
             )
             .combinedClickable(
-                onClick = { if (selecting) onToggleSelect() else onPlay() },
+                onClick = { if (selecting) onToggleSelect() else onOpen() },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onToggleSelect()
@@ -486,7 +521,7 @@ private fun EpisodeRow(
             )
             .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
     ) {
-        Row {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             // In selection mode a check circle replaces AntennaPod's leading
             // unplayed dot.
             Box(Modifier.width(24.dp)) {
@@ -526,6 +561,13 @@ private fun EpisodeRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            // Play lives on the title line's far right; the row body opens
+            // the episode sheet instead of playing.
+            if (!selecting) {
+                IconButton(onClick = onPlay) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
+                }
+            }
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -637,9 +679,6 @@ private fun EpisodeRow(
                         }
                     }
                 }
-            }
-            IconButton(onClick = onPlay) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
             }
         }
     }

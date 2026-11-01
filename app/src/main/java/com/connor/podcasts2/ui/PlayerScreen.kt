@@ -1,8 +1,5 @@
 package com.connor.podcasts2.ui
 
-import android.text.Html
-import android.text.SpannedString
-import android.text.style.URLSpan
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -21,6 +18,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import com.connor.podcasts2.ui.theme.DialogBarContrast
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -98,13 +97,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -717,6 +711,7 @@ private fun ChapterSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val idx = findChapterIndex(chapters, positionMs)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        DialogBarContrast(isSystemInDarkTheme())
         Row(
             Modifier
                 .fillMaxWidth()
@@ -878,37 +873,7 @@ private fun ShowNotesText(description: String?) {
     }
     val linkColor = MaterialTheme.colorScheme.primary
     val text = remember(description, linkColor) {
-        notesToAnnotatedString(description, linkColor)
+        ShowNotes.annotated(description, linkColor)
     }
     Text(text, style = MaterialTheme.typography.bodyMedium)
-}
-
-/** Html.fromHtml keeps a URLSpan for every <a> tag while flattening the rest
- *  of the markup; convert each span into a Compose link annotation so the
- *  link text is highlighted and a tap launches the url. */
-private fun notesToAnnotatedString(html: String, linkColor: Color): AnnotatedString {
-    val spanned = runCatching { Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY) }
-        .getOrDefault(SpannedString(html))
-    return buildAnnotatedString {
-        append(spanned.toString())
-        for (span in spanned.getSpans(0, spanned.length, URLSpan::class.java)) {
-            val start = spanned.getSpanStart(span)
-            val end = spanned.getSpanEnd(span)
-            if (start < end && span.url.isNotBlank()) {
-                addLink(
-                    LinkAnnotation.Url(
-                        span.url,
-                        TextLinkStyles(
-                            style = SpanStyle(
-                                color = linkColor,
-                                textDecoration = TextDecoration.Underline
-                            )
-                        )
-                    ),
-                    start,
-                    end
-                )
-            }
-        }
-    }
 }

@@ -109,8 +109,9 @@ class PlayerConnection(
 
     /** Play an episode now: local file if downloaded, else stream the
      *  enclosure. If the episode is queued, it leaves the queue (it is the
-     *  current episode); the rest of the queue stays behind it. */
-    fun play(sub: Subscription, episode: Episode) {
+     *  current episode); the rest of the queue stays behind it.
+     *  [startPositionMs] overrides the saved resume position (chapter taps). */
+    fun play(sub: Subscription, episode: Episode, startPositionMs: Long? = null) {
         val a = app.applicationContext as App
         a.queue.remove(sub.slug, episode.guid)
         val file = a.downloadManager.fileFor(sub, episode)
@@ -139,7 +140,7 @@ class PlayerConnection(
             connect()
             return
         }
-        c.setMediaItem(item, startMs)
+        c.setMediaItem(item, startPositionMs ?: startMs)
         c.playbackParameters = PlaybackParameters(state?.speed ?: 1f)
         c.prepare()
         c.play()
