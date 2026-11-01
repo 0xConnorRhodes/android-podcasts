@@ -60,6 +60,10 @@ e2e_wait_text "Paste an RSS feed URL" 15
 adb_e shell "input text 'http://127.0.0.1:8123/feed.xml'"
 e2e_tap_text "Subscribe"
 e2e_wait_text "E2E Show" 30
+# Subscribe lands on the podcast screen; go Home explicitly (tap the top
+# bar's Back affordance, not KEYCODE_BACK, in case the IME is still up).
+e2e_tap_text "Back"
+e2e_wait_text "Add feed" 15
 e2e_assert_text "New episodes"          # inbox icon on Home
 e2e_screenshot 01-home-inbox-badge
 
