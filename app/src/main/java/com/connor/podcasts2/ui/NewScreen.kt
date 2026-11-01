@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,7 @@ import com.connor.podcasts2.data.FeedSnapshot
 import com.connor.podcasts2.data.QueueItem
 import com.connor.podcasts2.data.Subscription
 import com.connor.podcasts2.data.parseDateMs
+import com.connor.podcasts2.telemetry.Telemetry
 import kotlinx.coroutines.launch
 
 /** One inbox row: which feed, which unstarted/unfinished item inside it. */
@@ -62,6 +64,11 @@ private data class NewEntry(
     val episode: Episode,
     val state: EpisodeState?
 )
+
+/** Rows rendered by the inbox. The inbox rebuild below runs on every
+ *  recomposition, and at ~6k episodes the full list made the screen (and
+ *  input) lag; the newest 100 is the useful inbox anyway. */
+private const val MAX_NEW_EPISODES = 100
 
 /**
  * AntennaPod-style inbox: every not-yet-finished episode across all
@@ -91,17 +98,29 @@ fun NewScreen(
     // subscription screens): re-read per composition, recomposition is
     // driven by the subs/states flows plus the refreshing flag flips.
     val live = subs.filter { !it.deleted }
+    // parseDateMs is OffsetDateTime.parse — expensive. Sorting with it in
+    // the comparator called it once per COMPARISON (O(n log n) parses; at
+    // ~6k episodes that was ~a second of main-thread work per recomposition
+    // — the inbox lag). Parse once per episode instead, sort by the
+    // precomputed key.
     val all = buildList {
         for (sub in live) {
             val snapshot = app.feeds.get(sub.slug) ?: continue
             for (ep in snapshot.episodes) {
                 val state = states["${sub.slug}\t${ep.guid}"]
                 if (state?.finished != true) {
-                    add(NewEntry(sub, snapshot, ep, state))
+                    add(NewEntry(sub, snapshot, ep, state) to (parseDateMs(ep.pubDate) ?: 0L))
                 }
             }
         }
-    }.sortedWith(compareByDescending { parseDateMs(it.episode.pubDate) ?: 0L })
+    }.sortedByDescending { it.second }.map { it.first }
+
+    // Report inbox size once per screen entry (tiny event; queue-only on
+    // the caller). Lets telemetry watch the list scale that drives this
+    // screen's cost.
+    LaunchedEffect(Unit) {
+        Telemetry.event("new_screen_open", mapOf("episodes" to all.size))
+    }
 
     fun durationMs(e: NewEntry): Long =
         e.state?.takeIf { it.durationMs > 0 }?.durationMs
@@ -112,9 +131,9 @@ fun NewScreen(
     fun inProgress(e: NewEntry) = e.state != null && e.state.durationMs > 0 && !e.state.finished
 
     val entries = when (filter) {
-        "unplayed" -> all.filterNot { inProgress(it) }
-        "progress" -> all.filter { inProgress(it) }
-        else -> all
+        "unplayed" -> all.filterNot { inProgress(it) }.take(MAX_NEW_EPISODES)
+        "progress" -> all.filter { inProgress(it) }.take(MAX_NEW_EPISODES)
+        else -> all.take(MAX_NEW_EPISODES)
     }
 
     Scaffold(
@@ -180,7 +199,8 @@ fun NewScreen(
                 Column {
                     if (entries.isNotEmpty()) {
                         Text(
-                            "${entries.size} ${if (entries.size == 1) "episode" else "episodes"} · " +
+                            (if (all.size > entries.size) "Newest ${entries.size} of ${all.size} episodes · "
+                                else "${entries.size} ${if (entries.size == 1) "episode" else "episodes"} · ") +
                                 totalLabel(entries) + " · newest first",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

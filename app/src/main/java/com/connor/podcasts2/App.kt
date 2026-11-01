@@ -15,6 +15,7 @@ import com.connor.podcasts2.net.SyncApi
 import com.connor.podcasts2.net.podcasts2HttpClient
 import com.connor.podcasts2.player.PlayerConnection
 import com.connor.podcasts2.sync.SyncEngine
+import com.connor.podcasts2.telemetry.Telemetry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +53,16 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+
+        // Telemetry + crash capture first, so even an early crash is logged.
+        // event() is queue-only on the caller; the dedicated telemetry thread
+        // does all JSON + network, so nothing here can take frame time.
+        Telemetry.init(this)
+        Telemetry.ensureDb()
+        Telemetry.flushPendingCrash()
+        Telemetry.flushPendingAnr()
+        installCrashHandler()
+        Telemetry.installAnrWatcher()
 
         settings = com.connor.podcasts2.data.SettingsStore(this)
         subs = SubsStore(this)
@@ -91,10 +102,30 @@ class App : Application() {
         )
         chapters.attach(player)
 
+        Telemetry.event(
+            "app_open",
+            mapOf(
+                "subs" to subs.live().size,
+                "episodes" to episodes.all().size
+            )
+        )
+
         applicationScope.launch {
             sync.pull()
             sync.flushSubs()
             sync.flushOutdated()
+        }
+    }
+
+    /** Capture every uncaught exception, ship the stack trace to the
+     *  telemetry DB, then defer to the platform's default handler (terminates
+     *  the process). The report is persisted locally first so it survives even
+     *  if the network call fails mid-crash. */
+    private fun installCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching { Telemetry.reportCrash(thread, throwable) }
+            previous?.uncaughtException(thread, throwable)
         }
     }
 

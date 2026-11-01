@@ -15,6 +15,7 @@ import com.connor.podcasts2.App
 import com.connor.podcasts2.data.Episode
 import com.connor.podcasts2.data.Subscription
 import com.connor.podcasts2.sync.SyncEngine
+import com.connor.podcasts2.telemetry.Telemetry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -80,6 +81,9 @@ class PlayerConnection(
                         publish()
                         saveCurrent(finished = false)
                         if (!isPlaying) pushCurrent(finished = false)
+                        // Rollup timer runs only while listening; a final
+                        // rollup flushes on pause.
+                        Telemetry.setActive(isPlaying)
                     }
 
                     override fun onPlaybackParametersChanged(params: PlaybackParameters) {
