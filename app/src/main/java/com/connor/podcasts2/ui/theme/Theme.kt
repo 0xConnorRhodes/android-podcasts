@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.core.view.WindowCompat
@@ -49,6 +50,25 @@ fun PodcastsTheme(content: @Composable () -> Unit) {
         colorScheme = if (darkTheme) DarkColors else LightColors,
         content = content
     )
+}
+
+/**
+ * Re-apply status/nav-bar icon contrast to a Compose dialog window. Call
+ * INSIDE ModalBottomSheet / Dialog content: the sheet is its own window whose
+ * bar-appearance flags material3 1.3.1 sets once at creation and never
+ * refreshes, so after a system dark/light flip while the sheet is open the
+ * status bar icons can go unreadable over it. Pass [darkTheme] read in the
+ * ACTIVITY composition (isSystemInDarkTheme() at screen level) — the dialog
+ * window's own configuration can lag a uiMode config change.
+ * See podcast_player learnings: modal-bottom-sheet-freezes-status-bar-contrast.
+ */
+@Composable
+fun DialogBarContrast(darkTheme: Boolean) {
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        bars(window, darkTheme)
+    }
 }
 
 private fun bars(window: android.view.Window, darkTheme: Boolean) {

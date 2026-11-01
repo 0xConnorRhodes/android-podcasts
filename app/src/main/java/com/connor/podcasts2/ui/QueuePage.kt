@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,7 @@ import com.connor.podcasts2.data.Episode
 import com.connor.podcasts2.data.FeedSnapshot
 import com.connor.podcasts2.data.QueueItem
 import com.connor.podcasts2.data.Subscription
+import kotlinx.coroutines.launch
 
 /** Total-duration label for the page header: "1h 37m" / "42m" / "38s". */
 private fun queueTotalLabel(totalMs: Long): String {
@@ -92,6 +94,19 @@ fun QueuePage() {
     val states by app.episodes.states.collectAsState()
     val subs by app.subs.subs.collectAsState()
     var showClear by remember { mutableStateOf(false) }
+    var showEpisode by remember { mutableStateOf<ResolvedQueueEntry?>(null) }
+    val scope = rememberCoroutineScope()
+
+    /** Mark played/unplayed from the episode sheet. */
+    fun toggleFinished(entry: ResolvedQueueEntry) {
+        scope.launch {
+            val finished = states["${entry.item.slug}\t${entry.item.guid}"]?.finished != true
+            val st = app.episodes.update(entry.item.slug, entry.item.guid) {
+                it.copy(finished = finished, positionMs = if (finished) it.positionMs else 0)
+            }
+            runCatching { app.sync.pushEp(st) }
+        }
+    }
 
     // Resolve entries against live stores; drop the dead ones.
     val subBySlug = subs.associateBy { it.slug }
@@ -223,6 +238,9 @@ fun QueuePage() {
             )
             QueueRows(
                 entries = resolved,
+                // Row tap opens the notes/chapters sheet; the play icon on
+                // the title line plays now.
+                onOpen = { entry -> showEpisode = entry },
                 onPlay = { entry ->
                     app.player.play(entry.sub, entry.episode)
                 },
@@ -235,6 +253,23 @@ fun QueuePage() {
         } else {
             Spacer(Modifier.weight(1f))
         }
+    }
+
+    val sheetEntry = showEpisode
+    if (sheetEntry != null) {
+        EpisodeSheet(
+            sub = sheetEntry.sub,
+            snapshot = sheetEntry.snapshot,
+            episode = sheetEntry.episode,
+            onDismiss = { showEpisode = null },
+            onPlay = { startMs ->
+                app.player.play(sheetEntry.sub, sheetEntry.episode, startMs)
+                showEpisode = null
+            },
+            // Entries here are already queued — no Up next button.
+            onQueue = null,
+            onTogglePlayed = { toggleFinished(sheetEntry) }
+        )
     }
 
     if (showClear) {
@@ -263,6 +298,7 @@ fun QueuePage() {
 @Composable
 private fun QueueRows(
     entries: List<ResolvedQueueEntry>,
+    onOpen: (ResolvedQueueEntry) -> Unit,
     onPlay: (ResolvedQueueEntry) -> Unit,
     onRemove: (ResolvedQueueEntry) -> Unit,
     onMove: (Int, Int) -> Unit,
@@ -334,7 +370,7 @@ private fun QueueRows(
                         }
                         .height(68.dp)
                         .background(MaterialTheme.colorScheme.background)
-                        .clickable { onPlay(entry) }
+                        .clickable { onOpen(entry) }
                         .pointerInput(entry.item.key) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
@@ -392,12 +428,20 @@ private fun QueueRows(
                             .weight(1f)
                             .padding(horizontal = 12.dp)
                     ) {
-                        Text(
-                            entry.episode.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                entry.episode.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            // Play on the title line's far right; the row
+                            // body opens the episode sheet instead.
+                            IconButton(onClick = { onPlay(entry) }) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
+                            }
+                        }
                         val dur = entry.episode.durationSec?.let { formatSec(it) }
                         Text(
                             if (dur != null) "${entry.sub.title} · $dur" else entry.sub.title,

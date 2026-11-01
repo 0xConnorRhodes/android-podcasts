@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -95,6 +96,7 @@ fun NewScreen(
     val states by app.episodes.states.collectAsState()
     val refreshing = remember { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf("all") }
+    var showEpisode by remember { mutableStateOf<NewEntry?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -133,6 +135,18 @@ fun NewScreen(
         e.state?.takeIf { it.durationMs > 0 }?.durationMs
             ?: (e.episode.durationSec ?: 0L) * 1000
 
+    /** Mark played/unplayed from the episode sheet. */
+    fun toggleFinished(e: NewEntry) {
+        val finished = e.state?.finished != true
+        scope.launch {
+            val st = app.episodes.update(e.sub.slug, e.episode.guid) {
+                it.copy(finished = finished, positionMs = if (finished) it.positionMs else 0)
+            }
+            runCatching { app.sync.pushEp(st) }
+            snackbar.showSnackbar(if (finished) "Marked played" else "Marked unplayed")
+        }
+    }
+
     // "In progress" uses the same condition as the row progress bar in
     // PodcastScreen (a state with a known duration, not finished).
     fun inProgress(e: NewEntry) = e.state != null && e.state.durationMs > 0 && !e.state.finished
@@ -141,6 +155,40 @@ fun NewScreen(
         "unplayed" -> all.filterNot { inProgress(it) }.take(MAX_NEW_EPISODES)
         "progress" -> all.filter { inProgress(it) }.take(MAX_NEW_EPISODES)
         else -> all.take(MAX_NEW_EPISODES)
+    }
+
+    val sheetEntry = showEpisode
+    if (sheetEntry != null) {
+        EpisodeSheet(
+            sub = sheetEntry.sub,
+            snapshot = sheetEntry.snapshot,
+            episode = sheetEntry.episode,
+            onDismiss = { showEpisode = null },
+            onPlay = { startMs ->
+                val e = sheetEntry
+                showEpisode = null
+                if (app.downloadManager.fileFor(e.sub, e.episode) == null) {
+                    app.downloadManager.enqueue(e.sub, e.episode)
+                }
+                app.player.play(e.sub, e.episode, startMs)
+                onOpenPlayer()
+            },
+            onQueue = {
+                val item = QueueItem(sheetEntry.sub.slug, sheetEntry.episode.guid)
+                app.queue.addLast(item)
+                showEpisode = null
+                scope.launch {
+                    val r = snackbar.showSnackbar(
+                        "1 episode added to Up Next",
+                        actionLabel = "Undo"
+                    )
+                    if (r == SnackbarResult.ActionPerformed) {
+                        app.queue.remove(item.slug, item.guid)
+                    }
+                }
+            },
+            onTogglePlayed = { toggleFinished(sheetEntry) }
+        )
     }
 
     Scaffold(
@@ -236,6 +284,10 @@ fun NewScreen(
                             items(entries, key = { "${it.sub.slug}\t${it.episode.guid}" }) { entry ->
                                 NewRow(
                                     entry = entry,
+                                    // Row tap opens the notes/chapters
+                                    // sheet; the play icon on the title
+                                    // line plays.
+                                    onOpen = { showEpisode = entry },
                                     onPlay = {
                                         if (app.downloadManager.fileFor(entry.sub, entry.episode) == null) {
                                             app.downloadManager.enqueue(entry.sub, entry.episode)
@@ -297,13 +349,14 @@ private fun Chip(label: String, count: Int, selected: Boolean, onClick: () -> Un
 @Composable
 private fun NewRow(
     entry: NewEntry,
+    onOpen: () -> Unit,
     onPlay: () -> Unit,
     onQueue: () -> Unit
 ) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onPlay)
+            .clickable(onClick = onOpen)
             .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -326,12 +379,20 @@ private fun NewRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    entry.episode.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        entry.episode.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    // Play on the title line's far right; the row body
+                    // opens the episode sheet instead of playing.
+                    IconButton(onClick = onPlay) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(top = 4.dp)
@@ -357,13 +418,13 @@ private fun NewRow(
                                 .padding(horizontal = 8.dp)
                         )
                     }
+                    IconButton(onClick = onQueue) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.PlaylistAdd,
+                            contentDescription = "Add to Up Next"
+                        )
+                    }
                 }
-            }
-            IconButton(onClick = onQueue) {
-                Icon(
-                    Icons.AutoMirrored.Filled.PlaylistAdd,
-                    contentDescription = "Add to Up Next"
-                )
             }
         }
     }

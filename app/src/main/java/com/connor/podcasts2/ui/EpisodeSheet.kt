@@ -1,0 +1,324 @@
+package com.connor.podcasts2.ui
+
+import android.graphics.Typeface
+import android.text.Html
+import android.text.SpannedString
+import android.text.style.CharacterStyle
+import android.text.style.StrikethroughSpan
+import android.text.style.StyleSpan
+import android.text.style.URLSpan
+import android.text.style.UnderlineSpan
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.connor.podcasts2.App
+import com.connor.podcasts2.data.Chapter
+import com.connor.podcasts2.data.Episode
+import com.connor.podcasts2.data.FeedSnapshot
+import com.connor.podcasts2.data.Subscription
+import com.connor.podcasts2.data.findChapterIndex
+import com.connor.podcasts2.data.parseDateMs
+import com.connor.podcasts2.ui.theme.DialogBarContrast
+
+/**
+ * Episode detail overlay: show notes + chapters in one stacked scroll under a
+ * header with Play / Up next / mark-played actions (design 1 from the Nov 2026
+ * mockup round). Opened by tapping an episode row on the New, Podcast, and
+ * Queue pages; playing happens through the Play button or a chapter tap, never
+ * by opening the sheet itself.
+ *
+ * Chapters load for ANY episode (not just the playing one) via
+ * ChaptersStore.load; tapping a chapter of the current episode seeks there,
+ * tapping a chapter of any other episode starts it from that point.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EpisodeSheet(
+    sub: Subscription,
+    snapshot: FeedSnapshot?,
+    episode: Episode,
+    onDismiss: () -> Unit,
+    /** Play from [Long] chapter-start ms, or null = resume/play from the top. */
+    onPlay: (Long?) -> Unit,
+    /** Add to Up Next (with the page's snackbar handling). Null hides the
+     *  button — the Queue page's entries are already queued. */
+    onQueue: (() -> Unit)?,
+    onTogglePlayed: () -> Unit
+) {
+    val app = App.get()
+    val states by app.episodes.states.collectAsState()
+    val state = states["${sub.slug}\t${episode.guid}"]
+    val np by app.player.nowPlaying.collectAsState()
+    val position by app.player.positionMs.collectAsState()
+    val isCurrent = np?.slug == sub.slug && np?.guid == episode.guid
+    val darkTheme = isSystemInDarkTheme()
+
+    // Chapters for any episode; cached in ChaptersStore, empty = no chapters.
+    var chapters by remember(sub.slug, episode.guid) {
+        mutableStateOf<List<Chapter>?>(null)
+    }
+    LaunchedEffect(sub.slug, episode.guid) {
+        chapters = runCatching { app.chapters.load(sub.slug, episode.guid) }
+            .getOrDefault(emptyList())
+    }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        // The sheet is its own dialog window whose status-bar contrast is set
+        // once at creation and never refreshed (see podcast_player learnings:
+        // modal-bottom-sheet-freezes-status-bar-contrast).
+        DialogBarContrast(darkTheme)
+        Column(Modifier.fillMaxWidth()) {
+            // Header: cover art, title, podcast · date · duration
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp)
+            ) {
+                PodcastArtwork(
+                    coverUrl = snapshot?.coverUrl,
+                    title = sub.title,
+                    contentDescription = null,
+                    cornerRadius = 8.dp,
+                    modifier = Modifier.size(64.dp)
+                )
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Text(
+                        episode.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val meta = listOfNotNull(
+                        sub.title,
+                        formatDateMs(parseDateMs(episode.pubDate)),
+                        formatSec(episode.durationSec)
+                    ).joinToString(" · ")
+                    Text(
+                        meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+
+            // Actions: Play pill, Up next, mark played
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
+            ) {
+                val resume = state != null && !state.finished && state.positionMs > 30_000
+                Button(
+                    onClick = { onDismiss(); onPlay(null) },
+                    shape = CircleShape,
+                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding
+                ) {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(if (resume) "Resume" else "Play")
+                }
+                if (onQueue != null && !isCurrent) {
+                    Spacer(Modifier.width(10.dp))
+                    OutlinedButton(
+                        onClick = { onDismiss(); onQueue() },
+                        shape = CircleShape,
+                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.PlaylistAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text("Up next")
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onTogglePlayed) {
+                    if (state?.finished == true) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Undo,
+                            contentDescription = "Mark unplayed",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = "Mark played",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                val notes = episode.description?.takeIf { it.isNotBlank() }
+                if (notes != null) {
+                    SectionLabel("SHOW NOTES")
+                    val linkColor = MaterialTheme.colorScheme.primary
+                    Text(
+                        remember(notes, linkColor) {
+                            ShowNotes.annotated(notes, linkColor)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                    )
+                }
+                val loaded = chapters
+                if (!loaded.isNullOrEmpty()) {
+                    HorizontalDivider(Modifier.padding(top = if (notes != null) 12.dp else 0.dp))
+                    SectionLabel("CHAPTERS · ${loaded.size}")
+                    val activeIdx = if (isCurrent) findChapterIndex(loaded, position) else -1
+                    loaded.forEachIndexed { i, ch ->
+                        val active = i == activeIdx
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (isCurrent) app.player.seekTo(ch.startMs) else onPlay(ch.startMs)
+                                }
+                                .padding(horizontal = 20.dp, vertical = 12.dp)
+                        ) {
+                            Text(
+                                "${i + 1}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.width(28.dp)
+                            )
+                            Text(
+                                ch.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (active) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 12.dp)
+                            )
+                            Text(
+                                formatMs(ch.startMs),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (i < loaded.lastIndex) {
+                            HorizontalDivider(Modifier.padding(start = 48.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.4.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 4.dp)
+    )
+}
+
+/** HTML show notes as [AnnotatedString]: plain text plus bold/italic,
+ *  underline, strikethrough, and tappable links (LinkAnnotation.Url opens the
+ *  browser). Unknown tags are stripped by Html.fromHtml. Single renderer for
+ *  the episode sheet and the player screen's notes. */
+object ShowNotes {
+    fun annotated(html: String, linkColor: Color): AnnotatedString {
+        val spanned = runCatching { Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY) }
+            .getOrDefault(SpannedString(html))
+        val plain: String = spanned.toString()
+        return buildAnnotatedString {
+            append(plain)
+            for (span in spanned.getSpans(0, plain.length, CharacterStyle::class.java)) {
+                val s = spanned.getSpanStart(span)
+                val e = spanned.getSpanEnd(span)
+                if (s >= e || s < 0 || e > plain.length) continue
+                when (span) {
+                    is URLSpan -> if (span.url.isNotBlank()) addLink(
+                        LinkAnnotation.Url(
+                            span.url,
+                            TextLinkStyles(
+                                style = SpanStyle(
+                                    color = linkColor,
+                                    textDecoration = TextDecoration.Underline
+                                )
+                            )
+                        ),
+                        s, e
+                    )
+                    is StyleSpan -> {
+                        val bold = span.style == Typeface.BOLD || span.style == Typeface.BOLD_ITALIC
+                        val italic = span.style == Typeface.ITALIC || span.style == Typeface.BOLD_ITALIC
+                        if (bold) addStyle(SpanStyle(fontWeight = FontWeight.Bold), s, e)
+                        if (italic) addStyle(SpanStyle(fontStyle = FontStyle.Italic), s, e)
+                    }
+                    is UnderlineSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.Underline), s, e)
+                    is StrikethroughSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), s, e)
+                }
+            }
+        }
+    }
+}
