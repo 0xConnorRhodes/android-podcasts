@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -123,7 +124,10 @@ fun EpisodeSheet(
         // once at creation and never refreshed (see podcast_player learnings:
         // modal-bottom-sheet-freezes-status-bar-contrast).
         DialogBarContrast(darkTheme)
-        Column(Modifier.fillMaxWidth()) {
+        // fillMaxSize (not wrap) keeps the sheet pinned to the top of the
+        // screen regardless of pane content: with wrap, a short chapters pane
+        // shrank the sheet mid-swipe and the finger ended up off the pager.
+        Column(Modifier.fillMaxSize()) {
             // Header: cover art, title, podcast · date · duration
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -225,7 +229,10 @@ fun EpisodeSheet(
                     onSelect = { page -> scope.launch { pagerState.animateScrollToPage(page) } }
                 )
             }
-            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth()) { page ->
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            ) { page ->
                 if (page == 0) {
                     // Notes pane
                     Column(
