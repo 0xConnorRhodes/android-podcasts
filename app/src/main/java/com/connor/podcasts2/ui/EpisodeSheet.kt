@@ -231,6 +231,7 @@ fun EpisodeSheet(
             }
             HorizontalPager(
                 state = pagerState,
+                verticalAlignment = Alignment.Top,
                 modifier = Modifier.fillMaxWidth().weight(1f)
             ) { page ->
                 if (page == 0) {
