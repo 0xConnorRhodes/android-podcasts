@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -177,13 +178,15 @@ fun NewScreen(
                 }
             } else {
                 Column {
-                    Text(
-                        "${entries.size} ${if (entries.size == 1) "episode" else "episodes"} · " +
-                            totalLabel(entries) + " · newest first",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp)
-                    )
+                    if (entries.isNotEmpty()) {
+                        Text(
+                            "${entries.size} ${if (entries.size == 1) "episode" else "episodes"} · " +
+                                totalLabel(entries) + " · newest first",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp)
+                        )
+                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -241,13 +244,26 @@ fun NewScreen(
 
 @Composable
 private fun Chip(label: String, count: Int, selected: Boolean, onClick: () -> Unit) {
+    // App palette, not M3's default lavender: the app's selection language
+    // everywhere is a primary-tinted wash (see PodcastScreen selection).
     FilterChip(
         selected = selected,
         onClick = onClick,
         leadingIcon = if (selected) {
-            { Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(16.dp)) }
+            {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         } else null,
-        label = { Text("$label · $count") }
+        label = { Text("$label · $count") },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+            selectedLabelColor = MaterialTheme.colorScheme.primary
+        )
     )
 }
 
