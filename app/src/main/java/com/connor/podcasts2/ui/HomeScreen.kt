@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
@@ -66,7 +67,8 @@ fun HomeScreen(
     onOpenPodcast: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPlayer: () -> Unit,
-    onOpenQueue: () -> Unit
+    onOpenQueue: () -> Unit,
+    onOpenNew: () -> Unit
 ) {
     val app = App.get()
     val subs by app.subs.subs.collectAsState()
@@ -86,12 +88,39 @@ fun HomeScreen(
             states["${sub.slug}\t${ep.guid}"]?.finished != true
         } ?: 0
 
+    // Inbox badge: unfinished episodes across every live subscription
+    // (FeedCache reads are memory-cached; flows drive recomposition).
+    val newCount = live.sumOf { sub -> unplayedFor(sub, app.feeds.get(sub.slug)) }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("Podcasts") },
                 actions = {
+                    // AntennaPod's inbox: the badge counts unfinished
+                    // episodes everywhere; taps open the New screen.
+                    Box {
+                        IconButton(onClick = onOpenNew) {
+                            Icon(Icons.Filled.Inbox, contentDescription = "New episodes")
+                        }
+                        if (newCount > 0) {
+                            Surface(
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(end = 2.dp, top = 2.dp)
+                            ) {
+                                Text(
+                                    newCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
                     // AntennaPod's view options live in a top-bar menu.
                     IconButton(onClick = { showViewMenu = true }) {
                         Icon(
