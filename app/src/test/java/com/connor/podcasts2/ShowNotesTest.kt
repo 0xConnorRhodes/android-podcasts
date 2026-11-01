@@ -31,7 +31,7 @@ class ShowNotesTest {
     fun `bold span gets bold style over the right range`() {
         val s = ShowNotes.annotated("a <b>fat</b> cat", linkColor)
         assertEquals("a fat cat", s.toString())
-        val range = s.spanStyles.first { it.style.fontWeight == FontWeight.Bold }
+        val range = s.spanStyles.first { it.item.fontWeight == FontWeight.Bold }
         assertEquals(2, range.start)
         assertEquals(5, range.end)
     }
@@ -40,7 +40,7 @@ class ShowNotesTest {
     fun `italic span gets italic style`() {
         val s = ShowNotes.annotated("so <i>meta</i>", linkColor)
         assertEquals("so meta", s.toString())
-        assertTrue(s.spanStyles.any { it.style.fontStyle == FontStyle.Italic })
+        assertTrue(s.spanStyles.any { it.item.fontStyle == FontStyle.Italic })
     }
 
     @Test
