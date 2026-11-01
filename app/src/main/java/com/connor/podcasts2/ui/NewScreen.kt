@@ -66,13 +66,17 @@ private data class NewEntry(
 )
 
 /** Rows rendered by the inbox. The inbox rebuild below runs on every
- *  recomposition, and at ~6k episodes the full list made the screen (and
- *  input) lag; the newest 100 is the useful inbox anyway. */
+ *  recomposition, and an unbounded list at ~6k episodes made the screen
+ *  (and input) lag — hence the 7-day window and the render cap. */
 private const val MAX_NEW_EPISODES = 100
 
+/** "New" means published within this window; older episodes stay on the
+ *  podcast's own screen. */
+private val NEW_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
+
 /**
- * AntennaPod-style inbox: every not-yet-finished episode across all
- * subscriptions, newest first. Reached from the Home top-bar inbox icon.
+ * AntennaPod-style inbox: unfinished episodes from the last 7 days across
+ * all subscriptions, newest first. Reached from the Home top-bar inbox icon.
  * Rows carry the feed's cover art (episodes from different shows mix here,
  * so the artwork is what tells them apart), a filter chip row (All /
  * Unplayed / In progress), and a per-row add-to-queue button; tapping a
@@ -102,15 +106,18 @@ fun NewScreen(
     // the comparator called it once per COMPARISON (O(n log n) parses; at
     // ~6k episodes that was ~a second of main-thread work per recomposition
     // — the inbox lag). Parse once per episode instead, sort by the
-    // precomputed key.
+    // precomputed key. "New" = unfinished AND published within the 7-day
+    // window; an episode with no parseable date parses to 0L and falls
+    // below the cutoff, so it is excluded too.
+    val cutoffMs = System.currentTimeMillis() - NEW_WINDOW_MS
     val all = buildList {
         for (sub in live) {
             val snapshot = app.feeds.get(sub.slug) ?: continue
             for (ep in snapshot.episodes) {
                 val state = states["${sub.slug}\t${ep.guid}"]
-                if (state?.finished != true) {
-                    add(NewEntry(sub, snapshot, ep, state) to (parseDateMs(ep.pubDate) ?: 0L))
-                }
+                if (state?.finished == true) continue
+                val ts = parseDateMs(ep.pubDate) ?: 0L
+                if (ts >= cutoffMs) add(NewEntry(sub, snapshot, ep, state) to ts)
             }
         }
     }.sortedByDescending { it.second }.map { it.first }
