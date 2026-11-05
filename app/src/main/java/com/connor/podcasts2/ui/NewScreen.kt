@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -57,15 +58,37 @@ import com.connor.podcasts2.data.Subscription
 import com.connor.podcasts2.data.matchesContentFilter
 import com.connor.podcasts2.data.parseDateMs
 import com.connor.podcasts2.telemetry.Telemetry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** One inbox row: which feed, which unstarted/unfinished item inside it. */
+/** One inbox row: which feed, which unstarted/unfinished item inside it.
+ *  `ts` is the parsed pubDate (epoch ms), computed once during the list
+ *  build so rows never re-parse pubDate on recomposition. */
 private data class NewEntry(
     val sub: Subscription,
     val snapshot: FeedSnapshot?,
     val episode: Episode,
-    val state: EpisodeState?
+    val state: EpisodeState?,
+    val ts: Long
 )
+
+/** Epoch ms per raw pubDate string, parsed once and reused across rebuilds.
+ *  parseDateMs is OffsetDateTime.parse with an RFC-1123 fallback, and every
+ *  podcast pubDate in practice is RFC-1123 — so each call throws inside the
+ *  ISO attempt before falling back (~20µs/episode, measured). The inbox
+ *  rebuild walks every episode of every feed (~9k episodes), which made
+ *  every recomposition ~200ms+ of date parsing: it ran in the composable
+ *  body, so each chip tap and each 5s playback-state save re-parsed all of
+ *  them on the main thread — the New-screen lag. Memoizing per string turns
+ *  every rebuild after the first into hash lookups. */
+private class DateCache {
+    private val map = HashMap<String, Long>()
+    fun ts(pubDate: String?): Long {
+        if (pubDate == null) return 0L
+        return map.getOrPut(pubDate) { parseDateMs(pubDate) ?: 0L }
+    }
+}
 
 /** Rows rendered by the inbox. The inbox rebuild below runs on every
  *  recomposition, and an unbounded list at ~6k episodes made the screen
@@ -98,39 +121,53 @@ fun NewScreen(
     val refreshing = remember { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf("all") }
     var showEpisode by remember { mutableStateOf<NewEntry?>(null) }
+    val dateCache = remember { DateCache() }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     // FeedCache is a plain memory+disk cache, not a Flow (same as the
-    // subscription screens): re-read per composition, recomposition is
+    // subscription screens): re-read in the builder below, recomposition is
     // driven by the subs/states flows plus the refreshing flag flips.
-    val live = subs.filter { !it.deleted }
-    // parseDateMs is OffsetDateTime.parse — expensive. Sorting with it in
-    // the comparator called it once per COMPARISON (O(n log n) parses; at
-    // ~6k episodes that was ~a second of main-thread work per recomposition
-    // — the inbox lag). Parse once per episode instead, sort by the
-    // precomputed key. "New" = unfinished AND published within the 7-day
-    // window; an episode with no parseable date parses to 0L and falls
-    // below the cutoff, so it is excluded too.
-    val cutoffMs = System.currentTimeMillis() - NEW_WINDOW_MS
-    val all = buildList {
-        for (sub in live) {
-            val snapshot = app.feeds.get(sub.slug) ?: continue
-            for (ep in snapshot.episodes) {
-                if (!ep.matchesContentFilter(sub)) continue
-                val state = states["${sub.slug}\t${ep.guid}"]
-                if (state?.finished == true) continue
-                val ts = parseDateMs(ep.pubDate) ?: 0L
-                if (ts >= cutoffMs) add(NewEntry(sub, snapshot, ep, state) to ts)
-            }
+    //
+    // The inbox build ("New" = unfinished AND published within the 7-day
+    // window; unparseable dates parse to 0L and fall below the cutoff) must
+    // not run in the composable body: it walks every episode of every feed,
+    // and the composable body re-runs on EVERY recomposition (chip taps,
+    // snackbar flips, the 5s playback-state saves). So it runs in a
+    // background coroutine keyed on (subs, states), into `inbox`; the main
+    // thread only filters/slices the already-built list. `inbox == null`
+    // means the first build is still running.
+    var inbox by remember { mutableStateOf<List<NewEntry>?>(null) }
+    val all = inbox ?: emptyList()
+    LaunchedEffect(subs, states) {
+        val live = subs.filter { !it.deleted }
+        withContext(Dispatchers.Default) {
+            val cutoffMs = System.currentTimeMillis() - NEW_WINDOW_MS
+            inbox = buildList {
+                for (sub in live) {
+                    val snapshot = app.feeds.get(sub.slug) ?: continue
+                    for (ep in snapshot.episodes) {
+                        if (!ep.matchesContentFilter(sub)) continue
+                        val state = states["${sub.slug}\t${ep.guid}"]
+                        if (state?.finished == true) continue
+                        val ts = dateCache.ts(ep.pubDate)
+                        if (ts >= cutoffMs) add(NewEntry(sub, snapshot, ep, state, ts))
+                    }
+                }
+            }.sortedByDescending { it.ts }
         }
-    }.sortedByDescending { it.second }.map { it.first }
+    }
 
     // Report inbox size once per screen entry (tiny event; queue-only on
     // the caller). Lets telemetry watch the list scale that drives this
-    // screen's cost.
-    LaunchedEffect(Unit) {
-        Telemetry.event("new_screen_open", mapOf("episodes" to all.size))
+    // screen's cost. Fires on the first completed build only.
+    var reportedOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(inbox) {
+        val list = inbox ?: return@LaunchedEffect
+        if (!reportedOpen) {
+            reportedOpen = true
+            Telemetry.event("new_screen_open", mapOf("episodes" to list.size))
+        }
     }
 
     fun durationMs(e: NewEntry): Long =
@@ -245,15 +282,23 @@ fun NewScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            if (all.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        "No new episodes",
-                        style = MaterialTheme.typography.titleMedium
-                    )
+            when {
+                // First build still running off-main: shell only, no stall
+                // and no "No new episodes" flash.
+                inbox == null -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
                 }
-            } else {
-                Column {
+                all.isEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            "No new episodes",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                }
+                else -> Column {
                     if (entries.isNotEmpty()) {
                         Text(
                             (if (all.size > entries.size) "Newest ${entries.size} of ${all.size} episodes · "
@@ -400,7 +445,7 @@ private fun NewRow(
                     modifier = Modifier.padding(top = 4.dp)
                 ) {
                     val meta = listOfNotNull(
-                        formatDateMs(parseDateMs(entry.episode.pubDate)),
+                        formatDateMs(entry.ts),
                         formatSec(entry.episode.durationSec)
                     ).joinToString(" · ")
                     Text(
