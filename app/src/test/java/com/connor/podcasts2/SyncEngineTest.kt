@@ -44,6 +44,18 @@ class SyncEngineTest {
             if (failPuts) return null
             pushedEp.add(state); return state.updatedAt
         }
+
+        var failBulk = false
+        /** null = commit everything; non-null = only these guids commit. */
+        var bulkCommitOnly: Set<String>? = null
+
+        override suspend fun putEpsBulk(
+            states: List<EpisodeState>,
+            device: String
+        ): List<EpisodeState>? {
+            if (failBulk) return null
+            return bulkCommitOnly?.let { only -> states.filter { it.guid in only } } ?: states
+        }
     }
 
     private lateinit var episodes: EpisodeStore
@@ -140,6 +152,27 @@ class SyncEngineTest {
         backend.pushedEp.clear()
         engine.flushOutdated()
         assertTrue(backend.pushedEp.isEmpty())
+    }
+
+    @Test
+    fun `bulk push records lastSync only for committed states`() = runBlocking {
+        episodes.adopt(crafted("s", "g1", 100, "2026-01-01T00:00:00Z"))
+        episodes.adopt(crafted("s", "g2", 200, "2026-01-02T00:00:00Z"))
+        val states = listOf(episodes.get("s", "g1")!!, episodes.get("s", "g2")!!)
+
+        // Transport failure: nothing committed, nothing marked as synced.
+        backend.failBulk = true
+        assertEquals(0, engine.pushEpsBulk(states))
+        assertEquals("", episodes.get("s", "g1")!!.lastSync)
+        assertEquals("", episodes.get("s", "g2")!!.lastSync)
+
+        // Partial commit: only g1's lastSync moves (g2 stays dirty so
+        // flushOutdated retries it).
+        backend.failBulk = false
+        backend.bulkCommitOnly = setOf("g1")
+        assertEquals(1, engine.pushEpsBulk(states))
+        assertEquals("2026-01-01T00:00:00Z", episodes.get("s", "g1")!!.lastSync)
+        assertEquals("", episodes.get("s", "g2")!!.lastSync)
     }
 
     @Test
