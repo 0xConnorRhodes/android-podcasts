@@ -31,9 +31,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,6 +71,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.App
 import com.connor.podcasts2.data.Chapter
+import com.connor.podcasts2.data.DownloadRecord
+import com.connor.podcasts2.data.DownloadState
 import com.connor.podcasts2.data.Episode
 import com.connor.podcasts2.data.FeedSnapshot
 import com.connor.podcasts2.data.Subscription
@@ -77,8 +83,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Episode detail overlay (design 2 from the Nov 2026 mockup round): header
- * with Play / Up next / mark-played actions, then a Show notes | Chapters
- * segmented pill control and a swipeable pager — tap a pill or swipe
+ * with Play / Up next / Download / mark-played actions, then a Show notes |
+ * Chapters segmented pill control and a swipeable pager — tap a pill or swipe
  * horizontally to flip between the two views. Opened by tapping an episode
  * row on the New, Podcast, and Queue pages; playing happens through the Play
  * button or a chapter tap, never by opening the sheet itself.
@@ -108,6 +114,8 @@ fun EpisodeSheet(
     val position by app.player.positionMs.collectAsState()
     val isCurrent = np?.slug == sub.slug && np?.guid == episode.guid
     val darkTheme = isSystemInDarkTheme()
+    val downloadRecords by app.downloads.records.collectAsState()
+    val downloadRecord = downloadRecords["${sub.slug}\t${episode.guid}"]
 
     // Chapters for any episode; cached in ChaptersStore, empty = no chapters.
     var chapters by remember(sub.slug, episode.guid) {
@@ -198,6 +206,14 @@ fun EpisodeSheet(
                         Text("Up next")
                     }
                 }
+                // Download pill (Nov 2026 mockup round, variant B): same
+                // states as the episode-list rows — download / progress+%
+                // / downloaded (tap deletes) / failed (tap retries).
+                DownloadPill(
+                    record = downloadRecord,
+                    onDownload = { app.downloadManager.enqueue(sub, episode) },
+                    onDelete = { app.downloadManager.delete(sub, episode) }
+                )
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onTogglePlayed) {
                     if (state?.finished == true) {
@@ -422,6 +438,79 @@ object ShowNotes {
                     is StrikethroughSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), s, e)
                 }
             }
+        }
+    }
+}
+
+/**
+ * Episode sheet's Download pill (design variant B from the Nov 2026 mockup
+ * round): the same states as the episode-list rows, as a labeled outlined
+ * pill — Download → spinner+percent → Downloaded (tap deletes, like the
+ * list row) → Retry (red, tap re-enqueues). PAUSED lands on the plain
+ * Download branch and re-enqueues, which is what the user wants there.
+ */
+@Composable
+internal fun DownloadPill(
+    record: DownloadRecord?,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit
+) {
+    when (record?.state) {
+        DownloadState.DONE -> OutlinedButton(
+            onClick = onDelete,
+            shape = CircleShape,
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding
+        ) {
+            Icon(
+                Icons.Filled.DownloadDone,
+                contentDescription = "Delete download",
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(7.dp))
+            Text("Downloaded")
+        }
+        DownloadState.FAILED -> OutlinedButton(
+            onClick = onDownload,
+            shape = CircleShape,
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding
+        ) {
+            Icon(
+                Icons.Filled.ErrorOutline,
+                contentDescription = "Download failed, tap to retry",
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.error
+            )
+            Spacer(Modifier.width(7.dp))
+            Text("Retry")
+        }
+        DownloadState.RUNNING, DownloadState.QUEUED -> OutlinedButton(
+            // In progress: no-op tap target that keeps the pill visible
+            // (and the actions row layout stable) until the download lands.
+            onClick = {},
+            enabled = false,
+            shape = CircleShape,
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding
+        ) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(7.dp))
+            Text(
+                if (record != null && record.totalBytes > 0)
+                    "${record.bytes * 100 / record.totalBytes}%" else "…",
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        else -> OutlinedButton(
+            onClick = onDownload,
+            shape = CircleShape,
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding
+        ) {
+            Icon(
+                Icons.Filled.Download,
+                contentDescription = "Download",
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(7.dp))
+            Text("Download")
         }
     }
 }
