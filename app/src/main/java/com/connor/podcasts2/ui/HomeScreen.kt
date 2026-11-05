@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.App
 import com.connor.podcasts2.data.FeedSnapshot
 import com.connor.podcasts2.data.Subscription
+import com.connor.podcasts2.data.matchesContentFilter
 import kotlinx.coroutines.launch
 
 /**
@@ -85,7 +86,7 @@ fun HomeScreen(
 
     fun unplayedFor(sub: Subscription, snapshot: FeedSnapshot?): Int =
         snapshot?.episodes?.count { ep ->
-            states["${sub.slug}\t${ep.guid}"]?.finished != true
+            ep.matchesContentFilter(sub) && states["${sub.slug}\t${ep.guid}"]?.finished != true
         } ?: 0
 
     Scaffold(
@@ -319,7 +320,7 @@ private fun SubscriptionRow(
                 overflow = TextOverflow.Ellipsis
             )
             val summary = buildString {
-                append(snapshot?.episodes?.size ?: 0).append(" episodes")
+                append(snapshot?.episodes?.count { it.matchesContentFilter(sub) } ?: 0).append(" episodes")
                 if (unplayed > 0) append(" · $unplayed unplayed")
                 if (sub.source == "yt") append(" · video channel")
             }

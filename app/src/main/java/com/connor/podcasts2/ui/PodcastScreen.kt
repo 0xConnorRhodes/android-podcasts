@@ -42,6 +42,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,10 +68,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.App
@@ -79,6 +83,7 @@ import com.connor.podcasts2.data.Episode
 import com.connor.podcasts2.data.QueueItem
 import com.connor.podcasts2.data.Subscription
 import com.connor.podcasts2.data.effectiveGainDb
+import com.connor.podcasts2.data.matchesContentFilter
 import com.connor.podcasts2.data.nowIso
 import com.connor.podcasts2.data.parseDateMs
 import kotlinx.coroutines.launch
@@ -110,6 +115,7 @@ fun PodcastScreen(
     var showUnsubscribe by remember { mutableStateOf(false) }
     var showGain by remember { mutableStateOf(false) }
     var showFilterMenu by remember { mutableStateOf(false) }
+    var showContentFilter by remember(slug) { mutableStateOf(false) }
     var selection by remember(slug) { mutableStateOf<Set<String>>(emptySet()) }
     var filter by remember(slug) { mutableStateOf(app.settings.episodeFilter(slug)) }
     var showEpisode by remember(slug) { mutableStateOf<Episode?>(null) }
@@ -166,8 +172,10 @@ fun PodcastScreen(
     }
 
     // View filter: which episodes the list shows. Applies to select-all too,
-    // so "select all" means everything currently visible.
-    val allEpisodes = snapshot?.episodes.orEmpty()
+    // so "select all" means everything currently visible. The subscription's
+    // content filter (filterText/mode/field) applies first, shrinking the
+    // universe the view filter sees.
+    val allEpisodes = snapshot?.episodes.orEmpty().filter { it.matchesContentFilter(sub) }
     val episodes = when (filter) {
         EpisodeFilter.UNPLAYED.mode -> allEpisodes.filter { states["$slug\t${it.guid}"]?.finished != true }
         EpisodeFilter.PLAYED.mode -> allEpisodes.filter { states["$slug\t${it.guid}"]?.finished == true }
@@ -275,6 +283,14 @@ fun PodcastScreen(
                                         }
                                     )
                                 }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Content filter…") },
+                                    onClick = {
+                                        showFilterMenu = false
+                                        showContentFilter = true
+                                    }
+                                )
                             }
                         }
                         IconButton(onClick = { showGain = !showGain }) {
@@ -431,6 +447,17 @@ fun PodcastScreen(
                     states["$slug\t${sheetEpisode.guid}"]?.finished != true
                 )
             }
+        )
+    }
+
+    if (showContentFilter && sub != null) {
+        ContentFilterDialog(
+            sub = sub,
+            onSave = { next ->
+                app.updateSubscription(next)
+                showContentFilter = false
+            },
+            onDismiss = { showContentFilter = false }
         )
     }
 
@@ -764,5 +791,117 @@ private fun SelectionTile(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+/** Per-podcast episode content filter, stored on the subscription (syncs via
+ *  CouchDB like autoDownload/gainDb): hide or show-only episodes whose title
+ *  or show notes contain a case-insensitive substring. Blank text = off. */
+@Composable
+private fun ContentFilterDialog(
+    sub: Subscription,
+    onSave: (Subscription) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember { mutableStateOf(sub.filterText) }
+    var mode by remember { mutableStateOf(sub.filterMode) }
+    var field by remember { mutableStateOf(sub.filterField) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Episode filter") },
+        text = {
+            Column {
+                Text(
+                    "Matching",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                FilterPills(
+                    labels = listOf("Title", "Show notes", "Either"),
+                    values = listOf("title", "notes", "either"),
+                    selected = field,
+                    onSelect = { field = it }
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("e.g. Sample Host") },
+                    label = { Text("Search text (blank = off)") }
+                )
+                Spacer(Modifier.height(10.dp))
+                FilterPills(
+                    labels = listOf("Show only matches", "Hide matches"),
+                    values = listOf("show", "hide"),
+                    selected = mode,
+                    onSelect = { mode = it }
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Applies to this podcast's list, the New inbox, and " +
+                        "auto-download. Episodes stay cached; blanking the " +
+                        "text brings them back.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(
+                    sub.copy(
+                        filterText = text.trim(),
+                        filterMode = mode,
+                        filterField = field
+                    )
+                )
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+/** Segmented pill row (same selection language as EpisodeSheet's tabs). */
+@Composable
+private fun FilterPills(
+    labels: List<String>,
+    values: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        labels.forEachIndexed { i, label ->
+            val sel = values[i] == selected
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (sel) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(
+                        if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        else Color.Transparent
+                    )
+                    .clickable { onSelect(values[i]) }
+                    .padding(vertical = 8.dp)
+            )
+        }
     }
 }

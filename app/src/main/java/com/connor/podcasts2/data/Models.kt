@@ -17,6 +17,13 @@ data class Subscription(
     val autoDownload: Boolean = false,
     /** Per-podcast preamp override in dB (null = follow the global default). */
     val gainDb: Float? = null,
+    /** Episode content filter: case-insensitive substring; blank = off.
+     *  Syncs on the sub doc like autoDownload/gainDb. */
+    val filterText: String = "",
+    /** "show" = keep only episodes matching filterText; "hide" = drop matches. */
+    val filterMode: String = "show",
+    /** Where filterText must appear: "title", "notes" (show notes), "either". */
+    val filterField: String = "title",
     val addedAt: String = Instant.now().toString(),
     val updatedAt: String = Instant.now().toString(),
     /** Tombstone for cross-device unsubscribe sync. */
@@ -90,6 +97,23 @@ fun slugFromFeedUrl(url: String): String {
 fun effectiveGainDb(sub: Subscription?, defaultGainDb: Float): Float =
     sub?.gainDb ?: defaultGainDb
 
+/** True when [episode] passes [sub]'s content filter (case-insensitive
+ *  substring in the chosen field). Blank filter text or a null sub means
+ *  everything passes. Applied at display/auto-download time only — the
+ *  feed cache keeps every episode, so loosening the filter brings hidden
+ *  ones back with no refetch. */
+fun Episode.matchesContentFilter(sub: Subscription?): Boolean {
+    val needle = sub?.filterText?.trim().orEmpty()
+    if (needle.isEmpty()) return true
+    val haystack = when (sub.filterField) {
+        "notes" -> description.orEmpty()
+        "either" -> title + "\n" + description.orEmpty()
+        else -> title
+    }
+    val hit = haystack.contains(needle, ignoreCase = true)
+    return if (sub.filterMode == "hide") !hit else hit
+}
+
 fun nowIso(): String = Instant.now().toString()
 
 /**
@@ -131,6 +155,9 @@ fun Subscription.toJson(): JSONObject = JSONObject().apply {
     put("type", "sub"); put("slug", slug); put("title", title); put("feedUrl", feedUrl)
     put("source", source); put("autoDownload", autoDownload)
     if (gainDb != null) put("gainDb", gainDb.toDouble())
+    if (filterText.isNotBlank()) {
+        put("filterText", filterText); put("filterMode", filterMode); put("filterField", filterField)
+    }
     put("addedAt", addedAt); put("updatedAt", updatedAt); put("deleted", deleted)
 }
 
@@ -141,6 +168,9 @@ fun subFromJson(o: JSONObject): Subscription = Subscription(
     source = o.optString("source", "rss"),
     autoDownload = o.optBoolean("autoDownload", false),
     gainDb = if (o.has("gainDb") && !o.isNull("gainDb")) o.optDouble("gainDb").toFloat() else null,
+    filterText = o.optString("filterText", ""),
+    filterMode = o.optString("filterMode", "show"),
+    filterField = o.optString("filterField", "title"),
     addedAt = o.optString("addedAt", ""),
     updatedAt = o.optString("updatedAt", ""),
     deleted = o.optBoolean("deleted", false)
