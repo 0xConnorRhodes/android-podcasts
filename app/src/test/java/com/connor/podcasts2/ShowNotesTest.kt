@@ -85,7 +85,7 @@ class ShowNotesTest {
             clickable.map { it.tag }
         )
         // the 00:03:40 link actually fires its listener with 220000
-        links[1].item.let { (it as LinkAnnotation.Clickable).linkInteractionListener?.onClick(it) }
+        clickable[1].linkInteractionListener?.onClick(clickable[1])
         assertEquals(220000L, tapped)
     }
 
