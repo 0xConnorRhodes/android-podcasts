@@ -54,6 +54,7 @@ import com.connor.podcasts2.data.EpisodeState
 import com.connor.podcasts2.data.FeedSnapshot
 import com.connor.podcasts2.data.QueueItem
 import com.connor.podcasts2.data.Subscription
+import com.connor.podcasts2.data.matchesContentFilter
 import com.connor.podcasts2.data.parseDateMs
 import com.connor.podcasts2.telemetry.Telemetry
 import kotlinx.coroutines.launch
@@ -116,6 +117,7 @@ fun NewScreen(
         for (sub in live) {
             val snapshot = app.feeds.get(sub.slug) ?: continue
             for (ep in snapshot.episodes) {
+                if (!ep.matchesContentFilter(sub)) continue
                 val state = states["${sub.slug}\t${ep.guid}"]
                 if (state?.finished == true) continue
                 val ts = parseDateMs(ep.pubDate) ?: 0L

@@ -7,6 +7,7 @@ import com.connor.podcasts2.data.FeedCache
 import com.connor.podcasts2.data.SubsStore
 import com.connor.podcasts2.data.Subscription
 import com.connor.podcasts2.data.slugFromFeedUrl
+import com.connor.podcasts2.data.matchesContentFilter
 import com.connor.podcasts2.data.nowIso
 import com.connor.podcasts2.download.DownloadManager
 import com.connor.podcasts2.net.FeedFetcher
@@ -165,6 +166,7 @@ class App : Application() {
         feeds.put(sub.slug, snapshot)
         if (sub.autoDownload && (network.unmetered() || !settings.refreshUnmeteredOnly.value)) {
             for (ep in snapshot.episodes) {
+                if (!ep.matchesContentFilter(sub)) continue
                 val state = episodes.get(sub.slug, ep.guid)
                 if (state?.finished == true) continue
                 if (downloadManager.fileFor(sub, ep) == null) {

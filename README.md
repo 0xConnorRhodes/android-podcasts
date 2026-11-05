@@ -24,6 +24,12 @@ and keep playback progress in sync between the phone and Emacs.
   private storage and are deleted from the podcast screen.
 - **Auto-download**: off by default. Toggle it per podcast (the plan is
   to keep this manual; see Settings for the unmetered-only guard).
+- **Episode filter**: per podcast, under the list's filter menu
+  ("Content filter…"): show only, or hide, episodes whose title or show
+  notes contain a string (e.g. keep just the Sample Host episodes of
+  Issues, Etc.). Syncs on the subscription; applies to the podcast list,
+  the New inbox, and auto-download. Episodes stay cached, so blanking the
+  filter brings them back with no refetch.
 - **Preamp**: Settings holds a global default dB slider; the `dB` button
   on a podcast screen sets that podcast's override. Volume is adjusted at
   playback time, so nothing is ever re-encoded and you can change your
