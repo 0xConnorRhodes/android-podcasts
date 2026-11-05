@@ -1,6 +1,8 @@
 package com.connor.podcasts2
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteraction
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -57,5 +59,50 @@ class ShowNotesTest {
         val plain = ShowNotes.annotated("just text", linkColor)
         assertEquals("just text", plain.toString())
         assertTrue(plain.spanStyles.isEmpty())
+    }
+
+    @Test
+    fun `plain-text notes keep newlines collapsed to one blank line`() {
+        // The Sidetrack's itunes:summary: HTML-stripped, 4-newline runs between
+        // list items. fromHtml alone flattens these to spaces (regression).
+        val notes = "Timecodes\n\n\n\n00:00:00 - Intro\n\n\n\n00:03:40 - The state of the market"
+        val s = ShowNotes.annotated(notes, linkColor)
+        assertEquals(
+            "Timecodes\n\n00:00:00 - Intro\n\n00:03:40 - The state of the market",
+            s.toString()
+        )
+    }
+
+    @Test
+    fun `timestamps become clickable links carrying parsed ms`() {
+        var tapped = -1L
+        val notes = "00:00:00 - Intro\n\n00:03:40 - The state of the market\n\n1:02:33 - Wrap-up"
+        val s = ShowNotes.annotated(notes, linkColor) { tapped = it }
+        val clickable = s.getLinkAnnotations(0, s.length)
+            .map { it.item as LinkAnnotation.Clickable }
+        // h:mm:ss, h:mm:ss, mm:ss -> 0ms / 220s / 62min33s
+        assertEquals(
+            listOf("seek:0", "seek:220000", "seek:3753000"),
+            clickable.map { it.tag }
+        )
+        // the 00:03:40 link actually fires its listener with 220000
+        clickable[1].linkInteractionListener?.invoke(LinkInteraction.Invoked)
+        assertEquals(220000L, tapped)
+    }
+
+    @Test
+    fun `timestamp inside a hyperlink is not double-linkified`() {
+        val notes = "see <a href='https://x.example/p'>at 1:23 now</a> then 4:56"
+        val s = ShowNotes.annotated(notes, linkColor) { }
+        val links = s.getLinkAnnotations(0, s.length)
+        assertEquals(2, links.size)
+        val kinds = links.map { it.item }.map { it.javaClass.simpleName }.sorted()
+        assertEquals(listOf("Clickable", "Url"), kinds)
+    }
+
+    @Test
+    fun `timestamps are not linkified without a callback`() {
+        val s = ShowNotes.annotated("00:03:40 - Intro", linkColor)
+        assertTrue(s.getLinkAnnotations(0, s.length).isEmpty())
     }
 }
