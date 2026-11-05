@@ -20,8 +20,13 @@ note() { echo "scenario: $*" >&2; }
 PKG="${E2E_PKG:?}"
 adb_e shell settings put global podcasts2_disable_sync 1
 
+# The New screen only lists episodes published within the last 7 days
+# (450f6b563), so the fixture items must carry current pubDates — the
+# window excludes dateless or old ones.
+PUBDATE=$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S GMT')
+
 FIXTURE_DIR="$(mktemp -d)"
-cat > "$FIXTURE_DIR/feed.xml" <<'XML'
+cat > "$FIXTURE_DIR/feed.xml" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
 <channel>
@@ -29,12 +34,14 @@ cat > "$FIXTURE_DIR/feed.xml" <<'XML'
   <item>
     <title>E2E Episode One</title>
     <guid>e2e-1</guid>
+    <pubDate>$PUBDATE</pubDate>
     <itunes:duration>3725</itunes:duration>
     <enclosure url="http://127.0.0.1:8123/e2e-1.wav" type="audio/wav" length="264600"/>
   </item>
   <item>
     <title>E2E Episode Two</title>
     <guid>e2e-2</guid>
+    <pubDate>$PUBDATE</pubDate>
     <itunes:duration>900</itunes:duration>
     <enclosure url="http://127.0.0.1:8123/e2e-2.mp3" type="audio/mpeg" length="1000"/>
   </item>

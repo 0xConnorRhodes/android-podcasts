@@ -87,8 +87,9 @@ e2e_tap_text "Play last"
 e2e_wait_text "1 episode added to Up Next" 10
 e2e_screenshot 03-snackbar
 
-# --- play episode one now (tap-play keeps the queue behind it) ---------------
-e2e_tap_text "E2E Queue First"
+# --- play episode one now (row play icon: plays immediately, keeps the
+# queue behind it — a row TAP opens the episode sheet since d6eb1146f) ------
+e2e_tap_text "Play"
 e2e_wait_text "Collapse" 30           # full player is up, episode one playing
 
 # --- the miniplayer queue button opens the full-screen queue page ------------

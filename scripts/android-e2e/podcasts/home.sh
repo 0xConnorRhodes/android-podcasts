@@ -83,7 +83,9 @@ e2e_screenshot 03-episodes
 # 4. playing an episode opens the player; swiping down on it collapses back
 #    to the podcast screen with the episode in the mini player bar
 #    (the chevron's gesture twin — regression guard for the swipe dismiss)
-e2e_tap_text "E2E Episode One"
+#    Row tap opens the episode sheet since d6eb1146f, so playback goes
+#    through the row's Play icon.
+e2e_tap_text "Play"
 e2e_wait_text "Collapse" 30            # full player is up
 sleep 2                                # let playback settle
 e2e_screenshot 04-player
