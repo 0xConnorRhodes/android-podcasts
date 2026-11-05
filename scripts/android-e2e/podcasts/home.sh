@@ -28,6 +28,22 @@ cat > "$FIXTURE_DIR/feed.xml" <<'XML'
     <title>E2E Episode One</title>
     <guid>e2e-1</guid>
     <itunes:duration>3725</itunes:duration>
+    <!-- Sideload-style plain-text notes: feeds HTML-strip itunes:summary
+         (and ship no content:encoded), so the newlines between timecodes
+         are the only structure. fromHtml used to flatten them to spaces. -->
+    <itunes:summary><![CDATA[Episode one notes.
+
+
+
+Timecodes
+
+
+
+00:00:00 - Intro
+
+
+
+00:03:40 - The state of the market]]></itunes:summary>
     <enclosure url="http://127.0.0.1:8123/e2e-1.wav" type="audio/wav" length="264600"/>
   </item>
   <item>
@@ -80,6 +96,25 @@ e2e_wait_text "E2E Episode One" 30
 e2e_wait_text "E2E Episode Two" 15
 e2e_screenshot 03-episodes
 
+# 3b. episode sheet, Show notes pane: the plain-text notes must render their
+#     newlines (one blank line between timecodes, not one flattened
+#     paragraph) and the timecodes must be styled as tappable links.
+#     The dump can't verify tappable LinkAnnotations inside text, and a
+#     tap-by-coordinates inside a text run is fragile — tappability is
+#     covered at logic level by ShowNotesTest; this asserts the layout.
+e2e_tap_text "E2E Episode One"
+e2e_wait_text "Timecodes" 15
+# positive: each timecode line survives
+# negative: the flattened form (newline collapsed to space) must be gone
+if e2e_text_on_screen "Intro 00:03:40"; then
+    echo "e2e: show notes newlines were flattened to spaces" >&2; exit 1
+fi
+e2e_assert_text "00:00:00 - Intro"
+e2e_assert_text "00:03:40 - The state of the market"
+e2e_screenshot 03b-sheet-notes
+adb_e shell input keyevent 4          # back dismisses the sheet
+e2e_wait_text "E2E Episode Two" 15   # podcast list is back
+
 # 4. playing an episode opens the player; swiping down on it collapses back
 #    to the podcast screen with the episode in the mini player bar
 #    (the chevron's gesture twin — regression guard for the swipe dismiss)
@@ -89,6 +124,19 @@ e2e_tap_text "Play"
 e2e_wait_text "Collapse" 30            # full player is up
 sleep 2                                # let playback settle
 e2e_screenshot 04-player
+
+# 4b. player screen Shownotes pane: same newline fix from the player side.
+#      Toggled back off before the swipe-down below — the notes pane is
+#      scrollable and would swallow the dismiss gesture.
+e2e_tap_text "Shownotes"
+e2e_wait_text "Timecodes" 15
+if e2e_text_on_screen "Intro 00:03:40"; then
+    echo "e2e: player show notes newlines were flattened" >&2; exit 1
+fi
+e2e_assert_text "00:03:40 - The state of the market"
+e2e_screenshot 04b-player-notes
+e2e_tap_text "Shownotes"
+sleep 1                                # pane swap back to cover art
 
 # Swipe down mid-screen (cover-art area), well past the 150dp dismiss
 # threshold. Coordinates from the emulator's real display size.
