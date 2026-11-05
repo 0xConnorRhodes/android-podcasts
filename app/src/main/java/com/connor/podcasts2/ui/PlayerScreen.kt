@@ -278,7 +278,10 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                     ) {
-                        ShowNotesText(episode?.description)
+                        ShowNotesText(
+                            episode?.description,
+                            onTimestamp = remember { { ms: Long -> app.player.seekTo(ms) } }
+                        )
                     }
                 } else {
                     // aspectRatio alone: within the weight-allocated pane the
@@ -859,10 +862,11 @@ private fun SpeedSlider(
 }
 
 /** Show notes: RSS bodies are HTML, so flatten the markup but keep <a href>
- *  links highlighted and tappable (LinkAnnotation.Url opens the browser),
- *  like AntennaPod's shownotes view. */
+ *  links highlighted and tappable (LinkAnnotation.Url opens the browser) and
+ *  media timestamps tappable (seeks via [onTimestamp]), like AntennaPod's
+ *  shownotes view. */
 @Composable
-private fun ShowNotesText(description: String?) {
+private fun ShowNotesText(description: String?, onTimestamp: ((Long) -> Unit)? = null) {
     if (description.isNullOrBlank()) {
         Text(
             "No show notes for this episode.",
@@ -872,8 +876,8 @@ private fun ShowNotesText(description: String?) {
         return
     }
     val linkColor = MaterialTheme.colorScheme.primary
-    val text = remember(description, linkColor) {
-        ShowNotes.annotated(description, linkColor)
+    val text = remember(description, linkColor, onTimestamp) {
+        ShowNotes.annotated(description, linkColor, onTimestamp)
     }
     Text(text, style = MaterialTheme.typography.bodyMedium)
 }

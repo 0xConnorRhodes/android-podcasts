@@ -261,8 +261,13 @@ fun EpisodeSheet(
                         if (notes != null) {
                             val linkColor = MaterialTheme.colorScheme.primary
                             Text(
-                                remember(notes, linkColor) {
-                                    ShowNotes.annotated(notes, linkColor)
+                                // Timestamp taps: seek when it's the playing
+                                // episode; any other episode starts playing
+                                // from that point (same as the Chapters pane).
+                                remember(notes, linkColor, isCurrent) {
+                                    ShowNotes.annotated(notes, linkColor) { ms ->
+                                        if (isCurrent) app.player.seekTo(ms) else onPlay(ms)
+                                    }
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
@@ -400,15 +405,38 @@ internal fun TabPill(
     }
 }
 
-/** HTML show notes as [AnnotatedString]: plain text plus bold/italic,
- *  underline, strikethrough, and tappable links (LinkAnnotation.Url opens the
- *  browser). Unknown tags are stripped by Html.fromHtml. Single renderer for
- *  the episode sheet and the player screen's notes. */
+/** HTML (or plain-text) show notes as [AnnotatedString]: bold/italic,
+ *  underline, strikethrough, tappable links (LinkAnnotation.Url opens the
+ *  browser), and tappable media timestamps — h:mm:ss / mm:ss runs become
+ *  clickable links that call [onTimestamp] with the parsed position, so a tap
+ *  on "00:03:40" seeks the playing episode there. Unknown tags are stripped
+ *  by Html.fromHtml. Single renderer for the episode sheet and the player
+ *  screen's notes.
+ *
+ *  Newlines: notes without any '<' are plain text (feeds HTML-strip
+ *  itunes:summary, and this feed has no content:encoded). Html.fromHtml
+ *  collapses every source newline into a space (its SAX characters() handler
+ *  treats newlines as spaces), which flattened the timecode list into one
+ *  unreadable paragraph. Converting the newlines to <br> before the parse
+ *  preserves them; blank-line runs of 3+ collapse to one blank line. */
 object ShowNotes {
-    fun annotated(html: String, linkColor: Color): AnnotatedString {
-        val spanned = runCatching { Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY) }
+    /** h:mm:ss or mm:ss (also m:ss). Lookarounds keep partial matches from
+     *  biting into longer digit/colon runs: "11:00:30" never yields "11:00". */
+    private val TIMESTAMP = Regex("""(?<![\d:])(\d{1,2}):([0-5]\d)(?::([0-5]\d))?(?![\d:])""")
+
+    fun annotated(
+        html: String,
+        linkColor: Color,
+        onTimestamp: ((Long) -> Unit)? = null
+    ): AnnotatedString {
+        val forParser = if (html.contains('<')) html else plainToBr(html)
+        val spanned = runCatching { Html.fromHtml(forParser, Html.FROM_HTML_MODE_LEGACY) }
             .getOrDefault(SpannedString(html))
         val plain: String = spanned.toString()
+        // Anchor-text ranges that are already hyperlinks; timestamps inside
+        // them stay part of the web link instead of getting a second link.
+        val urlRanges = spanned.getSpans(0, plain.length, URLSpan::class.java)
+            .map { spanned.getSpanStart(it) to spanned.getSpanEnd(it) }
         return buildAnnotatedString {
             append(plain)
             for (span in spanned.getSpans(0, plain.length, CharacterStyle::class.java)) {
@@ -438,8 +466,45 @@ object ShowNotes {
                     is StrikethroughSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), s, e)
                 }
             }
+            if (onTimestamp != null) {
+                for (m in TIMESTAMP.findAll(plain)) {
+                    val start = m.range.first
+                    val end = m.range.last + 1
+                    if (urlRanges.any { start < it.second && it.first < end }) continue
+                    val ms = timestampToMs(m) ?: continue
+                    addLink(
+                        LinkAnnotation.Clickable(
+                            tag = "seek:$ms",
+                            styles = TextLinkStyles(
+                                style = SpanStyle(
+                                    color = linkColor,
+                                    textDecoration = TextDecoration.Underline
+                                )
+                            ),
+                            linkInteractionListener = { onTimestamp(ms) }
+                        ),
+                        start, end
+                    )
+                }
+            }
         }
     }
+
+    /** "mm:ss" -> ms; "h:mm:ss" -> ms. Group 3 present = hours form. */
+    private fun timestampToMs(m: MatchResult): Long? {
+        val a = m.groupValues[1].toLongOrNull() ?: return null
+        val b = m.groupValues[2].toLongOrNull() ?: return null
+        val c = m.groupValues[3]
+        return if (c.isEmpty()) (a * 60 + b) * 60_000
+        else (a * 3600 + b * 60 + c.toLong()) * 1000
+    }
+
+    private fun plainToBr(text: String): String =
+        text
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .replace(Regex("\n{3,}"), "\n\n")
+            .replace("\n", "<br>")
 }
 
 /**
