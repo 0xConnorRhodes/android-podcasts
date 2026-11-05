@@ -103,15 +103,16 @@ fun effectiveGainDb(sub: Subscription?, defaultGainDb: Float): Float =
  *  feed cache keeps every episode, so loosening the filter brings hidden
  *  ones back with no refetch. */
 fun Episode.matchesContentFilter(sub: Subscription?): Boolean {
-    val needle = sub?.filterText?.trim().orEmpty()
+    val s = sub ?: return true
+    val needle = s.filterText.trim()
     if (needle.isEmpty()) return true
-    val haystack = when (sub.filterField) {
+    val haystack = when (s.filterField) {
         "notes" -> description.orEmpty()
         "either" -> title + "\n" + description.orEmpty()
         else -> title
     }
     val hit = haystack.contains(needle, ignoreCase = true)
-    return if (sub.filterMode == "hide") !hit else hit
+    return if (s.filterMode == "hide") !hit else hit
 }
 
 fun nowIso(): String = Instant.now().toString()
