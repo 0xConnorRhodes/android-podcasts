@@ -41,6 +41,11 @@ interface SyncBackend {
     suspend fun allDocs(): Pair<List<JSONObject>, List<JSONObject>>
     suspend fun putSub(sub: Subscription, device: String): String?
     suspend fun putEp(state: EpisodeState, device: String): String?
+
+    /** Bulk-push many ep docs (the bulk mark played/unplayed path). Returns
+     *  the subset of states that committed, or null on transport failure so
+     *  the caller can leave them dirty for flushOutdated. */
+    suspend fun putEpsBulk(states: List<EpisodeState>, device: String): List<EpisodeState>?
 }
 
 class SyncApi(
@@ -165,6 +170,95 @@ class SyncApi(
             null
         }
 
+    /**
+     * Bulk-push ep docs: one POST to _all_docs (keys) fetches existing docs
+     * (preserves server fields + _rev — the same GET-then-PUT discipline as
+     * [putEp], just batched), then one _bulk_docs POST per 1000-doc chunk.
+     * Per-doc conflicts (doc changed server-side between the two requests)
+     * fall back to per-doc [putEp]. Returns the committed states, null on
+     * transport failure.
+     */
+    override suspend fun putEpsBulk(states: List<EpisodeState>, device: String): List<EpisodeState>? =
+        withContext(Dispatchers.IO) {
+            val committed = ArrayList<EpisodeState>(states.size)
+            for (chunk in states.chunked(BULK_CHUNK)) {
+                try {
+                    val byId = chunk.associateBy { epDocId(it.slug, it.guid) }
+                    val baseById = fetchDocs(byId.keys.toList())
+                    val docs = org.json.JSONArray()
+                    for ((id, st) in byId) {
+                        val base = baseById[id] ?: JSONObject().put("_id", id)
+                        val doc = JSONObject(base.toString())
+                        doc.put("type", "ep")
+                        doc.put("slug", st.slug)
+                        doc.put("guid", st.guid)
+                        doc.put("positionMs", st.positionMs)
+                        if (st.durationMs > 0) doc.put("durationMs", st.durationMs)
+                        doc.put("speed", st.speed.toDouble())
+                        doc.put("finished", st.finished)
+                        doc.put("updatedAt", st.updatedAt)
+                        doc.put("device", device)
+                        docs.put(doc)
+                    }
+                    val body = JSONObject().put("docs", docs).toString()
+                    val req = Request.Builder()
+                        .url("$dbPath/_bulk_docs")
+                        .header("Authorization", authHeader)
+                        .post(body.toRequestBody("application/json".toMediaType()))
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@withContext null
+                        val results = JSONObject(resp.body?.string() ?: "{}")
+                            .optJSONArray("results") ?: return@withContext null
+                        val conflicted = ArrayList<EpisodeState>()
+                        for (i in 0 until results.length()) {
+                            val r = results.getJSONObject(i)
+                            val st = byId[r.optString("id")] ?: continue
+                            if (r.optBoolean("ok")) committed.add(st) else conflicted.add(st)
+                        }
+                        // _bulk_docs can't merge with server fields per-doc;
+                        // retry conflicts through the single-doc path.
+                        for (st in conflicted) {
+                            if (putEp(st, device) != null) committed.add(st)
+                        }
+                    }
+                } catch (_: Exception) {
+                    return@withContext null
+                }
+            }
+            committed
+        }
+
+    /** One POST to _all_docs (keys + include_docs) for the given transport
+     *  ids; missing docs are absent from the result. */
+    private fun fetchDocs(transportIds: List<String>): Map<String, JSONObject> {
+        return try {
+            val body = JSONObject()
+                .put("keys", JSONArray(transportIds))
+                .put("include_docs", true)
+                .toString()
+            val req = Request.Builder()
+                .url("$dbPath/_all_docs")
+                .header("Authorization", authHeader)
+                .post(body.toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyMap()
+                val rows = JSONObject(resp.body?.string() ?: "{}").optJSONArray("rows")
+                    ?: return@use emptyMap()
+                val out = HashMap<String, JSONObject>(rows.length())
+                for (i in 0 until rows.length()) {
+                    val row = rows.optJSONObject(i) ?: continue
+                    val doc = row.optJSONObject("doc") ?: continue
+                    out[row.optString("id")] = doc
+                }
+                out
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
     private fun fetchDoc(transportId: String): JSONObject? {
         return try {
             val req = Request.Builder()
@@ -182,6 +276,7 @@ class SyncApi(
 
     companion object {
         const val DB_NAME = "podcasts-sync_v2"
+        private const val BULK_CHUNK = 1000
     }
 }
 

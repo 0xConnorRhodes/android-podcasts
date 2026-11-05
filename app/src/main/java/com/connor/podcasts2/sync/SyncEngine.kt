@@ -82,6 +82,20 @@ class SyncEngine(
         return at
     }
 
+    /** Bulk push (bulk mark played/unplayed): a couple of HTTP round trips
+     *  for any number of episodes, then one batched lastSync write. States
+     *  that didn't commit keep updatedAt > lastSync, so flushOutdated
+     *  retries them on the next app open. Returns the committed count. */
+    suspend fun pushEpsBulk(states: List<EpisodeState>): Int {
+        if (states.isEmpty() || !isOnline) return 0
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        val committed = runCatching { api.putEpsBulk(states, deviceName()) }.getOrNull()
+        Telemetry.recordSyncPush(android.os.SystemClock.elapsedRealtime() - t0, committed != null)
+        val done = committed ?: return 0
+        episodes.setAllLastSync(done.map { Triple(it.slug, it.guid, it.updatedAt) })
+        return done.size
+    }
+
     /** putEp with the duration + outcome folded into telemetry's in-memory
      *  push counters (one synchronized block; flushed as a rollup). */
     private suspend fun putEpTimed(state: EpisodeState): String? {

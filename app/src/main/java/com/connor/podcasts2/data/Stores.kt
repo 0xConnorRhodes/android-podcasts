@@ -120,6 +120,28 @@ class EpisodeStore(context: Context) {
         return next
     }
 
+    /** Batch variant of [update]: mutate many episodes, emit the flow once
+     *  and persist once (bulk mark played/unplayed touches thousands of
+     *  rows; one JSON rewrite instead of one per row). Returns the new
+     *  states. */
+    fun updateAll(
+        keys: List<Pair<String, String>>,
+        mutate: (EpisodeState) -> EpisodeState
+    ): List<EpisodeState> {
+        if (keys.isEmpty()) return emptyList()
+        val map = flow.value.toMutableMap()
+        val updated = ArrayList<EpisodeState>(keys.size)
+        for ((slug, guid) in keys) {
+            val next = mutate(map[key(slug, guid)] ?: EpisodeState(slug = slug, guid = guid))
+                .copy(updatedAt = nowIso())
+            map[key(slug, guid)] = next
+            updated.add(next)
+        }
+        flow.value = map
+        persist(map)
+        return updated
+    }
+
     fun setLastSync(slug: String, guid: String, serverUpdatedAt: String) {
         val current = get(slug, guid) ?: return
         val map = flow.value.toMutableMap()

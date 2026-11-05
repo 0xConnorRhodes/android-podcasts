@@ -145,21 +145,23 @@ fun PodcastScreen(
         }
     }
 
-    // Bulk mark played/unplayed: write local state, then push each one so
-    // other synced devices see it (push is a no-op offline; flushOutdated
-    // catches leftovers on next app open).
+    // Bulk mark played/unplayed: one local batch write (instant — the old
+    // code did a full-store JSON rewrite + a sequential CouchDB round trip
+    // PER EPISODE, so 2500 selections took an hour), then one bulk push on
+    // a background scope so the UI never waits on the network. Leftover
+    // unpushed states are retried by flushOutdated on the next app open.
     fun setSelectionFinished(finished: Boolean) {
         val s = sub ?: return
         val targets = snapshot?.episodes.orEmpty().filter { it.guid in selection }
         if (targets.isEmpty()) return
+        val updated = app.episodes.updateAll(targets.map { s.slug to it.guid }) {
+            it.copy(finished = finished, positionMs = if (finished) it.positionMs else 0)
+        }
         scope.launch {
-            for (ep in targets) {
-                val st = app.episodes.update(s.slug, ep.guid) {
-                    it.copy(finished = finished, positionMs = if (finished) it.positionMs else 0)
-                }
-                runCatching { app.sync.pushEp(st) }
-            }
-            snackbar.showSnackbar("Marked ${targets.size} ${if (finished) "played" else "unplayed"}")
+            snackbar.showSnackbar("Marked ${updated.size} ${if (finished) "played" else "unplayed"}")
+        }
+        app.applicationScope.launch {
+            runCatching { app.sync.pushEpsBulk(updated) }
         }
     }
 
