@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Local-first stores for subscriptions, feed snapshots, episode playback
@@ -104,6 +106,20 @@ class EpisodeStore(context: Context) {
     private val flow = MutableStateFlow(load())
     val states: StateFlow<Map<String, EpisodeState>> = flow
 
+    // States persist off the main thread (see persist). persist() runs on
+    // every state touch — the 5s playback position save, mark-played, sync
+    // setLastSync — and the states JSON grows without bound (months of
+    // listening = multi-MB): org.json serializing that plus the
+    // SharedPreferences memory write took 4s+ on the emulator at ~1k
+    // states (telemetry ANR snapshots name this path directly), i.e.
+    // recurring multi-hundred-ms freezes every 5s of playback on the
+    // phone. The in-memory map + flow stay synchronous; only disk lags a
+    // moment behind, same crash-window semantics as apply().
+    private val persistPool = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "episodes-persist").apply { isDaemon = true }
+    }
+    private val persistQueued = AtomicBoolean(false)
+
     fun key(slug: String, guid: String) = "$slug\t$guid"
 
     fun get(slug: String, guid: String): EpisodeState? = flow.value[key(slug, guid)]
@@ -116,7 +132,7 @@ class EpisodeStore(context: Context) {
         val map = flow.value.toMutableMap()
         map[key(slug, guid)] = next
         flow.value = map
-        persist(map)
+        persist()
         return next
     }
 
@@ -138,7 +154,7 @@ class EpisodeStore(context: Context) {
             updated.add(next)
         }
         flow.value = map
-        persist(map)
+        persist()
         return updated
     }
 
@@ -147,7 +163,7 @@ class EpisodeStore(context: Context) {
         val map = flow.value.toMutableMap()
         map[key(slug, guid)] = current.copy(lastSync = serverUpdatedAt)
         flow.value = map
-        persist(map)
+        persist()
     }
 
     fun setAllLastSync(entries: List<Triple<String, String, String>>) {
@@ -158,7 +174,7 @@ class EpisodeStore(context: Context) {
             map[k]?.let { map[k] = it.copy(lastSync = at) }
         }
         flow.value = map
-        persist(map)
+        persist()
     }
 
     /** Adopt a remote state (another device played further). */
@@ -166,7 +182,7 @@ class EpisodeStore(context: Context) {
         val map = flow.value.toMutableMap()
         map[key(state.slug, state.guid)] = state
         flow.value = map
-        persist(map)
+        persist()
     }
 
     private fun load(): Map<String, EpisodeState> {
@@ -182,9 +198,19 @@ class EpisodeStore(context: Context) {
         }.getOrDefault(emptyMap())
     }
 
-    private fun persist(map: Map<String, EpisodeState>) {
-        prefs.edit {
-            putString(KEY, JSONArray().apply { map.values.forEach { put(it.toJson()) } }.toString())
+    private fun persist() {
+        persistQueued.set(true)
+        persistPool.execute {
+            // Only the first task of a burst serializes: it reads the
+            // CURRENT store contents, so one write covers every update
+            // that landed while it was queued. Updates arriving during
+            // the write re-arm the flag and enqueue another task, so
+            // nothing is lost; redundant tasks no-op in microseconds.
+            if (!persistQueued.compareAndSet(true, false)) return@execute
+            val json = JSONArray().apply {
+                flow.value.values.forEach { put(it.toJson()) }
+            }.toString()
+            prefs.edit { putString(KEY, json) }
         }
     }
 
