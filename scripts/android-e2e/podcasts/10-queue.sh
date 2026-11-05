@@ -88,8 +88,12 @@ e2e_wait_text "1 episode added to Up Next" 10
 e2e_screenshot 03-snackbar
 
 # --- play episode one now (row play icon: plays immediately, keeps the
-# queue behind it — a row TAP opens the episode sheet since d6eb1146f) ------
-e2e_tap_text "Play"
+# queue behind it — a row TAP opens the episode sheet since d6eb1146f).
+# Two rows each carry a Play icon, so combine the icon's X (same column
+# on every row) with the target row's Y to hit the right one.
+PLAY_X=$(e2e_node_center "Play" | cut -d" " -f1)
+ROW_Y=$(e2e_node_center "E2E Queue First" | cut -d" " -f2)
+adb_e shell input tap "$PLAY_X" "$ROW_Y"
 e2e_wait_text "Collapse" 30           # full player is up, episode one playing
 
 # --- the miniplayer queue button opens the full-screen queue page ------------
