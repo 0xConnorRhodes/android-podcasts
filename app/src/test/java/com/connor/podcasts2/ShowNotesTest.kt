@@ -2,7 +2,6 @@ package com.connor.podcasts2
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.LinkInteraction
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -86,7 +85,7 @@ class ShowNotesTest {
             clickable.map { it.tag }
         )
         // the 00:03:40 link actually fires its listener with 220000
-        clickable[1].linkInteractionListener?.invoke(LinkInteraction.Invoked)
+        links[1].item.let { (it as LinkAnnotation.Clickable).linkInteractionListener?.onClick(it) }
         assertEquals(220000L, tapped)
     }
 
