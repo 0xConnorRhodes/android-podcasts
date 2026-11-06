@@ -6,8 +6,8 @@
 #      (Undo snackbar appears)
 #   2. the miniplayer queue button opens the FULL-SCREEN queue page —
 #      the right page of the player's horizontal pager
-#   3. swiping right returns to the player page, swiping left returns to
-#      the queue page
+#   3. swiping between the player and queue pages is DISABLED (the drag
+#      moves neither page); navigation is the queue button + back gesture
 #   4. when the playing episode ends, the queue head auto-advances
 #      (queue-strict advance) and the queue then reads empty
 #
@@ -106,16 +106,36 @@ e2e_wait_text "UP NEXT" 10
 e2e_wait_text "E2E Queue Second" 10   # the queued row, on the queue page
 e2e_screenshot 04-queue-page
 
-# --- swipe right: queue page -> player page; swipe left: back again ----------
+# --- swiping between pages is disabled: a horizontal drag must NOT move -----
 # y=2250 is empty space on BOTH pages: on the player it sits below the skip
 # silence toggle (the slider above consumes horizontal drags as seeks, and
 # the cover art toggles play/pause), on the queue page it's blank list area.
+# After both swipe directions the queue page must still be showing ("UP
+# NEXT" present, player chevron "Collapse" absent).
 adb_e shell input swipe 150 2250 850 2250 250
-e2e_wait_text "Collapse" 10
-e2e_screenshot 05-swiped-to-player
+sleep 1
+if e2e_text_on_screen "Collapse"; then
+    echo "e2e: FAIL — swipe right navigated to the player page" >&2
+    exit 1
+fi
+e2e_assert_text "UP NEXT"
+e2e_screenshot 05-swipe-right-no-nav
 adb_e shell input swipe 850 2250 150 2250 250
+sleep 1
+e2e_assert_text "UP NEXT"
+e2e_screenshot 06-swipe-left-no-nav
+note "pager swipes are disabled"
+
+# --- back gesture: queue page -> player page ---------------------------------
+adb_e shell input keyevent 4
+e2e_wait_text "Collapse" 10
+e2e_screenshot 07-back-to-player
+
+# --- the player's queue button jumps straight to the queue page --------------
+e2e_tap_text "Up Next queue"
 e2e_wait_text "NOW PLAYING" 10
-e2e_screenshot 06-swiped-to-queue
+e2e_screenshot 08-q-button-to-queue
+note "queue button + back gesture navigate between pages"
 
 # --- episode one ends: queue-strict advance consumes the head ----------------
 adb_e shell input keyevent 4          # queue page -> player page
@@ -123,7 +143,7 @@ e2e_wait_text "Collapse" 10
 adb_e shell input keyevent 4          # player -> collapse to the list
 sleep 1
 e2e_wait_text "E2E Queue Second" 45   # miniplayer bar now shows the queued episode
-e2e_screenshot 07-advanced
+e2e_screenshot 09-advanced
 note "auto-advance played the queued episode"
 
 # --- queue drained: reopen the queue page and assert it reads empty ----------
@@ -131,7 +151,7 @@ e2e_tap_text "Up Next queue"
 e2e_wait_text "NOW PLAYING" 10
 e2e_wait_text "0 episodes" 10
 e2e_wait_text "Nothing queued" 10
-e2e_screenshot 08-empty
+e2e_screenshot 10-empty
 note "queue drained after advance"
 
-echo "e2e: PASS — queue add, queue page, pager swipes, auto-advance, drain verified" >&2
+echo "e2e: PASS — queue add, queue page, swipe disabled, q-button/back nav, auto-advance, drain verified" >&2
