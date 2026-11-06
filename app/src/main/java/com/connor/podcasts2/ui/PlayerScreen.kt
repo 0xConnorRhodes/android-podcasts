@@ -191,9 +191,11 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
         }
     }
     // Player (page 0) and the Up Next queue (page 1) are pages of one
-    // horizontal pager: swipe left/right between them; the queue button on
-    // the cover art jumps straight to the queue page. Back from the queue
-    // page returns to the player first; back on the player collapses.
+    // horizontal pager, but swiping between them is off: the queue button
+    // on the cover art jumps straight to the queue page and back returns
+    // from the queue page to the player; back on the player collapses.
+    // (userScrollEnabled=false only blocks finger drags; programmatic
+    // animateScrollToPage still works.)
     val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, 1)) { 2 }
     BackHandler {
         if (pagerState.currentPage == 1 || pagerState.targetPage == 1) {
@@ -236,6 +238,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
     ) { padding ->
         HorizontalPager(
             state = pagerState,
+            userScrollEnabled = false,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
