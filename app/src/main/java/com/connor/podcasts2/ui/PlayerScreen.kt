@@ -277,7 +277,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
         ) { page ->
             when (page) {
                 1 -> QueuePage()
-                else -> Column(Modifier.fillMaxSize().let { m -> m.then(Modifier.onGloballyPositioned { c -> android.util.Log.d("Geo", "outerCol size=${c.size} pos=${c.positionInRoot()}") })) {
+                else -> Column(Modifier.fillMaxSize().onGloballyPositioned { c -> android.util.Log.d("Geo", "outerCol size=${c.size} pos=${c.positionInRoot()}") }) {
                     // AntennaPod collapses the player with a downward chevron; the
                     // collapse slides the pane down like the swipe gesture does.
                     Row(Modifier.fillMaxWidth().onGloballyPositioned { c -> android.util.Log.d("Geo", "chevRow size=${c.size} pos=${c.positionInRoot()}") }, verticalAlignment = Alignment.CenterVertically) {
