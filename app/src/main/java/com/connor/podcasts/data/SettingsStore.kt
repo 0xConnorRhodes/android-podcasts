@@ -52,9 +52,10 @@ class SettingsStore(context: Context) {
     }
 
     /** Per-podcast episode list filter (all/unplayed/played/downloaded).
-     *  Local-only, not synced. */
+     *  Local-only, not synced. Defaults to unplayed so a podcast opens on
+     *  what's left to hear; an explicit pick is remembered per podcast. */
     fun episodeFilter(slug: String): String =
-        prefs.getString("filter_$slug", null) ?: "all"
+        prefs.getString("filter_$slug", null) ?: "unplayed"
 
     fun setEpisodeFilter(slug: String, mode: String) {
         prefs.edit { putString("filter_$slug", mode) }

@@ -36,7 +36,7 @@ and keep playback progress in sync between the phone and Emacs.
   mind anytime.
 - **Skip silence**: a chip on the player screen, on by default.
 - **Progress sync**: positions, speed, and finished marks sync through
-  CouchDB (`podcasts-sync_v2`), shared with the Emacs client below.
+  CouchDB (`podcasts-sync`), shared with the Emacs client below.
   Works offline — local state is the truth and catches up when online.
 - Unsubscribing removes the podcast from every synced device.
 
@@ -73,7 +73,7 @@ registry and returns the feed. The next nightly run picks the channel up.
 | Emacs downloads | `~/Music/Podcasts2` (on the desktop) |
 | Server audio cache | `cache/<slug>/` |
 | Channel registry | `channels.yaml` |
-| Sync database | CouchDB `podcasts-sync_v2` |
+| Sync database | CouchDB `podcasts-sync` |
 | Private feed URL | `https://api.example.com/feeds/<slug>.xml` |
 
 ## Related code
@@ -89,7 +89,7 @@ Renamed from "Podcasts 2" to "Podcasts" (2026-11): directory, Kotlin
 package, and launcher label. The Android applicationId is still
 `com.connor.podcasts2` on purpose — it's the on-device identity, so
 releases install as updates over the existing app and local data
-survives. Likewise `podcasts-sync_v2`, the `/feeds/*` api endpoints,
+survives. Likewise `podcasts-sync`, the `/feeds/*` api endpoints,
 and `~/Music/Podcasts2` keep their old names so sync and the Emacs
 client keep working.
 
