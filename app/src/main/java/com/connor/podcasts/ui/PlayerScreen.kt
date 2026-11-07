@@ -315,7 +315,18 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                             // the SMALLER dimension, so near-square windows can't
                             // balloon it to the full window width. Box centers it.
                             // The queue button is pinned to the art's bottom-right
-                            // corner (one-hand reach).
+                            // corner (one-hand reach) and floats 10dp PAST it, so
+                            // the wrapper reserves that overhang inside the pane:
+                            // width-constrained squares (the folded cover display)
+                            // fill the pane exactly and the button used to fall
+                            // past the pane clip — sliced off at the screen's
+                            // right edge on the Pixel 9 Pro Fold outer display.
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                             Box(Modifier.aspectRatio(1f)) {
                                 CoverWithPlayPauseBurst(
                                     coverUrl = now.coverUrl,
@@ -358,6 +369,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                         }
                                     }
                                 }
+                            }
                             }
                         }
                     }
