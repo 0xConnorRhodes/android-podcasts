@@ -69,15 +69,15 @@ internal fun ClipSheet(
     ElevatedCard(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
         // No internal scroll: inside the split layout's scrollable controls
         // column this card is measured with infinite height and Compose
         // forbids a second verticalScroll there (nested-scroll crash). The
         // split column scrolls instead; the portrait fixed stack fits.
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
