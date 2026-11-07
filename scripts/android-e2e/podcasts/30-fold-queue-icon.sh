@@ -41,11 +41,13 @@ fi
 
 # ------------------------------------------------------------------ helpers
 
-# Bounds of the queue icon vs the pane clip. The stacked Column pads the
-# window horizontally by 24dp; CoverPane clips at that edge. 3px slack for
-# dp→px rounding.
+# Bounds of the queue BUTTON vs the pane clip. The desc "Up Next queue"
+# sits on the inner 24dp Icon; the 52dp clickable is its ancestor, and THAT
+# box is what crosses the pane clip (climb to the nearest clickable node).
+# The stacked Column pads the window horizontally by 24dp; CoverPane clips
+# at that edge. 3px slack for dp→px rounding.
 check_queue_icon_fits() { # LABEL
-    local label="$1" size den W pane_right x1 y1 x2 y2
+    local label="$1" size den W pane_right btn x1 y1 x2 y2
     size=$(adb_e shell wm size | tr -dc '0-9x' | head -c 12)
     W=${size%x*}
     den=$(adb_e shell wm density | tr -dc '0-9' | head -c 4)
@@ -54,18 +56,31 @@ import sys
 print(round(int(sys.argv[1]) - 24 * int(sys.argv[2]) / 160))
 PY
 )
-    read -r x1 y1 x2 y2 <<< "$(e2e_node_bounds "Up Next queue")"
-    echo "queue-icon $label: wm=${size}@${den} icon=[${x1},${y1} ${x2},${y2}] pane_right=${pane_right}" \
+    btn=$(e2e_dump | python3 -c '
+import re, sys
+import xml.etree.ElementTree as ET
+root = ET.fromstring(sys.stdin.read())
+parent = {c: p for p in root.iter() for c in p}
+target = next(n for n in root.iter() if n.get("content-desc") == "Up Next queue")
+while target in parent and target.get("clickable") != "true":
+    target = parent[target]
+m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", target.get("bounds", ""))
+if not m:
+    sys.exit("queue button node has no bounds")
+print(" ".join(m.groups()))
+') || { echo "e2e: could not extract queue button bounds on ${label}" >&2; return 1; }
+    read -r x1 y1 x2 y2 <<< "$btn"
+    echo "queue-icon $label: wm=${size}@${den} button=[${x1},${y1} ${x2},${y2}] pane_right=${pane_right}" \
         | tee -a "$E2E_OUT/queue-icon-geometry.txt"
     if [ "$x2" -gt $((pane_right + 3)) ]; then
-        echo "e2e: FAIL — queue icon right edge (${x2}) crosses the pane clip (${pane_right}) on ${label}" >&2
+        echo "e2e: FAIL — queue button right edge (${x2}) crosses the pane clip (${pane_right}) on ${label}" >&2
         return 1
     fi
     if [ "$x2" -gt "$W" ]; then
-        echo "e2e: FAIL — queue icon right edge (${x2}) off screen (${W}) on ${label}" >&2
+        echo "e2e: FAIL — queue button right edge (${x2}) off screen (${W}) on ${label}" >&2
         return 1
     fi
-    note "queue icon fully inside the pane on ${label} (right edge ${x2} <= ${pane_right})"
+    note "queue button fully inside the pane on ${label} (right edge ${x2} <= ${pane_right})"
 }
 
 # Screenshot the display the app is ON: folded, that is the cover display,
