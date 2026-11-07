@@ -5,6 +5,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -150,6 +152,14 @@ internal fun ClipSheet(
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(end = 4.dp)
                 )
+            }
+            // FlowRow: on narrow screens the 4x chip wraps under the label
+            // instead of clipping past the card edge.
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 PREVIEW_SPEEDS.forEach { speed ->
                     FilterChip(
                         selected = speed == viewState.previewSpeed,
