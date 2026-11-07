@@ -127,6 +127,8 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.media3:media3-common:1.5.1")
+    // Clip export (trim + transcode to m4a), same pipeline as the audiobook player
+    implementation("androidx.media3:media3-transformer:1.5.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
