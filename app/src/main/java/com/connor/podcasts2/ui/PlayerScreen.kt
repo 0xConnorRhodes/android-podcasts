@@ -17,6 +17,7 @@ import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.connor.podcasts2.ui.theme.DialogBarContrast
@@ -99,6 +100,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -275,10 +277,10 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
         ) { page ->
             when (page) {
                 1 -> QueuePage()
-                else -> Column(Modifier.fillMaxSize()) {
+                else -> Column(Modifier.fillMaxSize().let { m -> m.then(Modifier.onGloballyPositioned { c -> android.util.Log.d("Geo", "outerCol size=${c.size} pos=${c.positionInRoot()}") })) {
                     // AntennaPod collapses the player with a downward chevron; the
                     // collapse slides the pane down like the swipe gesture does.
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().onGloballyPositioned { c -> android.util.Log.d("Geo", "chevRow size=${c.size} pos=${c.positionInRoot()}") }, verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = collapse) {
                             Icon(Icons.Filled.KeyboardArrowDown,
                                 contentDescription = "Collapse", modifier = Modifier.size(32.dp))
@@ -297,7 +299,8 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 24.dp),
+                            .padding(horizontal = 24.dp)
+                            .onGloballyPositioned { c -> android.util.Log.d("Geo", "innerCol size=${c.size} pos=${c.positionInRoot()}") },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
             // Cover art or show notes occupy the same pane, AntennaPod-style.
@@ -305,7 +308,9 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 8.dp)
+                    .border(2.dp, androidx.compose.ui.graphics.Color.Red)
+                    .onGloballyPositioned { c -> android.util.Log.d("Geo", "pane size=${c.size} pos=${c.positionInRoot()}") },
                 contentAlignment = Alignment.Center
             ) {
                 if (now == null) {
@@ -331,7 +336,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     // screens (near-square windows) can't balloon it to the
                     // full window width. Box centers it. The queue button is
                     // pinned to the art's bottom-right corner (one-hand reach).
-                    Box(Modifier.aspectRatio(1f)) {
+                    Box(Modifier.aspectRatio(1f).border(2.dp, androidx.compose.ui.graphics.Color.Blue).onGloballyPositioned { c -> android.util.Log.d("Geo", "artBox size=${c.size} pos=${c.positionInRoot()}") }) {
                         CoverWithPlayPauseBurst(
                             coverUrl = now.coverUrl,
                             title = now.podcast,
@@ -615,6 +620,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 // session's position subscription.
                 clipState?.let { state ->
                     ClipSheet(
+                        modifier = Modifier.border(2.dp, androidx.compose.ui.graphics.Color.Magenta).onGloballyPositioned { c -> android.util.Log.d("Geo", "clipCard size=${c.size} pos=${c.positionInRoot()}") },
                         viewState = state,
                         now = now,
                         onSetStartFromCurrent = clip::setStartFromCurrentPosition,

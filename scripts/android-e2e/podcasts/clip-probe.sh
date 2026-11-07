@@ -69,4 +69,5 @@ sleep 1
 e2e_screenshot 02-clip-open
 e2e_assert_text "Use current position"
 e2e_dump > "$E2E_OUT/clip-dump.xml"
+adb_e logcat -d -s Geo > "$E2E_OUT/geo.log" || true
 note "clip sheet open; artifacts written"
