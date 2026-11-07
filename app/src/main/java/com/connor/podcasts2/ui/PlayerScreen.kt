@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -282,119 +283,122 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
         ) { page ->
             when (page) {
                 1 -> QueuePage()
-                else -> Column(Modifier.fillMaxSize()) {
-                    // AntennaPod collapses the player with a downward chevron; the
-                    // collapse slides the pane down like the swipe gesture does.
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = collapse) {
-                            Icon(Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "Collapse", modifier = Modifier.size(32.dp))
-                        }
-                        Spacer(Modifier.weight(1f))
-                        // Clip button, top right like the audiobook player's
-                        // app-bar scissors; hidden while the clip panel is open
-                        // (the panel's × closes it).
-                        if (now != null && clipState == null) {
-                            IconButton(onClick = { clip.open() }) {
-                                Icon(Icons.Filled.ContentCut,
-                                    contentDescription = "Clip")
-                            }
-                        }
-                    }
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-            // Cover art or show notes occupy the same pane, AntennaPod-style.
-            // BoxWithConstraints + clipToBounds: when the clip sheet (or any
-            // future fixed content) squeezes the weighted pane toward zero,
-            // aspectRatio would still measure the art square from the pane
-            // WIDTH and Center would paint it 474dp past the slot in both
-            // directions, over the chevron row and under the text (the pane
-            // starved completely once the clip sheet landed). Below the
-            // threshold the art is hidden entirely — same call the audiobook
-            // player makes: a starved sliver shows no meaningless strip of art.
-            BoxWithConstraints(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(vertical = 8.dp)
-                    .clipToBounds(),
-                contentAlignment = Alignment.Center
-            ) {
-                if (maxHeight >= ART_PANE_MIN) {
-                if (now == null) {
-                    Text(
-                        "Nothing playing",
-                        style = MaterialTheme.typography.headlineSmall,
-                        textAlign = TextAlign.Center
-                    )
-                } else if (showNotes) {
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        ShowNotesText(
-                            episode?.description,
-                            onTimestamp = remember { { ms: Long -> app.player.seekTo(ms) } }
-                        )
-                    }
-                } else {
-                    // aspectRatio alone: within the weight-allocated pane the
-                    // square fits the SMALLER dimension, so unfolded/foldable
-                    // screens (near-square windows) can't balloon it to the
-                    // full window width. Box centers it. The queue button is
-                    // pinned to the art's bottom-right corner (one-hand reach).
-                    Box(Modifier.aspectRatio(1f)) {
-                        CoverWithPlayPauseBurst(
-                            coverUrl = now.coverUrl,
-                            title = now.podcast,
-                            playing = now.isPlaying,
-                            onPlayPause = { app.player.togglePlayPause() },
-                            modifier = Modifier.aspectRatio(1f)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .offset(x = 10.dp, y = 10.dp)
-                                .size(52.dp)
-                        ) {
-                            // Badge is a sibling of the IconButton, not its child:
-                            // IconButton clips content to a circle, which cut the
-                            // badge's corner off.
-                            Box {
-                                IconButton(
-                                    onClick = {
-                                        scope.launch { pagerState.animateScrollToPage(1) }
-                                    },
-                                    modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        CircleShape
-                                    )
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.PlaylistPlay,
-                                        contentDescription = "Up Next queue"
-                                    )
-                                }
-                                if (queueCount.isNotEmpty()) {
-                                    QueueCountBadge(
-                                        queueCount.size,
-                                        Modifier.align(Alignment.TopEnd)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                }
-            }
+                else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                    // Side-by-side on wide/short windows (landscape, split
+                    // panes, unfolded foldables): cover left, controls right.
+                    // The stacked portrait layout starves the weighted cover
+                    // pane there and still overflows the screen bottom.
+                    val sideBySide = maxWidth >= 480.dp && maxHeight <= 760.dp
 
+                    // Cover art or show notes occupy the pane, AntennaPod-style.
+                    val paneContent: @Composable () -> Unit = {
+                        if (now == null) {
+                            Text(
+                                "Nothing playing",
+                                style = MaterialTheme.typography.headlineSmall,
+                                textAlign = TextAlign.Center
+                            )
+                        } else if (showNotes) {
+                            Column(
+                                Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                ShowNotesText(
+                                    episode?.description,
+                                    onTimestamp = remember { { ms: Long -> app.player.seekTo(ms) } }
+                                )
+                            }
+                        } else {
+                            // aspectRatio alone: within the pane the square fits
+                            // the SMALLER dimension, so near-square windows can't
+                            // balloon it to the full window width. Box centers it.
+                            // The queue button is pinned to the art's bottom-right
+                            // corner (one-hand reach).
+                            Box(Modifier.aspectRatio(1f)) {
+                                CoverWithPlayPauseBurst(
+                                    coverUrl = now.coverUrl,
+                                    title = now.podcast,
+                                    playing = now.isPlaying,
+                                    onPlayPause = { app.player.togglePlayPause() },
+                                    modifier = Modifier.aspectRatio(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .offset(x = 10.dp, y = 10.dp)
+                                        .size(52.dp)
+                                ) {
+                                    // Badge is a sibling of the IconButton, not its child:
+                                    // IconButton clips content to a circle, which cut the
+                                    // badge's corner off.
+                                    Box {
+                                        IconButton(
+                                            onClick = {
+                                                scope.launch { pagerState.animateScrollToPage(1) }
+                                            },
+                                            modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                CircleShape
+                                            )
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.PlaylistPlay,
+                                                contentDescription = "Up Next queue"
+                                            )
+                                        }
+                                        if (queueCount.isNotEmpty()) {
+                                            QueueCountBadge(
+                                                queueCount.size,
+                                                Modifier.align(Alignment.TopEnd)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val controls: @Composable ColumnScope.() -> Unit = {
+                        if (now != null) {
+                Text(
+                    now.podcast +
+                        episode?.pubDate?.let { parseDateMs(it) }?.let { "  \u2022  ${formatDateMs(it)}" }.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                // Episode title with the current-chapter chip to its right;
+                // the chip IS the chapters button (tap = picker sheet).
+                // Centered as one block; the title's width cap keeps the pair
+                // from pushing itself off-screen (title ellipsizes first, then
+                // the chip uses whatever width is left up to the screen edge).
+                val chapterIdx = findChapterIndex(chapters, position)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        now.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 190.dp)
+                    )
+                    if (chapterIdx >= 0) {
+                        Spacer(Modifier.width(10.dp))
+                        ChapterChip(
+                            chapter = chapters[chapterIdx],
+                            onClick = { showChapters = true }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
             if (now != null) {
                 Text(
                     now.podcast +
@@ -634,7 +638,6 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 clipState?.let { state ->
                     ClipSheet(
                         viewState = state,
-                        now = now,
                         onSetStartFromCurrent = clip::setStartFromCurrentPosition,
                         onSetEndFromCurrent = clip::setEndFromCurrentPosition,
                         onAdjustStart = clip::adjustStart,
@@ -646,7 +649,66 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                         onClose = { clip.close() }
                     )
                 }
-                    }   // inner 24dp column
+                        }   // now != null
+                    }
+
+                    // AntennaPod collapses the player with a downward chevron;
+                    // the collapse slides the pane down like the swipe gesture.
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = collapse) {
+                            Icon(Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "Collapse", modifier = Modifier.size(32.dp))
+                        }
+                        Spacer(Modifier.weight(1f))
+                        // Clip button, top right like the audiobook player's
+                        // app-bar scissors; hidden while the clip panel is open
+                        // (the panel's \u00d7 closes it).
+                        if (now != null && clipState == null) {
+                            IconButton(onClick = { clip.open() }) {
+                                Icon(Icons.Filled.ContentCut,
+                                    contentDescription = "Clip")
+                            }
+                        }
+                    }
+
+                    if (sideBySide) {
+                        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                            CoverPane(
+                                Modifier
+                                    .weight(0.45f)
+                                    .fillMaxHeight()
+                                    .padding(vertical = 8.dp),
+                                content = paneContent
+                            )
+                            Column(
+                                Modifier
+                                    .weight(0.55f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(start = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                controls()
+                            }
+                        }
+                    } else {
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CoverPane(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .padding(vertical = 8.dp),
+                                content = paneContent
+                            )
+                            controls()
+                        }
+                    }
+                }           // page content
                 }       // player page column
             }           // when (page)
         }               // HorizontalPager content lambda
@@ -910,6 +972,29 @@ private fun ControlsButton(
     content: @Composable () -> Unit
 ) {
     IconButton(onClick = onClick, modifier = modifier.size(52.dp), content = content)
+}
+
+/**
+ * The weighted cover pane. Centers the art square and CLIPS: a pane starved
+ * toward zero height (clip sheet open, short-wide windows) would otherwise
+ * let aspectRatio measure the square from the pane width and paint it far
+ * past the slot, over the chevron row and under the text. Below
+ * [ART_PANE_MIN] the art hides entirely, like the audiobook player's sliver
+ * handling. See $home_repo/apps/android/learnings/clip-sheet-squeezes-cover-pane.md.
+ */
+@Composable
+private fun CoverPane(
+    modifier: Modifier,
+    content: @Composable () -> Unit
+) {
+    BoxWithConstraints(
+        modifier.clipToBounds(),
+        contentAlignment = Alignment.Center
+    ) {
+        if (maxHeight >= ART_PANE_MIN) {
+            content()
+        }
+    }
 }
 
 /**

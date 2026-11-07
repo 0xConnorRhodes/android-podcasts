@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
@@ -42,7 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts2.clip.ClipViewState
-import com.connor.podcasts2.player.NowPlaying
 
 private val NUDGE_STEPS_MS = listOf(-60_000L, -10_000L, 10_000L, 60_000L)
 private val PREVIEW_SPEEDS = listOf(1.5F, 2F, 3F, 4F)
@@ -56,7 +57,6 @@ private val PREVIEW_SPEEDS = listOf(1.5F, 2F, 3F, 4F)
 @Composable
 internal fun ClipSheet(
     viewState: ClipViewState,
-    now: NowPlaying,
     onSetStartFromCurrent: () -> Unit,
     onSetEndFromCurrent: () -> Unit,
     onAdjustStart: (Long) -> Unit,
@@ -74,7 +74,11 @@ internal fun ClipSheet(
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .padding(12.dp)
+                // When the surrounding stack starves this card the content
+                // scrolls instead of clipping the preview/save row off-screen.
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -97,14 +101,6 @@ internal fun ClipSheet(
                     }
                 }
             }
-
-            Text(
-                text = now.title,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
 
             ClipPointRow(
                 label = "Start",
