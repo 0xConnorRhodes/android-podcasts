@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
@@ -73,12 +71,12 @@ internal fun ClipSheet(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
+        // No internal scroll: inside the split layout's scrollable controls
+        // column this card is measured with infinite height and Compose
+        // forbids a second verticalScroll there (nested-scroll crash). The
+        // split column scrolls instead; the portrait fixed stack fits.
         Column(
-            modifier = Modifier
-                .padding(12.dp)
-                // When the surrounding stack starves this card the content
-                // scrolls instead of clipping the preview/save row off-screen.
-                .verticalScroll(rememberScrollState()),
+            modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
