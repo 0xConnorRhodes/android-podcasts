@@ -67,6 +67,7 @@ note "device size: $SIZE"
 e2e_tap_text "Clip"
 sleep 1
 e2e_screenshot 02-clip-open
+adb_e logcat -d -b crash > "$E2E_OUT/crash-portrait.log" 2>&1 || true
 e2e_assert_text "Use current position"
 e2e_dump > "$E2E_OUT/clip-dump.xml"
 adb_e logcat -d -s Geo > "$E2E_OUT/geo.log" || true
