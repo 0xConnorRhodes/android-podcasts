@@ -16,7 +16,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * Thin CouchDB REST client for the `podcasts-sync_v2` database at
+ * Thin CouchDB REST client for the `podcasts-sync` database at
  * db.example.com — the same db the desktop client and the mpv
  * `desktop-sync.lua` script read/write, so subscriptions and playback progress
  * stay in sync across the Android app, Emacs, and (later) a web player.
@@ -275,7 +275,9 @@ class SyncApi(
     }
 
     companion object {
-        const val DB_NAME = "podcasts-sync_v2"
+        // Renamed from podcasts-sync_v2 (2026-11) when the v1 podcast_player
+        // history was merged in and the v1 database retired.
+        const val DB_NAME = "podcasts-sync"
         private const val BULK_CHUNK = 1000
     }
 }

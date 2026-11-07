@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 /**
- * Cross-device sync over CouchDB (`podcasts-sync_v2`), local-first:
+ * Cross-device sync over CouchDB (`podcasts-sync`), local-first:
  *
  *  - Subscriptions (`sub:` docs) merge last-writer-wins by updatedAt; local
  *    unsubs are tombstoned so they propagate.
