@@ -79,8 +79,9 @@ printf 'x' > "$FIXTURE_DIR/e2e-1.wav"
 printf 'x' > "$FIXTURE_DIR/e2e-2.mp3"
 printf 'x' > "$FIXTURE_DIR/e2e-3.mp3"
 
-# httpd: plain file server, but /feed.xml sleeps ~2.5 s first so the
-# refresh spinner stays up long enough to assert and screenshot.
+# httpd: plain file server, but /feed.xml sleeps ~6 s first so the
+# refresh spinner stays up long enough to assert and screenshot (the
+# uiautomator dump alone takes ~1-2 s).
 python3 - "$FIXTURE_DIR" >/dev/null 2>&1 <<'PYEOF' &
 import sys, time
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
@@ -90,7 +91,7 @@ class H(SimpleHTTPRequestHandler):
         super().__init__(*a, directory=root, **kw)
     def do_GET(self):
         if self.path.startswith("/feed.xml"):
-            time.sleep(2.5)
+            time.sleep(6.0)
         super().do_GET()
     def log_message(self, *a):
         pass
