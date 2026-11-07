@@ -58,6 +58,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -306,116 +307,135 @@ fun PodcastScreen(
             )
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            // AntennaPod-style header: cover art beside the feed name.
-            if (sub != null) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PodcastArtwork(
-                        coverUrl = snapshot?.coverUrl,
-                        title = sub.title,
-                        contentDescription = null,
-                        cornerRadius = 10.dp,
-                        modifier = Modifier.size(84.dp)
-                    )
-                    Column(Modifier.padding(horizontal = 14.dp)) {
-                        Text(sub.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis)
-                        if (sub.source == "yt") {
-                            Text("video channel",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
+        // Pull-to-refresh on this podcast only: fetch its feed, swap the
+        // snapshot in place. Same M3 indicator as the home screen; the
+        // episode list's nested scroll defers the drag to the indicator
+        // only at the top of the list.
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                val s = sub ?: return@PullToRefreshBox
+                scope.launch {
+                    refreshing = true
+                    snapshot = app.refreshSubscription(s)
+                    refreshing = false
                 }
-            }
-            if (sub != null && showGain) {
-                GainPanel(
-                    sub = sub,
-                    defaultGainDb = defaultGain,
-                    onGain = { gain ->
-                        app.updateSubscription(sub.copy(gainDb = gain, updatedAt = nowIso()))
-                    }
-                )
-            }
-            if (sub != null && sub.autoDownload) {
-                Text(
-                    "Auto-download on",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp)
-                )
-            }
-            if (allEpisodes.isEmpty() && !refreshing) {
-                Column(
-                    Modifier.fillMaxSize().padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text("No episodes yet",
-                        style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = {
-                        scope.launch {
-                            refreshing = true
-                            app.refreshAll()
-                            snapshot = app.feeds.get(slug)
-                            refreshing = false
-                        }
-                    }) { Text("Refresh") }
-                }
-            } else if (episodes.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        "No ${filter.lowercase()} episodes",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-            } else {
-                LazyColumn(Modifier.fillMaxSize()) {
-                    items(episodes, key = { it.guid }) { ep ->
-                        EpisodeRow(
-                            sub = sub,
-                            episode = ep,
-                            state = states["$slug\t${ep.guid}"],
-                            record = downloads["$slug\t${ep.guid}"],
-                            selecting = selection.isNotEmpty(),
-                            selected = ep.guid in selection,
-                            onToggleSelect = {
-                                selection = if (ep.guid in selection) selection - ep.guid else selection + ep.guid
-                            },
-                            // Row tap opens the notes/chapters sheet; the
-                            // play icon on the title line is what plays.
-                            onOpen = { showEpisode = ep },
-                            onPlay = {
-                                if (app.downloadManager.fileFor(sub!!, ep) == null) {
-                                    app.downloadManager.enqueue(sub, ep)
-                                }
-                                app.player.play(sub!!, ep)
-                                onOpenPlayer()
-                            },
-                            onDownload = {
-                                if (sub != null) app.downloadManager.enqueue(sub, ep)
-                            },
-                            onDelete = {
-                                if (sub != null) app.downloadManager.delete(sub, ep)
-                            },
-                            onQueueNext = { queueEpisode(ep, next = true) },
-                            onQueueLast = { queueEpisode(ep, next = false) },
-                            onTogglePlayed = {
-                                sub?.let { s ->
-                                    setOneFinished(
-                                        s, ep,
-                                        states["$slug\t${ep.guid}"]?.finished != true
-                                    )
-                                }
-                            }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                // AntennaPod-style header: cover art beside the feed name.
+                if (sub != null) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PodcastArtwork(
+                            coverUrl = snapshot?.coverUrl,
+                            title = sub.title,
+                            contentDescription = null,
+                            cornerRadius = 10.dp,
+                            modifier = Modifier.size(84.dp)
                         )
+                        Column(Modifier.padding(horizontal = 14.dp)) {
+                            Text(sub.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis)
+                            if (sub.source == "yt") {
+                                Text("video channel",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                if (sub != null && showGain) {
+                    GainPanel(
+                        sub = sub,
+                        defaultGainDb = defaultGain,
+                        onGain = { gain ->
+                            app.updateSubscription(sub.copy(gainDb = gain, updatedAt = nowIso()))
+                        }
+                    )
+                }
+                if (sub != null && sub.autoDownload) {
+                    Text(
+                        "Auto-download on",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
+                if (allEpisodes.isEmpty() && !refreshing) {
+                    Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("No episodes yet",
+                            style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = {
+                            scope.launch {
+                                refreshing = true
+                                app.refreshAll()
+                                snapshot = app.feeds.get(slug)
+                                refreshing = false
+                            }
+                        }) { Text("Refresh") }
+                    }
+                } else if (episodes.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            "No ${filter.lowercase()} episodes",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                } else {
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        items(episodes, key = { it.guid }) { ep ->
+                            EpisodeRow(
+                                sub = sub,
+                                episode = ep,
+                                state = states["$slug\t${ep.guid}"],
+                                record = downloads["$slug\t${ep.guid}"],
+                                selecting = selection.isNotEmpty(),
+                                selected = ep.guid in selection,
+                                onToggleSelect = {
+                                    selection = if (ep.guid in selection) selection - ep.guid else selection + ep.guid
+                                },
+                                // Row tap opens the notes/chapters sheet; the
+                                // play icon on the title line is what plays.
+                                onOpen = { showEpisode = ep },
+                                onPlay = {
+                                    if (app.downloadManager.fileFor(sub!!, ep) == null) {
+                                        app.downloadManager.enqueue(sub, ep)
+                                    }
+                                    app.player.play(sub!!, ep)
+                                    onOpenPlayer()
+                                },
+                                onDownload = {
+                                    if (sub != null) app.downloadManager.enqueue(sub, ep)
+                                },
+                                onDelete = {
+                                    if (sub != null) app.downloadManager.delete(sub, ep)
+                                },
+                                onQueueNext = { queueEpisode(ep, next = true) },
+                                onQueueLast = { queueEpisode(ep, next = false) },
+                                onTogglePlayed = {
+                                    sub?.let { s ->
+                                        setOneFinished(
+                                            s, ep,
+                                            states["$slug\t${ep.guid}"]?.finished != true
+                                        )
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
