@@ -8,10 +8,12 @@ import com.connor.podcasts2.BuildConfig
 import com.connor.podcasts2.data.Episode
 import com.connor.podcasts2.data.FeedSnapshot
 import com.connor.podcasts2.data.RssParser
+import com.connor.podcasts2.telemetry.Telemetry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -51,39 +53,110 @@ class FeedFetcher(
 ) {
     private val net = network
 
+    /** Why the last fetch() failed — the add-feed dialog shows this so
+     *  "Couldn't fetch that feed" isn't a dead end. Null after success. */
+    @Volatile var lastFailure: String? = null
+        private set
+
+    private fun fail(reason: String, feedUrl: String, via: String): Boolean {
+        lastFailure = reason
+        Log.w(TAG, "fetch $feedUrl: $reason (via $via)")
+        Telemetry.event("fetch_failed", mapOf(
+            "host" to runCatching { feedUrl.toHttpUrlOrNull()?.host }.getOrNull(),
+            "via" to via,
+            "reason" to reason,
+        ))
+        return false
+    }
+
     /** Fetch + parse a feed. Returns null on any failure (offline, HTTP
-     *  error, bad XML) — callers keep the cached snapshot. Failures are
-     *  logged: a silent null here made add-feed failures undebuggable
-     *  (example extras could never be added, 2026-11). */
+     *  error, bad XML) — callers keep the cached snapshot. When the phone's
+     *  own network path can't reach the host (blocked DNS, bot challenges
+     *  on the phone's IP — example extras, 2026-11), retries once through
+     *  GET /feeds/fetch on the api server. Failures are logged AND sent to
+     *  telemetry: a silent null made add-feed failures undebuggable. */
     suspend fun fetch(feedUrl: String): FeedSnapshot? = withContext(Dispatchers.IO) {
+        lastFailure = null
         if (!net.online.value) {
-            Log.w(TAG, "fetch $feedUrl: offline")
+            fail("offline", feedUrl, "direct")
             return@withContext null
         }
-        try {
+        val direct = try {
+            fetchDirect(feedUrl)
+        } catch (e: Exception) {
+            fail("error: ${e.javaClass.simpleName}: ${e.message?.take(120)}", feedUrl, "direct")
+            null
+        }
+        direct ?: if (isApiUrl(feedUrl)) {
+            null // the api host IS the server; proxying it through itself adds nothing
+        } else try {
+            fetchViaServer(feedUrl)
+        } catch (e: Exception) {
+            fail("error: ${e.javaClass.simpleName}: ${e.message?.take(120)}", feedUrl, "server")
+            null
+        }
+    }
+
+    private fun fetchDirect(feedUrl: String): FeedSnapshot? {
+        return try {
             val builder = Request.Builder().url(feedUrl).get()
             if (isApiUrl(feedUrl)) builder.header("x-api-key", BuildConfig.SERVER_API_KEY)
             client.newCall(builder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    Log.w(TAG, "fetch $feedUrl: HTTP ${resp.code}")
-                    return@use null
+                    fail("HTTP ${resp.code}", feedUrl, "direct")
+                    return null
                 }
                 val body = resp.body?.string()
                 if (body == null) {
-                    Log.w(TAG, "fetch $feedUrl: null body")
-                    return@use null
+                    fail("null body", feedUrl, "direct")
+                    return null
                 }
-                val snapshot = RssParser.parse(body.reader())
-                // keep the subscription's title stable across title-less fetches
-                if (snapshot.title.isBlank()) {
-                    Log.w(TAG, "fetch $feedUrl: blank title (${snapshot.episodes.size} eps, ${body.length} chars)")
-                    null
-                } else snapshot
+                parseOrReport(body, feedUrl, "direct")
             }
         } catch (e: Exception) {
-            Log.w(TAG, "fetch $feedUrl failed", e)
+            fail("error: ${e.javaClass.simpleName}: ${e.message?.take(120)}", feedUrl, "direct")
             null
         }
+    }
+
+    /** Same url through our api server (server IP/DNS reaches the host
+     *  even when the phone can't). Carries the api key like /feeds/channels. */
+    private fun fetchViaServer(feedUrl: String): FeedSnapshot? {
+        val via = "server"
+        return try {
+            val encoded = java.net.URLEncoder.encode(feedUrl, "UTF-8")
+            val req = Request.Builder()
+                .url("${BuildConfig.SERVER_API_BASE}/feeds/fetch?url=$encoded")
+                .header("x-api-key", BuildConfig.SERVER_API_KEY)
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    fail("HTTP ${resp.code}", feedUrl, via)
+                    return null
+                }
+                val body = resp.body?.string()
+                if (body == null) {
+                    fail("null body", feedUrl, via)
+                    return null
+                }
+                parseOrReport(body, feedUrl, via)
+            }
+        } catch (e: Exception) {
+            fail("error: ${e.javaClass.simpleName}: ${e.message?.take(120)}", feedUrl, via)
+            null
+        }
+    }
+
+    private fun parseOrReport(body: String, feedUrl: String, via: String): FeedSnapshot? {
+        val snapshot = RssParser.parse(body.reader())
+        // keep the subscription's title stable across title-less fetches
+        if (snapshot.title.isBlank()) {
+            fail("blank title (${snapshot.episodes.size} eps, ${body.length} chars)", feedUrl, via)
+            return null
+        }
+        lastFailure = null
+        return snapshot
     }
 
     /** Resolve an episode's play/download URL: same URL, plus the api key
