@@ -142,7 +142,17 @@ wait $SWIPE_PID
 # released -> refresh #1 against the delayed fixture
 e2e_wait_text "Refreshing…" 15
 e2e_screenshot 03-refreshing
-e2e_wait_text "E2E Episode One" 30   # spinner done, list back
+# Wait for refresh #1 to FINISH before mutating the fixture: the wait
+# above can't use "E2E Episode One" (it never left the screen), and if
+# the fetch is still in flight when feed_v2 lands on disk, the server's
+# post-sleep read serves v2 into refresh #1 and leg 2's pre-pull guard
+# trips on a list that updated without a pull.
+DONE=0
+for i in $(seq 1 30); do
+    if ! e2e_text_on_screen "Refreshing…"; then DONE=1; break; fi
+    sleep 0.5
+done
+[ "$DONE" = 1 ] || { echo "e2e: refresh #1 never finished" >&2; exit 1; }
 
 # --- leg 2: functional — feed changed on disk, pull reveals episode three -
 feed_v2
