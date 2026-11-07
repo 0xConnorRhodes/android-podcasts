@@ -60,9 +60,13 @@ object RssParser {
                             itemEnclosureType = parser.getAttributeValue(null, "type")
                             itemSize = parser.getAttributeValue(null, "length")?.toLongOrNull()
                         }
-                        // <itunes:image href="..."/> at channel level
+                        // <itunes:image href="..."/> at channel level. Some
+                        // feeds (Relay FM) advertise http:// artwork; the app
+                        // is https-only, and those hosts serve the same file
+                        // over https, so upgrade the scheme at parse time.
                         name == "image" && inChannel && !inItem ->
-                            coverUrl = parser.getAttributeValue(null, "href") ?: coverUrl
+                            coverUrl = parser.getAttributeValue(null, "href")
+                                ?.replaceFirst("http://", "https://") ?: coverUrl
                         // <podcast:chapters url="..." type="application/json+chapters"/>
                         // — usually self-closing, so read the attribute on START_TAG
                         name == "chapters" && inItem ->
