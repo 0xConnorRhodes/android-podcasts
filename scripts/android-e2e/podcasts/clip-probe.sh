@@ -11,6 +11,10 @@ note() { echo "scenario: $*" >&2; }
 
 PKG="${E2E_PKG:?}"
 adb_e shell settings put global podcasts2_disable_sync 1
+# Guaranteed-clean portrait start: a prior failed run may have left the
+# unfolded wm override in place.
+adb_e shell wm size reset || true
+adb_e shell wm density reset || true
 
 FIXTURE_DIR="$(mktemp -d)"
 cat > "$FIXTURE_DIR/feed.xml" <<'XML'
