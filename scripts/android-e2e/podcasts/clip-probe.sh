@@ -70,4 +70,28 @@ e2e_screenshot 02-clip-open
 e2e_assert_text "Use current position"
 e2e_dump > "$E2E_OUT/clip-dump.xml"
 adb_e logcat -d -s Geo > "$E2E_OUT/geo.log" || true
+
+# --- unfolded (near-square foldable-inner) pass ------------------------------
+# The on-device report came from a ~square screen where the same sheet
+# squeezed the cover pane to zero and the art painted over everything.
+# Resize the emulator to that form factor and redo the flow. wm size/density
+# recreates the activity, so re-navigate via the mini player bar.
+adb_e shell wm size 2076x2152
+adb_e shell wm density 480
+sleep 3
+e2e_launch "$PKG/.MainActivity"
+e2e_wait_text "E2E Episode One" 30      # mini bar is up (episode still current)
+sleep 2
+e2e_tap_text "E2E Episode One"
+e2e_wait_text "Collapse" 30
+sleep 1
+e2e_screenshot 03-player-unfolded
+e2e_tap_text "Clip"
+sleep 1
+e2e_assert_text "Use current position"
+e2e_screenshot 04-clip-unfolded
+e2e_dump > "$E2E_OUT/clip-dump-unfolded.xml"
+
+adb_e shell wm size reset
+adb_e shell wm density reset
 note "clip sheet open; artifacts written"

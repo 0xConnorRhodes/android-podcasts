@@ -27,6 +27,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -96,12 +97,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -132,6 +132,10 @@ private const val MAX_SPEED = 2.5f
 private const val SPEED_STEP = 0.05f
 
 private const val TOOL_ANIMATION_MILLIS = 220
+
+/** Below this pane height the cover art hides instead of painting a sliver
+ *  (or worse, overflowing the zero-height pane — see $home_repo/apps/android/learnings/). */
+private val ART_PANE_MIN = 96.dp
 
 /**
  * AntennaPod-style now playing screen: collapse chevron up top, big rounded
@@ -278,10 +282,10 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
         ) { page ->
             when (page) {
                 1 -> QueuePage()
-                else -> Column(Modifier.fillMaxSize().onGloballyPositioned { c -> android.util.Log.d("Geo", "outerCol size=${c.size} pos=${c.positionInRoot()}") }) {
+                else -> Column(Modifier.fillMaxSize()) {
                     // AntennaPod collapses the player with a downward chevron; the
                     // collapse slides the pane down like the swipe gesture does.
-                    Row(Modifier.fillMaxWidth().onGloballyPositioned { c -> android.util.Log.d("Geo", "chevRow size=${c.size} pos=${c.positionInRoot()}") }, verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = collapse) {
                             Icon(Icons.Filled.KeyboardArrowDown,
                                 contentDescription = "Collapse", modifier = Modifier.size(32.dp))
@@ -300,20 +304,27 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 24.dp)
-                            .onGloballyPositioned { c -> android.util.Log.d("Geo", "innerCol size=${c.size} pos=${c.positionInRoot()}") },
+                            .padding(horizontal = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
             // Cover art or show notes occupy the same pane, AntennaPod-style.
-            Box(
+            // BoxWithConstraints + clipToBounds: when the clip sheet (or any
+            // future fixed content) squeezes the weighted pane toward zero,
+            // aspectRatio would still measure the art square from the pane
+            // WIDTH and Center would paint it 474dp past the slot in both
+            // directions, over the chevron row and under the text (the pane
+            // starved completely once the clip sheet landed). Below the
+            // threshold the art is hidden entirely — same call the audiobook
+            // player makes: a starved sliver shows no meaningless strip of art.
+            BoxWithConstraints(
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .padding(vertical = 8.dp)
-                    .border(2.dp, androidx.compose.ui.graphics.Color.Red)
-                    .onGloballyPositioned { c -> android.util.Log.d("Geo", "pane size=${c.size} pos=${c.positionInRoot()}") },
+                    .clipToBounds(),
                 contentAlignment = Alignment.Center
             ) {
+                if (maxHeight >= ART_PANE_MIN) {
                 if (now == null) {
                     Text(
                         "Nothing playing",
@@ -337,7 +348,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     // screens (near-square windows) can't balloon it to the
                     // full window width. Box centers it. The queue button is
                     // pinned to the art's bottom-right corner (one-hand reach).
-                    Box(Modifier.aspectRatio(1f).border(2.dp, androidx.compose.ui.graphics.Color.Blue).onGloballyPositioned { c -> android.util.Log.d("Geo", "artBox size=${c.size} pos=${c.positionInRoot()}") }) {
+                    Box(Modifier.aspectRatio(1f)) {
                         CoverWithPlayPauseBurst(
                             coverUrl = now.coverUrl,
                             title = now.podcast,
@@ -380,6 +391,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                             }
                         }
                     }
+                }
                 }
             }
 
@@ -621,7 +633,6 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 // session's position subscription.
                 clipState?.let { state ->
                     ClipSheet(
-                        modifier = Modifier.border(2.dp, androidx.compose.ui.graphics.Color.Magenta).onGloballyPositioned { c -> android.util.Log.d("Geo", "clipCard size=${c.size} pos=${c.positionInRoot()}") },
                         viewState = state,
                         now = now,
                         onSetStartFromCurrent = clip::setStartFromCurrentPosition,
