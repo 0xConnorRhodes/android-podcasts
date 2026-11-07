@@ -101,6 +101,12 @@ trap 'kill $HTTPD_PID 2>/dev/null || true' EXIT
 adb_e reverse tcp:8124 tcp:8124
 
 # Fresh app state every run (the per-app AVD persists data across runs).
+# Also reset wm size/density overrides: a previously-stuck fold-profile
+# override makes `wm size` print two lines and breaks the display parse
+# below, and silently flips this run's portrait leg (see the skill's
+# foldable notes).
+adb_e shell wm size reset >/dev/null
+adb_e shell wm density reset >/dev/null
 adb_e shell pm clear "$PKG" >/dev/null
 e2e_launch "$PKG/.MainActivity"
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
@@ -124,7 +130,7 @@ sleep 1
 # --- leg 1: drag down, screenshot mid-drag, release -> refresh #1 ---------
 # The fixture hasn't changed yet, so this refresh is a visible no-op; the
 # point is the indicator/animation, captured on video and in 02/03.
-SIZE=$(adb_e shell wm size | tr -dc '0-9x')
+SIZE=$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
 W=${SIZE%x*}; H=${SIZE#*x}
 X=$((W / 2)); Y1=$((H * 40 / 100)); Y2=$((H * 88 / 100))
 adb_e shell "input swipe $X $Y1 $X $Y2 900" &
