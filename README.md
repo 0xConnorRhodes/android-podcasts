@@ -1,4 +1,4 @@
-# Podcasts 2
+# Podcasts
 
 The v2 podcast stack: subscribe to feeds, download episodes straight to
 each device, adjust volume with a preamp slider instead of re-encoding,
@@ -85,5 +85,14 @@ registry and returns the feed. The next nightly run picks the channel up.
 - mpv progress sync: `configs/mpv/scripts/desktop-sync.lua`
 - Design doc: `plans/implemented/podcasts-v2.md`
 
-The v1 stack (the v1 server + syncthing + the v1 player) still runs untouched
-until this one is the daily driver.
+Renamed from "Podcasts 2" to "Podcasts" (2026-11): directory, Kotlin
+package, and launcher label. The Android applicationId is still
+`com.connor.podcasts2` on purpose — it's the on-device identity, so
+releases install as updates over the existing app and local data
+survives. Likewise `podcasts-sync_v2`, the `/feeds/*` api endpoints,
+and `~/Music/Podcasts2` keep their old names so sync and the Emacs
+client keep working.
+
+The v1 stack (the v1 server + syncthing + the v1 player) was retired in
+67f6cc7 and archived to CouchDB `infra-agent_skills`
+(android_podcast_player).

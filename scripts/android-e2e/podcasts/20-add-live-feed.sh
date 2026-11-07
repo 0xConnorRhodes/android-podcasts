@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# podcasts2: add a REAL live feed (example extras) — the regression that
+# podcasts: add a REAL live feed (example extras) — the regression that
 # couldn't be added from the phone (2026-11).
 #
 # Unlike the other scenarios this fetches over the real network (no
@@ -12,7 +12,7 @@
 note() { echo "scenario: $*" >&2; }
 
 PKG="${E2E_PKG:?}"
-adb_e shell settings put global podcasts2_disable_sync 1
+adb_e shell settings put global podcasts_disable_sync 1
 
 adb_e shell pm clear "$PKG" >/dev/null
 adb_e logcat -c

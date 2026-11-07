@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# podcasts2: Up Next queue end-to-end (player pager edition).
+# podcasts: Up Next queue end-to-end (player pager edition).
 #
 # Verifies the queue against a fresh emulator:
 #   1. "Play last" from an episode row's ⋮ menu adds to the queue
@@ -22,7 +22,7 @@
 note() { echo "scenario: $*" >&2; }
 
 PKG="${E2E_PKG:?}"
-adb_e shell settings put global podcasts2_disable_sync 1
+adb_e shell settings put global podcasts_disable_sync 1
 
 FIXTURE_DIR="$(mktemp -d)"
 cat > "$FIXTURE_DIR/feed.xml" <<'XML'

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# podcasts2: pull-to-refresh on a single podcast screen.
+# podcasts: pull-to-refresh on a single podcast screen.
 #
 # Verifies, on a fresh emulator:
 #   1. dragging down on the podcast screen shows the standard M3 pull
@@ -19,7 +19,7 @@
 
 note() { echo "scenario: $*" >&2; }
 PKG="${E2E_PKG:?}"
-adb_e shell settings put global podcasts2_disable_sync 1
+adb_e shell settings put global podcasts_disable_sync 1
 
 FIXTURE_DIR="$(mktemp -d)"
 

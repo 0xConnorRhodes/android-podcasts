@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# podcasts2: home + add-feed smoke.
+# podcasts: home + add-feed smoke.
 #
 # Verifies, on a fresh emulator:
 #   1. the empty state renders ("No subscriptions yet")
@@ -16,7 +16,7 @@
 note() { echo "scenario: $*" >&2; }
 
 PKG="${E2E_PKG:?}"
-adb_e shell settings put global podcasts2_disable_sync 1
+adb_e shell settings put global podcasts_disable_sync 1
 
 FIXTURE_DIR="$(mktemp -d)"
 cat > "$FIXTURE_DIR/feed.xml" <<'XML'

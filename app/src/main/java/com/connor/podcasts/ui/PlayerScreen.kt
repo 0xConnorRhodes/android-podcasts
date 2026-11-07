@@ -1,0 +1,1036 @@
+package com.connor.podcasts.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.graphics.ExperimentalAnimationGraphicsApi
+import androidx.compose.animation.graphics.res.animatedVectorResource
+import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
+import androidx.compose.animation.graphics.vector.AnimatedImageVector
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import com.connor.podcasts.ui.theme.DialogBarContrast
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.connor.podcasts.App
+import com.connor.podcasts.R
+import com.connor.podcasts.clip.ClipSession
+import com.connor.podcasts.clip.ClipViewEffect
+import com.connor.podcasts.clip.defaultClipFileName
+import com.connor.podcasts.data.Chapter
+import com.connor.podcasts.data.chapterBackTarget
+import com.connor.podcasts.data.chapterForwardTarget
+import com.connor.podcasts.data.effectiveGainDb
+import com.connor.podcasts.data.findChapterIndex
+import com.connor.podcasts.data.nowIso
+import com.connor.podcasts.data.parseDateMs
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/** Speed slider range and step, matching the audiobook player's fine control. */
+private const val MIN_SPEED = 0.5f
+private const val MAX_SPEED = 2.5f
+private const val SPEED_STEP = 0.05f
+
+private const val TOOL_ANIMATION_MILLIS = 220
+
+/** Below this pane height the cover art hides instead of painting a sliver
+ *  (or worse, overflowing the zero-height pane — see $home_repo/apps/android/learnings/). */
+private val ART_PANE_MIN = 96.dp
+
+/**
+ * AntennaPod-style now playing screen: collapse chevron up top, big rounded
+ * cover art (swappable for a shownotes pane), episode metadata, a pill row of
+ * Shownotes / speed / dB (speed expands into chevrons + slider), the seek bar,
+ * and the controls row of prev-chapter / rewind / big play-pause / forward /
+ * next-chapter centered with next episode at the right edge.
+ *
+ * Episodes with chapters (Podcasting 2.0 JSON sidecar or ID3 CHAP frames, see
+ * ChaptersStore) additionally show a circled chapter chip right of the episode
+ * title that opens a bottom sheet chapter picker.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
+    val app = App.get()
+    val np by app.player.nowPlaying.collectAsState()
+    val position by app.player.positionMs.collectAsState()
+    val queueCount by app.queue.items.collectAsState()
+    val subs by app.subs.subs.collectAsState()
+    val defaultGain by app.settings.defaultGainDb.collectAsState()
+    val skipSilence by app.settings.skipSilence.collectAsState()
+    var showNotes by rememberSaveable { mutableStateOf(false) }
+    var showPreamp by rememberSaveable { mutableStateOf(false) }
+    var showChapters by rememberSaveable { mutableStateOf(false) }
+    var speedExpanded by rememberSaveable { mutableStateOf(false) }
+    val chapters by app.chapters.chapters.collectAsState()
+    // Mirror of the controller speed: chevron taps and slider drags update it
+    // directly so the label tracks even while paused (no playback state change
+    // would otherwise trigger recomposition). Re-read per episode.
+    var speed by remember(np?.guid) { mutableFloatStateOf(speedNow(app)) }
+    val onSpeedChange: (Float) -> Unit = {
+        speed = it
+        app.player.setSpeed(it)
+    }
+
+    // Clip cutting. The session owns selection, preview and export state and
+    // outlives recomposition; leaving the screen disposes it, which stops and
+    // restores any in-flight preview.
+    val clip = remember { ClipSession(app) }
+    val clipState by clip.clipState.collectAsState()
+    val clipSnackbar = remember { SnackbarHostState() }
+    var showSaveClip by rememberSaveable { mutableStateOf(false) }
+    val clipFolderUri by app.settings.clipFolderUri.collectAsState()
+    LaunchedEffect(clip) {
+        clip.viewEffects.collect { effect ->
+            when (effect) {
+                is ClipViewEffect.Saved -> clipSnackbar.showSnackbar("Clip saved")
+                is ClipViewEffect.SaveFailed -> clipSnackbar.showSnackbar(
+                    effect.reason?.let { "Could not save clip ($it)" } ?: "Could not save clip"
+                )
+            }
+        }
+    }
+    DisposableEffect(clip) {
+        onDispose { clip.dispose() }
+    }
+
+    val now = np
+    val sub = now?.let { n -> subs.firstOrNull { it.slug == n.slug && !it.deleted } }
+    val episode = now?.let { n ->
+        app.feeds.get(n.slug)?.episodes?.firstOrNull { it.guid == n.guid }
+    }
+    val duration = now?.durationMs ?: 0L
+
+    // Swipe-down-to-collapse, the chevron's gesture twin: the whole player
+    // follows the finger; past 150dp the drag hands off to a slide that
+    // carries the pane fully off the bottom of the screen, revealing the
+    // live screen beneath (the player is an overlay above it, see AppNav)
+    // with the mini player bar, then onBack() closes the overlay. Under the
+    // threshold it springs back up. Drags that start on the scrollable
+    // show-notes pane are consumed by the scroll first, so swiping still
+    // scrolls notes.
+    val back = rememberUpdatedState(onBack)
+    val dragY = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var screenH by remember { mutableIntStateOf(0) }
+    var dismissing by remember { mutableStateOf(false) }
+    val collapse = {
+        if (!dismissing) {
+            dismissing = true
+            scope.launch {
+                dragY.animateTo(
+                    screenH.toFloat(),
+                    tween(300, easing = FastOutSlowInEasing)
+                )
+                back.value()
+            }
+        }
+    }
+    // Player (page 0) and the Up Next queue (page 1) are pages of one
+    // horizontal pager, but swiping between them is off: the queue button
+    // on the cover art jumps straight to the queue page and back returns
+    // from the queue page to the player; back on the player collapses.
+    // (userScrollEnabled=false only blocks finger drags; programmatic
+    // animateScrollToPage still works.)
+    val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, 1)) { 2 }
+    BackHandler {
+        if (pagerState.currentPage == 1 || pagerState.targetPage == 1) {
+            scope.launch { pagerState.animateScrollToPage(0) }
+        } else {
+            collapse()
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier
+            .onSizeChanged { screenH = it.height }
+            .offset { IntOffset(0, dragY.value.roundToInt()) }
+            .pointerInput(Unit) {
+                val dismissPx = 150.dp.toPx()
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            dragY.snapTo((dragY.value + dragAmount).coerceAtLeast(0f))
+                        }
+                    },
+                    onDragEnd = {
+                        if (dragY.value >= dismissPx) collapse()
+                        else scope.launch {
+                            dragY.animateTo(
+                                0f,
+                                spring(stiffness = Spring.StiffnessMediumLow)
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            dragY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                        }
+                    }
+                )
+            },
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(clipSnackbar) }
+    ) { padding ->
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = false,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) { page ->
+            when (page) {
+                1 -> QueuePage()
+                else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                    // Side-by-side on wide/short windows (landscape, split
+                    // panes, unfolded foldables): cover left, controls right.
+                    // The stacked portrait layout starves the weighted cover
+                    // pane there and still overflows the screen bottom.
+                    val sideBySide = maxWidth >= 480.dp && maxHeight <= 760.dp
+
+                    // Cover art or show notes occupy the pane, AntennaPod-style.
+                    val paneContent: @Composable () -> Unit = {
+                        if (now == null) {
+                            Text(
+                                "Nothing playing",
+                                style = MaterialTheme.typography.headlineSmall,
+                                textAlign = TextAlign.Center
+                            )
+                        } else if (showNotes) {
+                            Column(
+                                Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                ShowNotesText(
+                                    episode?.description,
+                                    onTimestamp = remember { { ms: Long -> app.player.seekTo(ms) } }
+                                )
+                            }
+                        } else {
+                            // aspectRatio alone: within the pane the square fits
+                            // the SMALLER dimension, so near-square windows can't
+                            // balloon it to the full window width. Box centers it.
+                            // The queue button is pinned to the art's bottom-right
+                            // corner (one-hand reach).
+                            Box(Modifier.aspectRatio(1f)) {
+                                CoverWithPlayPauseBurst(
+                                    coverUrl = now.coverUrl,
+                                    title = now.podcast,
+                                    playing = now.isPlaying,
+                                    onPlayPause = { app.player.togglePlayPause() },
+                                    modifier = Modifier.aspectRatio(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .offset(x = 10.dp, y = 10.dp)
+                                        .size(52.dp)
+                                ) {
+                                    // Badge is a sibling of the IconButton, not its child:
+                                    // IconButton clips content to a circle, which cut the
+                                    // badge's corner off.
+                                    Box {
+                                        IconButton(
+                                            onClick = {
+                                                scope.launch { pagerState.animateScrollToPage(1) }
+                                            },
+                                            modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                CircleShape
+                                            )
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.PlaylistPlay,
+                                                contentDescription = "Up Next queue"
+                                            )
+                                        }
+                                        if (queueCount.isNotEmpty()) {
+                                            QueueCountBadge(
+                                                queueCount.size,
+                                                Modifier.align(Alignment.TopEnd)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val controls: @Composable ColumnScope.() -> Unit = {
+            if (now != null) {
+                Text(
+                    now.podcast +
+                        episode?.pubDate?.let { parseDateMs(it) }?.let { "  •  ${formatDateMs(it)}" }.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                // Episode title with the current-chapter chip to its right;
+                // the chip IS the chapters button (tap = picker sheet).
+                // Centered as one block; the title's width cap keeps the pair
+                // from pushing itself off-screen (title ellipsizes first, then
+                // the chip uses whatever width is left up to the screen edge).
+                val chapterIdx = findChapterIndex(chapters, position)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        now.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 190.dp)
+                    )
+                    if (chapterIdx >= 0) {
+                        Spacer(Modifier.width(10.dp))
+                        ChapterChip(
+                            chapter = chapters[chapterIdx],
+                            onClick = { showChapters = true }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+
+                // AntennaPod's pill row: Shownotes / speed / dB (preamp, the
+                // app's per-podcast volume control). Tapping speed expands
+                // into the audiobook player's speed tool: the pill centers
+                // itself flanked by ± chevrons for fine stepping while the
+                // slider below opens; Shownotes and dB fold away until it
+                // collapses again.
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Spacer(Modifier.weight(1f))
+                    ToolPillVisibility(visible = !speedExpanded) {
+                        OutlinedButton(onClick = {
+                            if (episode?.description != null) showNotes = !showNotes
+                        }) {
+                            Icon(Icons.Filled.Info, contentDescription = null,
+                                modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Shownotes")
+                        }
+                    }
+                    ToolPillVisibility(visible = speedExpanded) {
+                        OutlinedIconButton(onClick = {
+                            onSpeedChange((speed - SPEED_STEP).coerceAtLeast(MIN_SPEED))
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Decrease speed")
+                        }
+                    }
+                    OutlinedButton(onClick = { speedExpanded = !speedExpanded }) {
+                        Text("${"%.2f".format(speed)}x")
+                    }
+                    ToolPillVisibility(visible = speedExpanded) {
+                        OutlinedIconButton(onClick = {
+                            onSpeedChange((speed + SPEED_STEP).coerceAtMost(MAX_SPEED))
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Increase speed")
+                        }
+                    }
+                    ToolPillVisibility(visible = !speedExpanded) {
+                        OutlinedButton(onClick = { showPreamp = !showPreamp }) {
+                            Text("dB")
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(8.dp))
+
+                // Variable speed slider, hosted right under the pill that
+                // toggles it. Expanding takes height from the weighted cover
+                // pane above, so the controls below never move.
+                SpeedSlider(
+                    speed = speed,
+                    expanded = speedExpanded,
+                    onSpeedChange = onSpeedChange
+                )
+
+                if (showPreamp && sub != null) {
+                    var value by remember(sub.slug, sub.gainDb) {
+                        mutableFloatStateOf(sub.gainDb ?: defaultGain)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (sub.gainDb != null)
+                                "Preamp ${"%.0f".format(sub.gainDb)} dB"
+                            else "Preamp ${"%.0f".format(value)} dB (default)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (sub.gainDb != null) {
+                            TextButton(onClick = {
+                                app.updateSubscription(sub.copy(gainDb = null, updatedAt = nowIso()))
+                            }) { Text("Use default") }
+                        }
+                    }
+                    Slider(
+                        value = value,
+                        onValueChange = { value = it },
+                        onValueChangeFinished = {
+                            app.updateSubscription(sub.copy(gainDb = value, updatedAt = nowIso()))
+                            com.connor.podcasts.player.Preamp.set(value)
+                        },
+                        valueRange = -25f..25f
+                    )
+                }
+
+                // Seek
+                var scrub by remember(now?.guid) { mutableFloatStateOf(Float.MIN_VALUE) }
+                val shown = if (scrub > Float.MIN_VALUE) (scrub * duration).toLong() else position
+                Slider(
+                    value = if (duration > 0) shown.toFloat() / duration else 0f,
+                    onValueChange = { scrub = it },
+                    onValueChangeFinished = {
+                        if (duration > 0 && scrub > Float.MIN_VALUE) {
+                            app.player.seekTo((scrub * duration).toLong())
+                        }
+                        scrub = Float.MIN_VALUE
+                    },
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        thumbColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(formatMs(shown), style = MaterialTheme.typography.labelMedium)
+                    Text(if (duration > 0) formatMs(duration) else "--:--",
+                        style = MaterialTheme.typography.labelMedium)
+                }
+
+                Spacer(Modifier.height(20.dp))
+
+                // Rewind / play / forward centered on screen, play exactly
+                // mid-screen; next episode pins to the right edge. Speed
+                // lives in the pill row above, where its slider opens.
+                Box(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Chapter skips, only when the episode has chapters.
+                        // Back: restart the chapter, or the previous one when
+                        // already near its start (chapterBackTarget).
+                        if (chapters.isNotEmpty()) {
+                            ControlsButton(onClick = {
+                                chapterBackTarget(chapters, position)?.let { app.player.seekTo(it) }
+                            }) {
+                                Icon(Icons.Filled.KeyboardDoubleArrowLeft,
+                                    contentDescription = "Previous chapter",
+                                    modifier = Modifier.size(30.dp))
+                            }
+                        }
+                        ControlsButton(onClick = { app.player.skip(-30) }) {
+                            Icon(Icons.Filled.Replay30, contentDescription = "Back 30s",
+                                modifier = Modifier.size(32.dp))
+                        }
+                        FilledIconButton(
+                            onClick = { app.player.togglePlayPause() },
+                            modifier = Modifier.size(76.dp),
+                            shape = CircleShape,
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Icon(
+                                if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (now.isPlaying) "Pause" else "Play",
+                                modifier = Modifier.size(44.dp)
+                            )
+                        }
+                        ControlsButton(onClick = { app.player.skip(30) }) {
+                            Icon(Icons.Filled.Forward30, contentDescription = "Forward 30s",
+                                modifier = Modifier.size(32.dp))
+                        }
+                        if (chapters.isNotEmpty()) {
+                            ControlsButton(onClick = {
+                                chapterForwardTarget(chapters, position)?.let { app.player.seekTo(it) }
+                            }) {
+                                Icon(Icons.Filled.KeyboardDoubleArrowRight,
+                                    contentDescription = "Next chapter",
+                                    modifier = Modifier.size(30.dp))
+                            }
+                        }
+                    }
+                    ControlsButton(
+                        onClick = { app.player.skipToNext() },
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    ) {
+                        Icon(Icons.Filled.SkipNext, contentDescription = "Next episode",
+                            modifier = Modifier.size(32.dp))
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+
+                // Skip silence, the app's one extra playback toggle.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("Skip silence", style = MaterialTheme.typography.labelLarge)
+                    Switch(
+                        checked = skipSilence,
+                        onCheckedChange = { app.settings.setSkipSilence(it) }
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+
+                // Clip panel: an in-column card like the audiobook player's
+                // clip sheet, taking height from the weighted cover pane so
+                // the controls below never move. Playback controls above stay
+                // usable — the selection follows the playhead via the
+                // session's position subscription.
+                clipState?.let { state ->
+                    ClipSheet(
+                        viewState = state,
+                        onSetStartFromCurrent = clip::setStartFromCurrentPosition,
+                        onSetEndFromCurrent = clip::setEndFromCurrentPosition,
+                        onAdjustStart = clip::adjustStart,
+                        onAdjustEnd = clip::adjustEnd,
+                        onPreview = clip::preview,
+                        onStopPreview = clip::stopPreview,
+                        onPreviewSpeedSelected = clip::setPreviewSpeed,
+                        onSave = { showSaveClip = true },
+                        onClose = { clip.close() }
+                    )
+                }
+                        }   // now != null
+                    }
+
+                    // AntennaPod collapses the player with a downward chevron;
+                    // the collapse slides the pane down like the swipe gesture.
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = collapse) {
+                            Icon(Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "Collapse", modifier = Modifier.size(32.dp))
+                        }
+                        Spacer(Modifier.weight(1f))
+                        // Clip button, top right like the audiobook player's
+                        // app-bar scissors; hidden while the clip panel is open
+                        // (the panel's \u00d7 closes it).
+                        if (now != null && clipState == null) {
+                            IconButton(onClick = { clip.open() }) {
+                                Icon(Icons.Filled.ContentCut,
+                                    contentDescription = "Clip")
+                            }
+                        }
+                    }
+
+                    if (sideBySide) {
+                        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                            CoverPane(
+                                Modifier
+                                    .weight(0.45f)
+                                    .fillMaxHeight()
+                                    .padding(vertical = 8.dp),
+                                content = paneContent
+                            )
+                            Column(
+                                Modifier
+                                    .weight(0.55f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(start = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                controls()
+                            }
+                        }
+                    } else {
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CoverPane(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .padding(vertical = 8.dp),
+                                content = paneContent
+                            )
+                            controls()
+                        }
+                    }
+                }           // page content
+            }           // when (page)
+        }               // HorizontalPager content lambda
+    }                   // Scaffold content lambda
+
+    // Chapter picker sheet (design 1: bottom sheet list). Only reachable
+    // through the chapter chip, so only episodes with chapters open it.
+    if (showChapters && chapters.isNotEmpty() && now != null) {
+        ChapterSheet(
+            chapters = chapters,
+            positionMs = position,
+            durationMs = now.durationMs,
+            onDismiss = { showChapters = false },
+            onJump = {
+                app.player.seekTo(it)
+                showChapters = false
+            }
+        )
+    }
+
+    // Save-clip dialog: file name + output folder (last-used preselected).
+    if (showSaveClip && now != null) {
+        clipState?.let { state ->
+            SaveClipDialog(
+                defaultFileName = defaultClipFileName(now.title, state.startMs, state.endMs),
+                lastFolder = clipFolderUri?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() },
+                onSave = { folderUri, fileName ->
+                    showSaveClip = false
+                    clip.saveClip(folderUri, fileName)
+                },
+                onPickFolder = { uri ->
+                    runCatching {
+                        app.contentResolver.takePersistableUriPermission(
+                            uri,
+                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                        app.settings.setClipFolderUri(uri.toString())
+                    }
+                },
+                onDismiss = { showSaveClip = false }
+            )
+        }
+    }
+}
+
+/**
+ * Cover art with the audiobook player's play/pause burst: double-tap toggles
+ * playback and a dark circle pops from the center while a pause/play glyph
+ * morphs inside it (the shared avd_pause_to_play animated vector).
+ */
+@OptIn(ExperimentalAnimationGraphicsApi::class)
+@Composable
+private fun CoverWithPlayPauseBurst(
+    coverUrl: String?,
+    title: String,
+    playing: Boolean,
+    onPlayPause: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var burstKey by remember { mutableIntStateOf(0) }
+    var burstShowsPause by remember { mutableStateOf(false) }
+    val overlayAlpha = remember { Animatable(0f) }
+    val overlayScale = remember { Animatable(0.75f) }
+
+    LaunchedEffect(burstKey) {
+        if (burstKey == 0) return@LaunchedEffect
+        overlayAlpha.snapTo(0.95f)
+        overlayScale.snapTo(0.72f)
+        coroutineScope {
+            val scaleAnim = launch {
+                overlayScale.animateTo(
+                    targetValue = 1.18f,
+                    animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)
+                )
+            }
+            val fadeAnim = launch {
+                overlayAlpha.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = 400,
+                        delayMillis = 140,
+                        easing = FastOutLinearInEasing
+                    )
+                )
+            }
+            scaleAnim.join()
+            fadeAnim.join()
+        }
+    }
+
+    Box(
+        modifier.pointerInput(playing) {
+            detectTapGestures(
+                onDoubleTap = {
+                    burstShowsPause = playing
+                    burstKey += 1
+                    onPlayPause()
+                }
+            )
+        }
+    ) {
+        PodcastArtwork(
+            coverUrl = coverUrl,
+            title = title,
+            contentDescription = "Cover art",
+            cornerRadius = 16.dp,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(88.dp)
+                .graphicsLayer {
+                    alpha = overlayAlpha.value
+                    scaleX = overlayScale.value
+                    scaleY = overlayScale.value
+                }
+                .background(Color(0x99000000), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                modifier = Modifier.size(44.dp),
+                painter = rememberAnimatedVectorPainter(
+                    animatedImageVector = AnimatedImageVector.animatedVectorResource(
+                        id = R.drawable.avd_pause_to_play
+                    ),
+                    atEnd = !burstShowsPause
+                ),
+                contentDescription = null,
+                tint = Color.White
+            )
+        }
+    }
+}
+
+/** The circled current-chapter name shown right of the episode title.
+ *  Same text size as the episode title (titleLarge). */
+@Composable
+private fun ChapterChip(chapter: Chapter, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 5.dp),
+        modifier = Modifier.heightIn(min = 40.dp)
+    ) {
+        Text(
+            chapter.title,
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Chapters bottom sheet: numbered list with start times, the playing chapter
+ * highlighted with elapsed time and an in-chapter progress bar; tap a row to
+ * jump. Design 1 from the June 2026 mockup round.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChapterSheet(
+    chapters: List<Chapter>,
+    positionMs: Long,
+    durationMs: Long,
+    onDismiss: () -> Unit,
+    onJump: (Long) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val idx = findChapterIndex(chapters, positionMs)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        DialogBarContrast(isSystemInDarkTheme())
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Chapters", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.weight(1f))
+            if (idx >= 0) {
+                Text(
+                    "Chapter ${idx + 1} of ${chapters.size} · tap to jump",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        HorizontalDivider()
+        LazyColumn(Modifier.fillMaxWidth()) {
+            itemsIndexed(chapters) { i, ch ->
+                val active = i == idx
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (active) Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
+                            else Modifier
+                        )
+                        .clickable { onJump(ch.startMs) }
+                        .padding(horizontal = 24.dp, vertical = 12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${i + 1}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (active) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.width(28.dp)
+                        )
+                        Text(
+                            ch.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (active) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            formatMs(ch.startMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (active) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (active) {
+                        val end = ch.endMs ?: durationMs
+                        val elapsed = (positionMs - ch.startMs).coerceIn(0L, (end - ch.startMs).coerceAtLeast(0L))
+                        Text(
+                            "${formatMs(elapsed)} elapsed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 28.dp, top = 2.dp)
+                        )
+                        LinearProgressIndicator(
+                            progress = {
+                                if (end > ch.startMs) elapsed.toFloat() / (end - ch.startMs) else 0f
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 28.dp, top = 6.dp)
+                        )
+                    }
+                }
+                if (i < chapters.lastIndex) HorizontalDivider()
+            }
+        }
+    }
+}
+
+/** Small icon-style button used for the secondary controls. */
+@Composable
+private fun ControlsButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    IconButton(onClick = onClick, modifier = modifier.size(52.dp), content = content)
+}
+
+/**
+ * The weighted cover pane. Centers the art square and CLIPS: a pane starved
+ * toward zero height (clip sheet open, short-wide windows) would otherwise
+ * let aspectRatio measure the square from the pane width and paint it far
+ * past the slot, over the chevron row and under the text. Below
+ * [ART_PANE_MIN] the art hides entirely, like the audiobook player's sliver
+ * handling. See $home_repo/apps/android/learnings/clip-sheet-squeezes-cover-pane.md.
+ */
+@Composable
+private fun CoverPane(
+    modifier: Modifier,
+    content: @Composable () -> Unit
+) {
+    BoxWithConstraints(
+        modifier.clipToBounds(),
+        contentAlignment = Alignment.Center
+    ) {
+        if (maxHeight >= ART_PANE_MIN) {
+            content()
+        }
+    }
+}
+
+/**
+ * Pill slot that folds away while the speed tool is expanded (and vice
+ * versa), ported from the audiobook player's tool-row animation.
+ */
+@Composable
+private fun ToolPillVisibility(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = scaleIn(tween(TOOL_ANIMATION_MILLIS)) + fadeIn(tween(TOOL_ANIMATION_MILLIS)),
+        exit = scaleOut(targetScale = 0f, animationSpec = tween(TOOL_ANIMATION_MILLIS)) +
+            fadeOut(tween(TOOL_ANIMATION_MILLIS))
+    ) {
+        content()
+    }
+}
+
+private fun speedNow(app: App): Float =
+    app.player.controller.value?.playbackParameters?.speed ?: 1f
+
+/**
+ * Variable playback speed slider that animates in and out with [expanded],
+ * ported from the audiobook player's SpeedSlider: local value while dragging
+ * so the thumb tracks the finger, applied speed otherwise.
+ */
+@Composable
+private fun SpeedSlider(
+    speed: Float,
+    expanded: Boolean,
+    onSpeedChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(visible = expanded, modifier = modifier) {
+        var localValue by remember { mutableFloatStateOf(speed) }
+        val interactionSource = remember { MutableInteractionSource() }
+        val dragging by interactionSource.collectIsDraggedAsState()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            Slider(
+                modifier = Modifier.fillMaxWidth(),
+                interactionSource = interactionSource,
+                steps = ((MAX_SPEED - MIN_SPEED) / SPEED_STEP).toInt() - 1,
+                valueRange = MIN_SPEED..MAX_SPEED,
+                value = if (dragging) localValue else speed.coerceIn(MIN_SPEED, MAX_SPEED),
+                onValueChange = {
+                    localValue = it
+                    onSpeedChange(it)
+                }
+            )
+        }
+    }
+}
+
+/** Show notes: RSS bodies are HTML, so flatten the markup but keep <a href>
+ *  links highlighted and tappable (LinkAnnotation.Url opens the browser) and
+ *  media timestamps tappable (seeks via [onTimestamp]), like AntennaPod's
+ *  shownotes view. */
+@Composable
+private fun ShowNotesText(description: String?, onTimestamp: ((Long) -> Unit)? = null) {
+    if (description.isNullOrBlank()) {
+        Text(
+            "No show notes for this episode.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        return
+    }
+    val linkColor = MaterialTheme.colorScheme.primary
+    val text = remember(description, linkColor, onTimestamp) {
+        ShowNotes.annotated(description, linkColor, onTimestamp)
+    }
+    Text(text, style = MaterialTheme.typography.bodyMedium)
+}

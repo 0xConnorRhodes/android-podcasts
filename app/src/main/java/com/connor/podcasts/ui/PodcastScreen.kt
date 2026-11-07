@@ -1,0 +1,929 @@
+package com.connor.podcasts.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.connor.podcasts.App
+import com.connor.podcasts.data.DownloadState
+import com.connor.podcasts.data.Episode
+import com.connor.podcasts.data.QueueItem
+import com.connor.podcasts.data.Subscription
+import com.connor.podcasts.data.effectiveGainDb
+import com.connor.podcasts.data.matchesContentFilter
+import com.connor.podcasts.data.nowIso
+import com.connor.podcasts.data.parseDateMs
+import kotlinx.coroutines.launch
+
+/** Episode list view filter (filter icon in the podcast top bar). */
+private enum class EpisodeFilter(val mode: String, val label: String) {
+    ALL("all", "All episodes"),
+    UNPLAYED("unplayed", "Unplayed"),
+    PLAYED("played", "Played"),
+    DOWNLOADED("downloaded", "Downloaded")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PodcastScreen(
+    slug: String,
+    onBack: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    onOpenQueue: () -> Unit
+) {
+    val app = App.get()
+    val subs by app.subs.subs.collectAsState()
+    val sub = subs.firstOrNull { it.slug == slug && !it.deleted }
+    val states by app.episodes.states.collectAsState()
+    val downloads by app.downloads.records.collectAsState()
+    val defaultGain by app.settings.defaultGainDb.collectAsState()
+    var snapshot by remember(slug) { mutableStateOf(app.feeds.get(slug)) }
+    var refreshing by remember { mutableStateOf(false) }
+    var showUnsubscribe by remember { mutableStateOf(false) }
+    var showGain by remember { mutableStateOf(false) }
+    var showFilterMenu by remember { mutableStateOf(false) }
+    var showContentFilter by remember(slug) { mutableStateOf(false) }
+    var selection by remember(slug) { mutableStateOf<Set<String>>(emptySet()) }
+    var filter by remember(slug) { mutableStateOf(app.settings.episodeFilter(slug)) }
+    var showEpisode by remember(slug) { mutableStateOf<Episode?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun setOneFinished(s: Subscription, ep: Episode, finished: Boolean) {
+        scope.launch {
+            val st = app.episodes.update(s.slug, ep.guid) {
+                it.copy(finished = finished, positionMs = if (finished) it.positionMs else 0)
+            }
+            runCatching { app.sync.pushEp(st) }
+            snackbar.showSnackbar(if (finished) "Marked played" else "Marked unplayed")
+        }
+    }
+
+    /** Queue one episode (head or tail) with an Undo snackbar. */
+    fun queueEpisode(ep: Episode, next: Boolean) {
+        val item = QueueItem(slug, ep.guid)
+        if (next) app.queue.addNext(item) else app.queue.addLast(item)
+        scope.launch {
+            val r = snackbar.showSnackbar(
+                "1 episode added to Up Next",
+                actionLabel = "Undo"
+            )
+            if (r == SnackbarResult.ActionPerformed) app.queue.remove(item.slug, item.guid)
+        }
+    }
+
+    // Bulk mark played/unplayed: one local batch write (instant — the old
+    // code did a full-store JSON rewrite + a sequential CouchDB round trip
+    // PER EPISODE, so 2500 selections took an hour), then one bulk push on
+    // a background scope so the UI never waits on the network. Leftover
+    // unpushed states are retried by flushOutdated on the next app open.
+    fun setSelectionFinished(finished: Boolean) {
+        val s = sub ?: return
+        val targets = snapshot?.episodes.orEmpty().filter { it.guid in selection }
+        if (targets.isEmpty()) return
+        val updated = app.episodes.updateAll(targets.map { s.slug to it.guid }) {
+            it.copy(finished = finished, positionMs = if (finished) it.positionMs else 0)
+        }
+        scope.launch {
+            snackbar.showSnackbar("Marked ${updated.size} ${if (finished) "played" else "unplayed"}")
+        }
+        app.applicationScope.launch {
+            runCatching { app.sync.pushEpsBulk(updated) }
+        }
+    }
+
+    LaunchedEffect(slug) {
+        if (sub != null && snapshot == null) {
+            refreshing = true
+            snapshot = app.refreshSubscription(sub)
+            refreshing = false
+        }
+    }
+
+    // View filter: which episodes the list shows. Applies to select-all too,
+    // so "select all" means everything currently visible. The subscription's
+    // content filter (filterText/mode/field) applies first, shrinking the
+    // universe the view filter sees.
+    val allEpisodes = snapshot?.episodes.orEmpty().filter { it.matchesContentFilter(sub) }
+    val episodes = when (filter) {
+        EpisodeFilter.UNPLAYED.mode -> allEpisodes.filter { states["$slug\t${it.guid}"]?.finished != true }
+        EpisodeFilter.PLAYED.mode -> allEpisodes.filter { states["$slug\t${it.guid}"]?.finished == true }
+        EpisodeFilter.DOWNLOADED.mode -> allEpisodes.filter { downloads["$slug\t${it.guid}"]?.state == DownloadState.DONE }
+        else -> allEpisodes
+    }
+    val allGuids = episodes.map { it.guid }.toSet()
+    BackHandler(enabled = selection.isNotEmpty()) { selection = emptySet() }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            if (selection.isEmpty()) {
+                NowPlayingBar(onOpenPlayer, onOpenQueue)
+            } else {
+                SelectionSheet(
+                    count = selection.size,
+                    canDeleteDownloads = selection.any {
+                        downloads["$slug\t$it"]?.state == DownloadState.DONE
+                    },
+                    onMarkPlayed = { setSelectionFinished(true) },
+                    onMarkUnplayed = { setSelectionFinished(false) },
+                    onDownload = {
+                        val s = sub ?: return@SelectionSheet
+                        val targets = snapshot?.episodes.orEmpty().filter { it.guid in selection }
+                        targets.forEach { app.downloadManager.enqueue(s, it) }
+                        if (targets.isNotEmpty()) scope.launch {
+                            snackbar.showSnackbar("Downloading ${targets.size} episodes")
+                        }
+                    },
+                    onDeleteDownloads = {
+                        val s = sub ?: return@SelectionSheet
+                        val targets = snapshot?.episodes.orEmpty().filter { it.guid in selection }
+                        targets.forEach { app.downloadManager.delete(s, it) }
+                        if (targets.isNotEmpty()) scope.launch {
+                            snackbar.showSnackbar("Deleted ${targets.size} downloads")
+                        }
+                    },
+                    onSelectAll = { selection = allGuids },
+                    onInvert = { selection = allGuids - selection }
+                )
+            }
+        },
+        topBar = {
+            TopAppBar(
+                title = {
+                    if (selection.isNotEmpty()) {
+                        Text("Select episodes",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleLarge)
+                    } else {
+                        Column {
+                            Text(sub?.title ?: slug,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleLarge)
+                            if (refreshing) Text("Refreshing…",
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                },
+                navigationIcon = {
+                    if (selection.isNotEmpty()) {
+                        IconButton(onClick = { selection = emptySet() }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear selection")
+                        }
+                    } else {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    }
+                },
+                actions = {
+                    if (selection.isNotEmpty()) {
+                        IconButton(onClick = { selection = allGuids }) {
+                            Icon(Icons.Filled.DoneAll, contentDescription = "Select all")
+                        }
+                    } else {
+                        Box {
+                            IconButton(onClick = { showFilterMenu = true }) {
+                                Icon(
+                                    Icons.Filled.FilterList,
+                                    contentDescription = "Filter episodes",
+                                    tint = if (filter == EpisodeFilter.ALL.mode)
+                                        MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showFilterMenu,
+                                onDismissRequest = { showFilterMenu = false }
+                            ) {
+                                for (f in EpisodeFilter.entries) {
+                                    DropdownMenuItem(
+                                        text = { Text(f.label) },
+                                        trailingIcon = {
+                                            if (filter == f.mode) {
+                                                Icon(Icons.Filled.Check, contentDescription = null)
+                                            }
+                                        },
+                                        onClick = {
+                                            filter = f.mode
+                                            app.settings.setEpisodeFilter(slug, f.mode)
+                                            showFilterMenu = false
+                                        }
+                                    )
+                                }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Content filter…") },
+                                    onClick = {
+                                        showFilterMenu = false
+                                        showContentFilter = true
+                                    }
+                                )
+                            }
+                        }
+                        IconButton(onClick = { showGain = !showGain }) {
+                            Text("dB", style = MaterialTheme.typography.labelLarge)
+                        }
+                        IconButton(onClick = { showUnsubscribe = true }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Unsubscribe")
+                        }
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        // Pull-to-refresh on this podcast only: fetch its feed, swap the
+        // snapshot in place. Same M3 indicator as the home screen; the
+        // episode list's nested scroll defers the drag to the indicator
+        // only at the top of the list.
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                val s = sub ?: return@PullToRefreshBox
+                scope.launch {
+                    refreshing = true
+                    snapshot = app.refreshSubscription(s)
+                    refreshing = false
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                // AntennaPod-style header: cover art beside the feed name.
+                if (sub != null) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PodcastArtwork(
+                            coverUrl = snapshot?.coverUrl,
+                            title = sub.title,
+                            contentDescription = null,
+                            cornerRadius = 10.dp,
+                            modifier = Modifier.size(84.dp)
+                        )
+                        Column(Modifier.padding(horizontal = 14.dp)) {
+                            Text(sub.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis)
+                            if (sub.source == "yt") {
+                                Text("video channel",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                if (sub != null && showGain) {
+                    GainPanel(
+                        sub = sub,
+                        defaultGainDb = defaultGain,
+                        onGain = { gain ->
+                            app.updateSubscription(sub.copy(gainDb = gain, updatedAt = nowIso()))
+                        }
+                    )
+                }
+                if (sub != null && sub.autoDownload) {
+                    Text(
+                        "Auto-download on",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
+                if (allEpisodes.isEmpty() && !refreshing) {
+                    Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("No episodes yet",
+                            style = MaterialTheme.typography.titleMedium)
+                        TextButton(onClick = {
+                            scope.launch {
+                                refreshing = true
+                                app.refreshAll()
+                                snapshot = app.feeds.get(slug)
+                                refreshing = false
+                            }
+                        }) { Text("Refresh") }
+                    }
+                } else if (episodes.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            "No ${filter.lowercase()} episodes",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                } else {
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        items(episodes, key = { it.guid }) { ep ->
+                            EpisodeRow(
+                                sub = sub,
+                                episode = ep,
+                                state = states["$slug\t${ep.guid}"],
+                                record = downloads["$slug\t${ep.guid}"],
+                                selecting = selection.isNotEmpty(),
+                                selected = ep.guid in selection,
+                                onToggleSelect = {
+                                    selection = if (ep.guid in selection) selection - ep.guid else selection + ep.guid
+                                },
+                                // Row tap opens the notes/chapters sheet; the
+                                // play icon on the title line is what plays.
+                                onOpen = { showEpisode = ep },
+                                onPlay = {
+                                    if (app.downloadManager.fileFor(sub!!, ep) == null) {
+                                        app.downloadManager.enqueue(sub, ep)
+                                    }
+                                    app.player.play(sub!!, ep)
+                                    onOpenPlayer()
+                                },
+                                onDownload = {
+                                    if (sub != null) app.downloadManager.enqueue(sub, ep)
+                                },
+                                onDelete = {
+                                    if (sub != null) app.downloadManager.delete(sub, ep)
+                                },
+                                onQueueNext = { queueEpisode(ep, next = true) },
+                                onQueueLast = { queueEpisode(ep, next = false) },
+                                onTogglePlayed = {
+                                    sub?.let { s ->
+                                        setOneFinished(
+                                            s, ep,
+                                            states["$slug\t${ep.guid}"]?.finished != true
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val sheetEpisode = showEpisode
+    if (sheetEpisode != null && sub != null) {
+        EpisodeSheet(
+            sub = sub,
+            snapshot = snapshot,
+            episode = sheetEpisode,
+            onDismiss = { showEpisode = null },
+            onPlay = { startMs ->
+                val s = sub
+                val ep = sheetEpisode
+                showEpisode = null
+                if (app.downloadManager.fileFor(s, ep) == null) {
+                    app.downloadManager.enqueue(s, ep)
+                }
+                app.player.play(s, ep, startMs)
+                onOpenPlayer()
+            },
+            onQueue = {
+                queueEpisode(sheetEpisode, next = false)
+                showEpisode = null
+            },
+            onTogglePlayed = {
+                setOneFinished(
+                    sub, sheetEpisode,
+                    states["$slug\t${sheetEpisode.guid}"]?.finished != true
+                )
+            }
+        )
+    }
+
+    if (showContentFilter && sub != null) {
+        ContentFilterDialog(
+            sub = sub,
+            onSave = { next ->
+                app.updateSubscription(next)
+                showContentFilter = false
+            },
+            onDismiss = { showContentFilter = false }
+        )
+    }
+
+    if (showUnsubscribe && sub != null) {
+        AlertDialog(
+            onDismissRequest = { showUnsubscribe = false },
+            title = { Text("Unsubscribe?") },
+            text = { Text("Removes ${sub.title} from all synced devices. Downloaded files are deleted here only.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    app.downloadManager.removeFolder(sub.slug)
+                    app.unsubscribe(sub.slug)
+                    showUnsubscribe = false
+                    onBack()
+                }) { Text("Unsubscribe") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnsubscribe = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+fun GainPanel(
+    sub: Subscription,
+    defaultGainDb: Float,
+    onGain: (Float?) -> Unit
+) {
+    val effective = effectiveGainDb(sub, defaultGainDb)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (sub.gainDb != null)
+                    "Preamp: ${"%.0f".format(sub.gainDb)} dB"
+                else "Preamp: ${"%.0f".format(effective)} dB (default)",
+                style = MaterialTheme.typography.labelLarge
+            )
+            Spacer(Modifier.weight(1f))
+            if (sub.gainDb != null) {
+                TextButton(onClick = { onGain(null) }) { Text("Use default") }
+            }
+        }
+        var value by remember(sub.slug, sub.gainDb) {
+            mutableStateOf(if (sub.gainDb != null) sub.gainDb else defaultGainDb)
+        }
+        Slider(
+            value = value,
+            onValueChange = { value = it },
+            onValueChangeFinished = { onGain(value) },
+            valueRange = -25f..25f
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun EpisodeRow(
+    sub: Subscription?,
+    episode: Episode,
+    state: com.connor.podcasts.data.EpisodeState?,
+    record: com.connor.podcasts.data.DownloadRecord?,
+    selecting: Boolean,
+    selected: Boolean,
+    onToggleSelect: () -> Unit,
+    onOpen: () -> Unit,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit,
+    onQueueNext: () -> Unit,
+    onQueueLast: () -> Unit,
+    onTogglePlayed: () -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                else Color.Transparent
+            )
+            .combinedClickable(
+                onClick = { if (selecting) onToggleSelect() else onOpen() },
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onToggleSelect()
+                }
+            )
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // In selection mode a check circle replaces AntennaPod's leading
+            // unplayed dot.
+            Box(Modifier.width(24.dp)) {
+                when {
+                    selecting -> Box(
+                        Modifier
+                            .align(Alignment.Center)
+                            .size(22.dp)
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                CircleShape
+                            )
+                            .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    state == null || !state.finished -> Box(
+                        Modifier
+                            .align(Alignment.Center)
+                            .size(8.dp)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape)
+                    )
+                }
+            }
+            Text(
+                episode.title,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            // Play lives on the title line's far right; the row body opens
+            // the episode sheet instead of playing.
+            if (!selecting) {
+                IconButton(onClick = onPlay) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
+                }
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 12.dp)
+        ) {
+            val meta = listOfNotNull(
+                formatDateMs(parseDateMs(episode.pubDate)),
+                formatSec(episode.durationSec)
+            ).joinToString(" · ")
+            Text(
+                meta,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            if (state != null && state.durationMs > 0 && !state.finished) {
+                LinearProgressIndicator(
+                    progress = { (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .width(64.dp)
+                        .padding(horizontal = 8.dp)
+                )
+            }
+            when {
+                record?.state == DownloadState.DONE ->
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Filled.DownloadDone, contentDescription = "Downloaded (tap to delete)")
+                    }
+                record?.state == DownloadState.FAILED ->
+                    IconButton(onClick = onDownload) {
+                        Icon(Icons.Filled.ErrorOutline, contentDescription = "Download failed (tap to retry)",
+                            tint = MaterialTheme.colorScheme.error)
+                    }
+                record?.state == DownloadState.RUNNING || record?.state == DownloadState.QUEUED -> {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    if (record.totalBytes > 0) {
+                        Text("${(record.bytes * 100 / record.totalBytes)}%",
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                else ->
+                    IconButton(onClick = onDownload) {
+                        Icon(Icons.Filled.Download, contentDescription = "Download")
+                    }
+            }
+            // Row menu: queue placement + the same download/played actions.
+            // Hidden while selecting so it doesn't read as a selection
+            // action; the selection sheet owns bulk operations.
+            if (!selecting) {
+                var menuOpen by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Play next") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.PlaylistPlay,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            onClick = { menuOpen = false; onQueueNext() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Play last") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.PlaylistAdd,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            onClick = { menuOpen = false; onQueueLast() }
+                        )
+                        HorizontalDivider()
+                        if (record?.state == DownloadState.DONE) {
+                            DropdownMenuItem(
+                                text = { Text("Delete download") },
+                                leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                                onClick = { menuOpen = false; onDelete() }
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("Download") },
+                                leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                                onClick = { menuOpen = false; onDownload() }
+                            )
+                        }
+                        if (state?.finished == true) {
+                            DropdownMenuItem(
+                                text = { Text("Mark unplayed") },
+                                leadingIcon = {
+                                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null)
+                                },
+                                onClick = { menuOpen = false; onTogglePlayed() }
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("Mark played") },
+                                leadingIcon = { Icon(Icons.Filled.DoneAll, contentDescription = null) },
+                                onClick = { menuOpen = false; onTogglePlayed() }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Mock 2: rounded bottom sheet with a labeled action grid. Non-modal: the
+ *  list above stays interactive so rows can be toggled while it is open. */
+@Composable
+private fun SelectionSheet(
+    count: Int,
+    canDeleteDownloads: Boolean,
+    onMarkPlayed: () -> Unit,
+    onMarkUnplayed: () -> Unit,
+    onDownload: () -> Unit,
+    onDeleteDownloads: () -> Unit,
+    onSelectAll: () -> Unit,
+    onInvert: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shadowElevation = 8.dp
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .padding(top = 10.dp, bottom = 16.dp)
+        ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(width = 32.dp, height = 4.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
+                )
+            }
+            Text(
+                "$count selected",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp)
+            )
+            Row {
+                SelectionTile("Mark played", Icons.Filled.Check, true, onMarkPlayed, Modifier.weight(1f))
+                SelectionTile("Mark unplayed", Icons.AutoMirrored.Filled.Undo, true, onMarkUnplayed, Modifier.weight(1f))
+                SelectionTile("Download", Icons.Filled.Download, true, onDownload, Modifier.weight(1f))
+            }
+            Row {
+                SelectionTile("Delete downloads", Icons.Filled.Delete, canDeleteDownloads, onDeleteDownloads, Modifier.weight(1f))
+                SelectionTile("Invert", Icons.Filled.SwapHoriz, true, onInvert, Modifier.weight(1f))
+                SelectionTile("Select all", Icons.Filled.DoneAll, true, onSelectAll, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionTile(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tint = if (enabled) MaterialTheme.colorScheme.onSurface
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+    Column(
+        modifier
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (enabled) MaterialTheme.colorScheme.primary else tint,
+            modifier = Modifier.size(24.dp)
+        )
+        Spacer(Modifier.height(7.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** Per-podcast episode content filter, stored on the subscription (syncs via
+ *  CouchDB like autoDownload/gainDb): hide or show-only episodes whose title
+ *  or show notes contain a case-insensitive substring. Blank text = off. */
+@Composable
+private fun ContentFilterDialog(
+    sub: Subscription,
+    onSave: (Subscription) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember { mutableStateOf(sub.filterText) }
+    var mode by remember { mutableStateOf(sub.filterMode) }
+    var field by remember { mutableStateOf(sub.filterField) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Episode filter") },
+        text = {
+            Column {
+                Text(
+                    "Matching",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                FilterPills(
+                    labels = listOf("Title", "Show notes", "Either"),
+                    values = listOf("title", "notes", "either"),
+                    selected = field,
+                    onSelect = { field = it }
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("e.g. Sample Host") },
+                    label = { Text("Search text (blank = off)") }
+                )
+                Spacer(Modifier.height(10.dp))
+                FilterPills(
+                    labels = listOf("Show only matches", "Hide matches"),
+                    values = listOf("show", "hide"),
+                    selected = mode,
+                    onSelect = { mode = it }
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Applies to this podcast's list, the New inbox, and " +
+                        "auto-download. Episodes stay cached; blanking the " +
+                        "text brings them back.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(
+                    sub.copy(
+                        filterText = text.trim(),
+                        filterMode = mode,
+                        filterField = field
+                    )
+                )
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+/** Segmented pill row (same selection language as EpisodeSheet's tabs). */
+@Composable
+private fun FilterPills(
+    labels: List<String>,
+    values: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        labels.forEachIndexed { i, label ->
+            val sel = values[i] == selected
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (sel) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(
+                        if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        else Color.Transparent
+                    )
+                    .clickable { onSelect(values[i]) }
+                    .padding(vertical = 8.dp)
+            )
+        }
+    }
+}
