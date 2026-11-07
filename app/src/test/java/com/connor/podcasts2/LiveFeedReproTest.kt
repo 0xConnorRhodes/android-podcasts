@@ -4,9 +4,14 @@ import com.connor.podcasts2.data.RssParser
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
 
 /** THROWAWAY debug repro: fetch the real example feed and parse it. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class LiveFeedReproTest {
 
     @Test
