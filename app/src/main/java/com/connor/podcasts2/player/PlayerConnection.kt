@@ -170,6 +170,15 @@ class PlayerConnection(
         if (c.isPlaying) c.pause() else c.play()
     }
 
+    /** Direct play/pause, for the clip preview restore path. */
+    fun play() {
+        _controller.value?.play()
+    }
+
+    fun pause() {
+        _controller.value?.pause()
+    }
+
     /** Advance to the queue head (the same move the end-of-episode
      *  auto-advance makes, minus the finished mark). With an empty queue
      *  playback stops — the queue is the only episode sequence.

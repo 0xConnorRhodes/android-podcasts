@@ -41,6 +41,11 @@ class SettingsStore(context: Context) {
     private val _gridShowTitles = MutableStateFlow(prefs.getBoolean(KEY_GRID_TITLES, true))
     val gridShowTitles: StateFlow<Boolean> = _gridShowTitles
 
+    /** Last folder a clip was saved to (SAF tree uri), preselected in the
+     *  save-clip dialog. */
+    private val _clipFolderUri = MutableStateFlow(prefs.getString(KEY_CLIP_FOLDER, null))
+    val clipFolderUri: StateFlow<String?> = _clipFolderUri
+
     fun setDeviceName(name: String) {
         _deviceName.value = name.trim().ifEmpty { defaultDeviceName() }
         prefs.edit { putString(KEY_DEVICE, _deviceName.value) }
@@ -83,6 +88,11 @@ class SettingsStore(context: Context) {
         prefs.edit { putBoolean(KEY_GRID_TITLES, show) }
     }
 
+    fun setClipFolderUri(uri: String) {
+        _clipFolderUri.value = uri
+        prefs.edit { putString(KEY_CLIP_FOLDER, uri) }
+    }
+
     companion object {
         private const val KEY_DEVICE = "deviceName"
         private const val KEY_GAIN = "defaultGainDb"
@@ -90,6 +100,7 @@ class SettingsStore(context: Context) {
         private const val KEY_SKIP_SILENCE = "skipSilence"
         private const val KEY_GRID_VIEW = "gridView"
         private const val KEY_GRID_TITLES = "gridShowTitles"
+        private const val KEY_CLIP_FOLDER = "clipFolderUri"
         private const val KEY_GAIN_MIGRATED = "gainMigratedTrueDb"
 
         fun defaultDeviceName(): String = android.os.Build.MODEL ?: "android"

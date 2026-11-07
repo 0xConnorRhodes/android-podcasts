@@ -51,6 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
@@ -74,11 +75,14 @@ import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -105,6 +109,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.connor.podcasts2.App
 import com.connor.podcasts2.R
+import com.connor.podcasts2.clip.ClipSession
+import com.connor.podcasts2.clip.ClipViewEffect
+import com.connor.podcasts2.clip.defaultClipFileName
 import com.connor.podcasts2.data.Chapter
 import com.connor.podcasts2.data.chapterBackTarget
 import com.connor.podcasts2.data.chapterForwardTarget
@@ -156,6 +163,28 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
     val onSpeedChange: (Float) -> Unit = {
         speed = it
         app.player.setSpeed(it)
+    }
+
+    // Clip cutting. The session owns selection, preview and export state and
+    // outlives recomposition; leaving the screen disposes it, which stops and
+    // restores any in-flight preview.
+    val clip = remember { ClipSession(app) }
+    val clipState by clip.clipState.collectAsState()
+    val clipSnackbar = remember { SnackbarHostState() }
+    var showSaveClip by rememberSaveable { mutableStateOf(false) }
+    val clipFolderUri by app.settings.clipFolderUri.collectAsState()
+    LaunchedEffect(clip) {
+        clip.viewEffects.collect { effect ->
+            when (effect) {
+                is ClipViewEffect.Saved -> clipSnackbar.showSnackbar("Clip saved")
+                is ClipViewEffect.SaveFailed -> clipSnackbar.showSnackbar(
+                    effect.reason?.let { "Could not save clip ($it)" } ?: "Could not save clip"
+                )
+            }
+        }
+    }
+    DisposableEffect(clip) {
+        onDispose { clip.dispose() }
     }
 
     val now = np
@@ -234,7 +263,8 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     }
                 )
             },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(clipSnackbar) }
     ) { padding ->
         HorizontalPager(
             state = pagerState,
@@ -254,6 +284,15 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                 contentDescription = "Collapse", modifier = Modifier.size(32.dp))
                         }
                         Spacer(Modifier.weight(1f))
+                        // Clip button, top right like the audiobook player's
+                        // app-bar scissors; hidden while the clip panel is open
+                        // (the panel's × closes it).
+                        if (now != null && clipState == null) {
+                            IconButton(onClick = { clip.open() }) {
+                                Icon(Icons.Filled.ContentCut,
+                                    contentDescription = "Clip")
+                            }
+                        }
                     }
                     Column(
                         Modifier
@@ -568,6 +607,27 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     )
                 }
                 Spacer(Modifier.height(16.dp))
+
+                // Clip panel: an in-column card like the audiobook player's
+                // clip sheet, taking height from the weighted cover pane so
+                // the controls below never move. Playback controls above stay
+                // usable — the selection follows the playhead via the
+                // session's position subscription.
+                clipState?.let { state ->
+                    ClipSheet(
+                        viewState = state,
+                        now = now,
+                        onSetStartFromCurrent = clip::setStartFromCurrentPosition,
+                        onSetEndFromCurrent = clip::setEndFromCurrentPosition,
+                        onAdjustStart = clip::adjustStart,
+                        onAdjustEnd = clip::adjustEnd,
+                        onPreview = clip::preview,
+                        onStopPreview = clip::stopPreview,
+                        onPreviewSpeedSelected = clip::setPreviewSpeed,
+                        onSave = { showSaveClip = true },
+                        onClose = { clip.close() }
+                    )
+                }
                     }   // inner 24dp column
                 }       // player page column
             }           // when (page)
@@ -588,6 +648,31 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 showChapters = false
             }
         )
+    }
+
+    // Save-clip dialog: file name + output folder (last-used preselected).
+    if (showSaveClip && now != null) {
+        clipState?.let { state ->
+            SaveClipDialog(
+                defaultFileName = defaultClipFileName(now.title, state.startMs, state.endMs),
+                lastFolder = clipFolderUri?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() },
+                onSave = { folderUri, fileName ->
+                    showSaveClip = false
+                    clip.saveClip(folderUri, fileName)
+                },
+                onPickFolder = { uri ->
+                    runCatching {
+                        app.contentResolver.takePersistableUriPermission(
+                            uri,
+                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                        app.settings.setClipFolderUri(uri.toString())
+                    }
+                },
+                onDismiss = { showSaveClip = false }
+            )
+        }
     }
 }
 
