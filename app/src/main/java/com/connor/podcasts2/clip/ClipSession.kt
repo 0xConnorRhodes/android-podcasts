@@ -230,7 +230,7 @@ class ClipSession(
         val sub = app.subs.bySlug(state.slug)
         val episode = app.feeds.get(state.slug)?.episodes?.firstOrNull { it.guid == state.guid }
         if (sub == null || episode == null) {
-            scope.launch { viewEffects.tryEmit(ClipViewEffect.SaveFailed(null)) }
+            scope.launch { _viewEffects.tryEmit(ClipViewEffect.SaveFailed(null)) }
             return
         }
         val sourceUri = app.downloadManager.fileFor(sub, episode)?.let { Uri.fromFile(it) }
@@ -274,7 +274,7 @@ class ClipSession(
                 ClipViewEffect.SaveFailed(exportErrorReason(e))
             }
             _clipState.value = _clipState.value?.copy(saving = false)
-            viewEffects.tryEmit(effect)
+            _viewEffects.tryEmit(effect)
         }
     }
 
