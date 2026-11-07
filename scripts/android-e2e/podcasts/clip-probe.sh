@@ -53,7 +53,9 @@ e2e_tap_text "Subscribe"
 e2e_wait_text "E2E Show" 30
 e2e_tap_text "E2E Show"
 e2e_wait_text "E2E Episode One" 30
-e2e_tap_text "E2E Episode One"
+# Row tap opens the episode sheet; playback goes through the row's Play icon
+# (same as home.sh since d6eb1146f).
+e2e_tap_text "Play"
 e2e_wait_text "Collapse" 30
 sleep 2
 e2e_screenshot 01-player
