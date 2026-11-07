@@ -88,6 +88,8 @@ sleep 1
 e2e_screenshot 03-player-unfolded
 e2e_tap_text "Clip"
 sleep 1
+adb_e logcat -d -b crash > "$E2E_OUT/crash.log" 2>&1 || true
+adb_e shell "logcat -d -s AndroidRuntime:E" > "$E2E_OUT/runtime.log" 2>&1 || true
 e2e_assert_text "Use current position"
 e2e_screenshot 04-clip-unfolded
 e2e_dump > "$E2E_OUT/clip-dump-unfolded.xml"
