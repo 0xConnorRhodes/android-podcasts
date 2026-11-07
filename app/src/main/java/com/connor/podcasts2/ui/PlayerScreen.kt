@@ -363,43 +363,6 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     }
 
                     val controls: @Composable ColumnScope.() -> Unit = {
-                        if (now != null) {
-                Text(
-                    now.podcast +
-                        episode?.pubDate?.let { parseDateMs(it) }?.let { "  \u2022  ${formatDateMs(it)}" }.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                // Episode title with the current-chapter chip to its right;
-                // the chip IS the chapters button (tap = picker sheet).
-                // Centered as one block; the title's width cap keeps the pair
-                // from pushing itself off-screen (title ellipsizes first, then
-                // the chip uses whatever width is left up to the screen edge).
-                val chapterIdx = findChapterIndex(chapters, position)
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        now.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 190.dp)
-                    )
-                    if (chapterIdx >= 0) {
-                        Spacer(Modifier.width(10.dp))
-                        ChapterChip(
-                            chapter = chapters[chapterIdx],
-                            onClick = { showChapters = true }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
             if (now != null) {
                 Text(
                     now.podcast +
