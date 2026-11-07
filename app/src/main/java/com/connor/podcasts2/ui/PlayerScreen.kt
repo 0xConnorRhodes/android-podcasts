@@ -676,7 +676,6 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             }           // when (page)
         }               // HorizontalPager content lambda
     }                   // Scaffold content lambda
-}                       // PlayerScreen
 
     // Chapter picker sheet (design 1: bottom sheet list). Only reachable
     // through the chapter chip, so only episodes with chapters open it.
