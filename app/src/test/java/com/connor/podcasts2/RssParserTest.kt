@@ -87,6 +87,26 @@ class RssParserTest {
     }
 
     @Test
+    fun httpCoverUrlUpgradedToHttps() {
+        // Relay FM-style feeds advertise http:// artwork; the app is
+        // https-only, so the parser upgrades the scheme.
+        val feed = """
+            <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+            <channel><title>Relay-ish</title>
+            <itunes:image href="http://files.relay.fm/uploads/broadcast/image/19/cover.png"/>
+            <item>
+              <title>E</title>
+              <guid>e1</guid>
+              <enclosure url="https://example.com/e.mp3"/>
+            </item>
+            </channel>
+            </rss>
+        """.trimIndent()
+        val snapshot = RssParser.parse(feed.reader())
+        assertEquals("https://files.relay.fm/uploads/broadcast/image/19/cover.png", snapshot.coverUrl)
+    }
+
+    @Test
     fun emptyFeedGivesEmptySnapshot() {
         val snapshot = RssParser.parse("<rss><channel></channel></rss>".reader())
         assertEquals("", snapshot.title)
