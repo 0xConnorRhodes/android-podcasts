@@ -579,7 +579,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                             modifier = Modifier.size(32.dp))
                     }
                 }
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(12.dp))
 
                 // Skip silence, the app's one extra playback toggle.
                 Row(
@@ -592,7 +592,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                         onCheckedChange = { app.settings.setSkipSilence(it) }
                     )
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(8.dp))
 
                 // Clip panel: an in-column card like the audiobook player's
                 // clip sheet, taking height from the weighted cover pane so
