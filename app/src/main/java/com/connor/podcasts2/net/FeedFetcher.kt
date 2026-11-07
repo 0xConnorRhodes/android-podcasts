@@ -3,6 +3,7 @@ package com.connor.podcasts2.net
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.util.Log
 import com.connor.podcasts2.BuildConfig
 import com.connor.podcasts2.data.Episode
 import com.connor.podcasts2.data.FeedSnapshot
@@ -51,20 +52,36 @@ class FeedFetcher(
     private val net = network
 
     /** Fetch + parse a feed. Returns null on any failure (offline, HTTP
-     *  error, bad XML) — callers keep the cached snapshot. */
+     *  error, bad XML) — callers keep the cached snapshot. Failures are
+     *  logged: a silent null here made add-feed failures undebuggable
+     *  (example extras could never be added, 2026-11). */
     suspend fun fetch(feedUrl: String): FeedSnapshot? = withContext(Dispatchers.IO) {
-        if (!net.online.value) return@withContext null
+        if (!net.online.value) {
+            Log.w(TAG, "fetch $feedUrl: offline")
+            return@withContext null
+        }
         try {
             val builder = Request.Builder().url(feedUrl).get()
             if (isApiUrl(feedUrl)) builder.header("x-api-key", BuildConfig.SERVER_API_KEY)
             client.newCall(builder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string() ?: return@use null
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "fetch $feedUrl: HTTP ${resp.code}")
+                    return@use null
+                }
+                val body = resp.body?.string()
+                if (body == null) {
+                    Log.w(TAG, "fetch $feedUrl: null body")
+                    return@use null
+                }
                 val snapshot = RssParser.parse(body.reader())
                 // keep the subscription's title stable across title-less fetches
-                if (snapshot.title.isBlank()) null else snapshot
+                if (snapshot.title.isBlank()) {
+                    Log.w(TAG, "fetch $feedUrl: blank title (${snapshot.episodes.size} eps, ${body.length} chars)")
+                    null
+                } else snapshot
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "fetch $feedUrl failed", e)
             null
         }
     }
@@ -129,6 +146,8 @@ class FeedFetcher(
     }
 
     companion object {
+        private const val TAG = "FeedFetcher"
+
         fun isApiUrl(url: String): Boolean = url.startsWith(BuildConfig.SERVER_API_BASE)
 
         /** Podcast id from an Apple Podcasts URL: path style
