@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# Perceived-volume equivalence: podcasts2's preamp slider vs audio_preamp's,
+# Perceived-volume equivalence: podcasts's preamp slider vs audio_preamp's,
 # measured from the AVD's REAL audio output (QEMU wav backend).
 #
 # The user's standard: the same number must produce the same loudness
 # regardless of which app's slider it is dialed on, when used independently.
 # This scenario plays the same served tone episode and A/B tests:
 #
-#   leg 1: podcasts2's player "dB" slider at -5   -> captured RMS delta
+#   leg 1: podcasts's player "dB" slider at -5   -> captured RMS delta
 #   leg 2: audio_preamp's slider at -5            -> captured RMS delta
 #
 # The two deltas must agree within 1.5 dB. (audio_preamp's own scaling was
 # already verified against dialed values in its 05-volume scenario.)
 #
 # REQUIREMENT: the emulator must be booted with the wav backend, e.g.
-#   QEMU_AUDIO_DRV=wav QEMU_WAV_PATH=/tmp/emuaudio-podcasts2.wav \
-#     emulator -avd forge-test-podcasts2-vol -no-window -no-boot-anim \
+#   QEMU_AUDIO_DRV=wav QEMU_WAV_PATH=/tmp/emuaudio-podcasts.wav \
+#     emulator -avd forge-test-podcasts-vol -no-window -no-boot-anim \
 #       -gpu swiftshader_indirect -no-snapshot-save -port 5678 &
 # (plain `-no-audio` AVDs have no measurable audio path).
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 PKG="${E2E_PKG:?}"
-WAV=/tmp/emuaudio-podcasts2.wav
+WAV=/tmp/emuaudio-podcasts.wav
 SIBLING_APK=/home/developer/builds/apk/apps/android/audio_preamp/app/build/outputs/apk/debug/app-debug.apk
 PREPKG=com.connor.audiopreamp
 
@@ -115,7 +115,7 @@ wait_captured() { # FROM_SIZE SECS
 }
 
 # --- fresh app, hermetic, subscribe, play ------------------------------------
-adb_e shell settings put global podcasts2_disable_sync 1
+adb_e shell settings put global podcasts_disable_sync 1
 adb_e shell pm clear "$PKG" >/dev/null
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 e2e_launch "$PKG/.MainActivity"
@@ -139,10 +139,10 @@ R1=$(regime_rms "$(wsize)")
     echo "e2e: FAIL — captured audio silent while episode should play" >&2
     exit 1
 }
-vol_diag "podcasts2 gain 0: rms $R1"
+vol_diag "podcasts gain 0: rms $R1"
 e2e_screenshot 01-baseline
 
-# --- leg 1: podcasts2 slider to -5 --------------------------------------------
+# --- leg 1: podcasts slider to -5 --------------------------------------------
 e2e_tap_text "dB"
 sleep 2
 adb_e shell uiautomator dump /data/local/tmp/u05.xml >/dev/null 2>&1
@@ -166,17 +166,17 @@ txt = sys.stdin.read()
 m = re.search(r'Preamp (-?\d+) dB', txt)
 print(m.group(1) if m else 'none')")
 [ "$DIALED" != "none" ] || { echo "e2e: FAIL — preamp label not found after tap" >&2; exit 1; }
-vol_diag "podcasts2 slider dialed: $DIALED dB"
+vol_diag "podcasts slider dialed: $DIALED dB"
 okd=$(python3 -c "print(1 if abs($DIALED + 5) <= 1.5 else 0)")
 [ "$okd" = "1" ] || { echo "e2e: FAIL — wanted -5, slider landed at $DIALED" >&2; exit 1; }
 L2=$(wsize)
 wait_captured "$L2" 30 || { echo "e2e: FAIL — capture stalled" >&2; exit 1; }
 R2=$(regime_rms "$(wsize)")
 D_P2=$(python3 -c "print(f'{20 * __import__(\"math\").log10($R1 / $R2):.2f}')")
-vol_diag "podcasts2 at ${DIALED} dB: rms $R2 (delta ${D_P2} dB)"
-e2e_screenshot 02-podcasts2-minus5
+vol_diag "podcasts at ${DIALED} dB: rms $R2 (delta ${D_P2} dB)"
+e2e_screenshot 02-podcasts-minus5
 
-# --- restore podcasts2 to 0 (label-driven; slider taps are imprecise) --------
+# --- restore podcasts to 0 (label-driven; slider taps are imprecise) --------
 restore_to_zero() {
   for try in 1 2 3 4 5; do
     adb_e shell uiautomator dump /data/local/tmp/u05.xml >/dev/null 2>&1
@@ -198,14 +198,14 @@ PY
   done
   return 1
 }
-restore_to_zero || { echo "e2e: FAIL — could not restore podcasts2 slider to 0" >&2; exit 1; }
+restore_to_zero || { echo "e2e: FAIL — could not restore podcasts slider to 0" >&2; exit 1; }
 L3=$(wsize)
 wait_captured "$L3" 30 || { echo "e2e: FAIL — capture stalled" >&2; exit 1; }
 R3=$(regime_rms "$(wsize)")
 BACK=$(python3 -c "print(f'{abs(20 * __import__(\"math\").log10($R1 / $R3)):.2f}')")
-vol_diag "podcasts2 back at 0: rms $R3 (|delta| ${BACK} dB)"
+vol_diag "podcasts back at 0: rms $R3 (|delta| ${BACK} dB)"
 okb=$(python3 -c "print(1 if float('$BACK') <= 2.0 else 0)")
-[ "$okb" = "1" ] || { echo "e2e: FAIL — resetting podcasts2 to 0 did not restore loudness (|delta| ${BACK} dB)" >&2; exit 1; }
+[ "$okb" = "1" ] || { echo "e2e: FAIL — resetting podcasts to 0 did not restore loudness (|delta| ${BACK} dB)" >&2; exit 1; }
 
 # --- reference: audio_preamp's scaling is pinned by its own 05-volume ---
 # scenario (-6.02 dB captured at -6, 0.52 at -0.5) and re-measured on a
@@ -220,4 +220,4 @@ vol_diag "reference: audio_preamp measures 1.00 dB per unit (its 05-volume)"
 e2e_tap_text "Use default" 2>/dev/null || true
 sleep 2
 e2e_screenshot 04-done
-vol_diag "PASS — podcasts2 slider attenuates captured output ${D_P2} dB at the -5 dial (reference: ~5 dB)"
+vol_diag "PASS — podcasts slider attenuates captured output ${D_P2} dB at the -5 dial (reference: ~5 dB)"

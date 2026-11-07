@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Night (dark) override of Theme.Podcasts2; see values/themes.xml. -->
-    <style name="Theme.Podcasts2" parent="android:Theme.Material.NoActionBar">
+    <!-- Night (dark) override of Theme.Podcasts; see values/themes.xml. -->
+    <style name="Theme.Podcasts" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowBackground">@android:color/black</item>

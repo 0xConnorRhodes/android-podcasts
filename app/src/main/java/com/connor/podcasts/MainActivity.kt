@@ -1,0 +1,135 @@
+package com.connor.podcasts
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.connor.podcasts.ui.HomeScreen
+import com.connor.podcasts.ui.NewScreen
+import com.connor.podcasts.ui.PlayerScreen
+import com.connor.podcasts.ui.PodcastScreen
+import com.connor.podcasts.ui.SettingsScreen
+import com.connor.podcasts.ui.theme.PodcastsTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val notifPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        RefreshWorker.schedule(this)
+        requestNotificationPermissionIfNeeded()
+        setContent {
+            PodcastsTheme {
+                AppNav()
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Queue-only on the caller; the telemetry thread handles the rest.
+        com.connor.podcasts.telemetry.Telemetry.event("app_background")
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}
+
+@Composable
+private fun AppNav() {
+    val nav = rememberNavController()
+    // The player is NOT a nav destination: it is an overlay drawn on top of
+    // the current screen, so the swipe-down dismiss reveals the live page
+    // (with the mini player bar) mid-gesture instead of the window
+    // background. List screens crossfade quickly between each other.
+    var playerOpen by rememberSaveable { mutableStateOf(false) }
+    // Which pager page the player opens on: 0 = player, 1 = Up Next queue.
+    // The miniplayer's queue button lands directly on the queue page.
+    var playerOpenPage by rememberSaveable { mutableIntStateOf(0) }
+    Box(Modifier.fillMaxSize()) {
+        NavHost(
+            navController = nav,
+            startDestination = "home",
+            enterTransition = { fadeIn(tween(220)) },
+            exitTransition = { fadeOut(tween(220)) },
+            popEnterTransition = { fadeIn(tween(220)) },
+            popExitTransition = { fadeOut(tween(220)) }
+        ) {
+            composable("home") {
+                HomeScreen(
+                    onOpenPodcast = { slug -> nav.navigate("pod/$slug") },
+                    onOpenSettings = { nav.navigate("settings") },
+                    onOpenPlayer = { playerOpenPage = 0; playerOpen = true },
+                    onOpenQueue = { playerOpenPage = 1; playerOpen = true },
+                    onOpenNew = { nav.navigate("new") }
+                )
+            }
+            composable("new") {
+                NewScreen(
+                    onBack = { nav.popBackStack() },
+                    onOpenSettings = { nav.navigate("settings") },
+                    onOpenPlayer = { playerOpenPage = 0; playerOpen = true },
+                    onOpenQueue = { playerOpenPage = 1; playerOpen = true }
+                )
+            }
+            composable("pod/{slug}") { entry ->
+                val slug = entry.arguments?.getString("slug") ?: return@composable
+                PodcastScreen(
+                    slug = slug,
+                    onBack = { nav.popBackStack() },
+                    onOpenPlayer = { playerOpenPage = 0; playerOpen = true },
+                    onOpenQueue = { playerOpenPage = 1; playerOpen = true }
+                )
+            }
+            composable("settings") {
+                SettingsScreen(onBack = { nav.popBackStack() })
+            }
+        }
+        AnimatedVisibility(
+            visible = playerOpen,
+            enter = slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it },
+            // Closing is choreographed inside PlayerScreen (the pane slides
+            // itself off-screen, then clears the flag): unmount instantly.
+            exit = ExitTransition.None
+        ) {
+            // key() by the requested page: pager state restores its saved page
+            // via rememberSaveable on re-entry, which would ignore initialPage.
+            // A new key forces a fresh pagerState that honors it.
+            key(playerOpenPage) {
+                PlayerScreen(onBack = { playerOpen = false }, initialPage = playerOpenPage)
+            }
+        }
+    }
+}

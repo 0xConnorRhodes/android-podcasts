@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# podcasts2: New-episodes page (inbox across all subscriptions).
+# podcasts: New-episodes page (inbox across all subscriptions).
 #
 # Verifies, on a fresh emulator:
 #   1. Home shows the inbox icon (badge count comes from the same
@@ -12,13 +12,13 @@
 #   5. Back returns to Home
 #
 # Fixture: same static-RSS-over-loopback setup as home.sh (adb reverse +
-# python http.server); hermetic via the podcasts2_disable_sync flag.
+# python http.server); hermetic via the podcasts_disable_sync flag.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 note() { echo "scenario: $*" >&2; }
 
 PKG="${E2E_PKG:?}"
-adb_e shell settings put global podcasts2_disable_sync 1
+adb_e shell settings put global podcasts_disable_sync 1
 
 # The New screen only lists episodes published within the last 7 days
 # (450f6b563), so the fixture items must carry current pubDates — the

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# podcasts2: clip sheet layout regression probe.
+# podcasts: clip sheet layout regression probe.
 #
 # Opens the player, taps the clip (scissors) button, and screenshots the
 # clip sheet both on the default emulator form factor and on a near-square
@@ -10,7 +10,7 @@
 note() { echo "scenario: $*" >&2; }
 
 PKG="${E2E_PKG:?}"
-adb_e shell settings put global podcasts2_disable_sync 1
+adb_e shell settings put global podcasts_disable_sync 1
 # Guaranteed-clean portrait start: a prior failed run may have left the
 # unfolded wm override in place.
 adb_e shell wm size reset || true

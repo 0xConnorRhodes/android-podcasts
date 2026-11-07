@@ -22,11 +22,15 @@ fun forgeSecret(property: String, extract: String): String =
 
 
 android {
-    namespace = "com.connor.podcasts2"
+    namespace = "com.connor.podcasts"
     compileSdk = 35
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
+        // applicationId predates the Podcasts 2 → Podcasts rename (2026-11).
+        // It is the app's on-device identity: changing it makes Android treat
+        // the next APK as a brand-new app and the phone would need a fresh
+        // install, losing local downloads/settings. Keep it stable.
         applicationId = "com.connor.podcasts2"
         minSdk = 26
         targetSdk = 35
