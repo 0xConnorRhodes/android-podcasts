@@ -394,7 +394,8 @@ fun AddFeedDialog(
                         }
                         val snapshot = app.fetcher.fetch(feedUrl)
                         if (snapshot == null && !isYt) {
-                            error = "Couldn't fetch that feed"
+                            val why = app.fetcher.lastFailure?.let { " ($it)" } ?: ""
+                            error = "Couldn't fetch that feed$why"
                             busy = false
                             return@launch
                         }
