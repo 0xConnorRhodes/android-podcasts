@@ -165,6 +165,32 @@ adb_e shell "input swipe $X $Y1 $X $Y2 900"
 e2e_wait_text "E2E Episode Three" 30
 e2e_screenshot 04-after-refresh
 
+# --- leg 3: unfolded (near-square foldable-inner) form factor --------------
+# Any layout-touching change gets a second pass at 2076x2152 @480dpi;
+# wm size recreates the activity, so re-find the podcast screen first.
+adb_e shell wm size 2076x2152
+adb_e shell wm density 480
+sleep 3
+e2e_wait_text "E2E Show" 30
+if ! e2e_text_on_screen "E2E Episode One"; then
+    e2e_tap_text "E2E Show"
+    e2e_wait_text "E2E Episode One" 30
+fi
+SIZE=$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
+W=${SIZE%x*}; H=${SIZE#*x}
+X=$((W / 2)); Y1=$((H * 40 / 100)); Y2=$((H * 88 / 100))
+adb_e shell "input swipe $X $Y1 $X $Y2 900"
+e2e_wait_text "Refreshing…" 15
+DONE=0
+for i in $(seq 1 30); do
+    if ! e2e_text_on_screen "Refreshing…"; then DONE=1; break; fi
+    sleep 0.5
+done
+[ "$DONE" = 1 ] || { echo "e2e: unfolded refresh never finished" >&2; exit 1; }
+e2e_screenshot 05-unfolded-after-refresh
+adb_e shell wm size reset
+adb_e shell wm density reset
+
 sleep 4   # let the screenrecord hit its time limit
 adb_e pull /sdcard/pull.mp4 "$E2E_OUT/pull-to-refresh.mp4" >/dev/null
 adb_e shell rm -f /sdcard/pull.mp4
