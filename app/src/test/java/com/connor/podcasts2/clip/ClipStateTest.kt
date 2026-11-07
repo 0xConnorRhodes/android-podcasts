@@ -72,6 +72,7 @@ class ClipStateTest {
     @Test
     fun `file name sanitizes hostile characters`() {
         assertEquals("a_b_c", sanitizeFileNamePart("a/b\\c"))
-        assertEquals("clip", sanitizeFileNamePart("///"))
+        assertEquals("___", sanitizeFileNamePart("///"))
+        assertEquals("clip", sanitizeFileNamePart(""))
     }
 }
