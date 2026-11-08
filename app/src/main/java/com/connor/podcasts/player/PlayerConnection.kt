@@ -309,7 +309,14 @@ class PlayerConnection(
             mutate(base).copy(
                 positionMs = c.currentPosition.coerceAtLeast(0),
                 durationMs = if (c.duration > 0) c.duration else base.durationMs,
-                finished = finished
+                // finished=true is written by onEnded() at STATE_ENDED. The
+                // isPlaying=false that media3 fires right after the natural
+                // end also lands here with finished=false — without the
+                // ENDED guard it clobbered the mark milliseconds after
+                // every completed episode (caught by 35-remember-last's
+                // finished leg: positionMs 3006/3000 with finished=false).
+                // Only the UI's explicit mark-unplayed may clear it.
+                finished = finished || (base.finished && c.playbackState == Player.STATE_ENDED)
             )
         }
     }
