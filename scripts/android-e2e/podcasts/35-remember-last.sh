@@ -133,9 +133,11 @@ e2e_wait_text "Play" 10               # button flips to Play ⇔ paused
 POS_OK=""
 for i in $(seq 1 20); do
     POS_JSON=$(adb_e shell run-as "$PKG" cat shared_prefs/episodes.xml 2>/dev/null || true)
-    if echo "$POS_JSON" | grep -qE 'positionMs[\\":]+[1-9][0-9]+'; then
+    # quotes are &quot;-escaped inside the prefs XML; [^0-9]+ bridges that
+    # and still fails on positionMs=0 (the digit 0 stops the span)
+    if echo "$POS_JSON" | grep -qE 'positionMs[^0-9]+[1-9][0-9]+'; then
         POS_OK=1
-        echo "$POS_JSON" | grep -oE 'positionMs[\\":]+[0-9]+' | head -1
+        echo "$POS_JSON" | grep -oE 'positionMs[^0-9]+[0-9]+' | head -1
         break
     fi
     sleep 1
