@@ -35,6 +35,10 @@ and keep playback progress in sync between the phone and Emacs.
   playback time, so nothing is ever re-encoded and you can change your
   mind anytime.
 - **Skip silence**: a chip on the player screen, on by default.
+- **Remembers what you were playing**: the last episode (and its position)
+  survives app restarts, days of inactivity, and app updates. On open the
+  app restores it paused, ready to continue; it is never cleared
+  automatically. Finished episodes don't come back on open.
 - **Progress sync**: positions, speed, and finished marks sync through
   CouchDB (`podcasts-sync`), shared with the Emacs client below.
   Works offline — local state is the truth and catches up when online.
