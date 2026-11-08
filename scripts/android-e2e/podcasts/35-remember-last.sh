@@ -137,7 +137,8 @@ for i in $(seq 1 20); do
     # and still fails on positionMs=0 (the digit 0 stops the span)
     if echo "$POS_JSON" | grep -qE 'positionMs[^0-9]+[1-9][0-9]+'; then
         POS_OK=1
-        echo "$POS_JSON" | grep -oE 'positionMs[^0-9]+[0-9]+' | head -1
+        POS_MS=$(echo "$POS_JSON" | grep -oE 'positionMs[^0-9]+[0-9]+' | head -1 | grep -oE '[0-9]+$')
+        echo "saved positionMs: $POS_MS"
         break
     fi
     sleep 1
@@ -160,13 +161,15 @@ if e2e_text_on_screen "Pause"; then
 fi
 e2e_screenshot 01-restored-after-force-stop
 
-# restored position: open the player, the time label reads 0:0X (under 10 s;
-# the only 0:0-prefixed time on the player — duration is 1:00)
+# restored position: open the player and require the exact m:ss label the
+# saved positionMs formats to (floor, same as formatMs) — proves the position
+# came back from disk, not just the episode title
 e2e_tap_text "E2E Remember Me"
 e2e_wait_text "Collapse" 10
-e2e_assert_text "0:0"
+POS_LABEL=$(python3 -c "ms=$POS_MS//1000; print(f'{ms//60}:{ms%60:02d}')")
+e2e_assert_text "$POS_LABEL"
 e2e_screenshot 02-restored-position
-note "episode restored paused at saved position after force-stop"
+note "episode restored paused at saved position ($POS_LABEL) after force-stop"
 adb_e shell input keyevent 4          # back to home
 sleep 1
 
