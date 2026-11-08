@@ -13,7 +13,12 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.connor.podcasts.App
 import com.connor.podcasts.data.Episode
+import com.connor.podcasts.data.LastPlayedStore
+import com.connor.podcasts.data.RestoreDecision
 import com.connor.podcasts.data.Subscription
+import com.connor.podcasts.data.enclosureTransportUrl
+import com.connor.podcasts.data.decideRestore
+import com.connor.podcasts.data.effectiveGainDb
 import com.connor.podcasts.sync.SyncEngine
 import com.connor.podcasts.telemetry.Telemetry
 import kotlinx.coroutines.CoroutineScope
@@ -97,6 +102,12 @@ class PlayerConnection(
                 _controller.value = c
                 publish()
                 startTicker()
+                // Fresh process (overnight kill, update, crash): the live
+                // session is empty, so bring back what was last playing —
+                // paused, at its saved position. LastPlayedStore is the
+                // persistent pointer; nothing in the live controller
+                // survives process death.
+                tryRestoreLastPlayed(c)
                 pendingPlay?.let { pair: Pair<Subscription, Episode> ->
                     pendingPlay = null
                     play(pair.first, pair.second)
@@ -114,14 +125,72 @@ class PlayerConnection(
     fun play(sub: Subscription, episode: Episode, startPositionMs: Long? = null) {
         val a = app.applicationContext as App
         a.queue.remove(sub.slug, episode.guid)
-        val file = a.downloadManager.fileFor(sub, episode)
-        val uri: Uri = file?.let { Uri.fromFile(it) }
-            ?: Uri.parse(com.connor.podcasts.data.enclosureTransportUrl(episode.enclosureUrl))
+        // The durable "what was I playing" pointer (survives process death,
+        // app updates, days of inactivity). Written on every playback start,
+        // including queue auto-advance (that goes through here too).
+        a.lastPlayed.set(sub.slug, episode.guid)
+
+        val c = _controller.value ?: run {
+            pendingPlay = sub to episode
+            connect()
+            return
+        }
         val state = a.episodes.get(sub.slug, episode.guid)
         val startMs = when {
             state == null || state.finished -> 0L
             else -> state.positionMs
         }
+        loadEpisode(c, sub, episode, startPositionMs ?: startMs, startPlayback = true)
+    }
+
+    /** Bring back the last-played episode after process death. Paused — the
+     *  user taps play to continue (Connor's call: no surprise audio on
+     *  open). Kept separate from [play]: a restore must NOT consume a queue
+     *  entry and must NOT overwrite the pointer. */
+    private fun tryRestoreLastPlayed(c: MediaController) {
+        if (c.currentMediaItem != null) return // live playback, nothing to do
+        val a = app.applicationContext as App
+        val last = a.lastPlayed.get() ?: return
+        val sub = a.subs.bySlug(last.slug)
+        val episode = a.feeds.get(last.slug)?.episodes?.firstOrNull { it.guid == last.guid }
+        val decision = decideRestore(sub, episode, a.episodes.get(last.slug, last.guid))
+        Telemetry.event(
+            "last_played_restore",
+            mapOf(
+                "result" to decision.name,
+                "ageMs" to (System.currentTimeMillis() - last.savedAtMs)
+            )
+        )
+        when (decision) {
+            RestoreDecision.RESTORE_PAUSED -> loadEpisode(
+                c, sub!!, episode!!,
+                a.episodes.get(last.slug, last.guid)?.positionMs ?: 0L,
+                startPlayback = false
+            )
+            RestoreDecision.SKIP_FINISHED -> Unit // pointer kept, nothing restored
+            RestoreDecision.UNRESTORABLE_CLEAR -> {
+                // The episode itself is gone (unsubscribed / refreshed
+                // away) — the documented legitimate clear. Every other
+                // path keeps the pointer, forever.
+                a.lastPlayed.clear()
+            }
+        }
+    }
+
+    /** Shared load path for play + restore: build the MediaItem, seek to
+     *  [startMs], prepare; play only when [startPlayback]. */
+    private fun loadEpisode(
+        c: MediaController,
+        sub: Subscription,
+        episode: Episode,
+        startMs: Long,
+        startPlayback: Boolean
+    ) {
+        val a = app.applicationContext as App
+        val file = a.downloadManager.fileFor(sub, episode)
+        val uri: Uri = file?.let { Uri.fromFile(it) }
+            ?: Uri.parse(enclosureTransportUrl(episode.enclosureUrl))
+        val state = a.episodes.get(sub.slug, episode.guid)
         currentKey = sub.slug to episode.guid
 
         val item = MediaItem.Builder()
@@ -135,19 +204,15 @@ class PlayerConnection(
             )
             .build()
 
-        val c = _controller.value ?: run {
-            pendingPlay = sub to episode
-            connect()
-            return
-        }
-        c.setMediaItem(item, startPositionMs ?: startMs)
+        c.setMediaItem(item, startMs)
         c.playbackParameters = PlaybackParameters(state?.speed ?: 1f)
         c.prepare()
-        c.play()
+        if (startPlayback) c.play()
         publish()
 
-        // Apply this subscription's preamp.
-        Preamp.set(com.connor.podcasts.data.effectiveGainDb(sub, a.settings.defaultGainDb.value))
+        // Apply this subscription's preamp (also for a paused restore —
+        // resuming goes through controller.play(), which never re-sets it).
+        Preamp.set(effectiveGainDb(sub, a.settings.defaultGainDb.value))
     }
 
     fun seekTo(ms: Long) {
