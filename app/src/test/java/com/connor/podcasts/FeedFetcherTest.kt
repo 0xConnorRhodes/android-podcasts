@@ -35,6 +35,18 @@ class FeedFetcherTest {
     }
 
     @Test
+    fun `apple id from the headlies apple podcasts url`() {
+        // Exact URL from the 2026-11-09 bug report: add-by-Apple-URL failed
+        // on the phone with a false "offline" after the lookup succeeded.
+        assertEquals(
+            "1758855019",
+            FeedFetcher.extractApplePodcastId(
+                "https://podcasts.apple.com/us/podcast/the-headlines/id1758855019"
+            )
+        )
+    }
+
+    @Test
     fun `no apple id in plain rss url`() {
         assertNull(FeedFetcher.extractApplePodcastId("https://feeds.megaphone.fm/vergecast"))
     }
