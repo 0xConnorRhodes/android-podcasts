@@ -15,6 +15,7 @@ import com.connor.podcasts.App
 import com.connor.podcasts.data.Episode
 import com.connor.podcasts.data.LastPlayedStore
 import com.connor.podcasts.data.RestoreDecision
+import com.connor.podcasts.data.SeekHistoryEntry
 import com.connor.podcasts.data.Subscription
 import com.connor.podcasts.data.enclosureTransportUrl
 import com.connor.podcasts.data.decideRestore
@@ -69,6 +70,15 @@ class PlayerConnection(
     private var pushJob: Job? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    /**
+     * Saves must not trust the controller's raw position read while the
+     * current load hasn't played yet — that read is 0/stale during the
+     * setMediaItem window and on items that never prepared, and writing it
+     * reset resume positions to the beginning (see PlaybackPositionTracker).
+     */
+    private val positionTracker = PlaybackPositionTracker()
+    private var guardedSaveLogged = false
+
     fun connect() {
         if (_controller.value != null) return
         val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
@@ -84,6 +94,7 @@ class PlayerConnection(
 
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         publish()
+                        if (isPlaying) positionTracker.onPlayed()
                         saveCurrent(finished = false)
                         if (!isPlaying) pushCurrent(finished = false)
                         // Rollup timer runs only while listening; a final
@@ -143,6 +154,38 @@ class PlayerConnection(
         loadEpisode(c, sub, episode, startPositionMs ?: startMs, startPlayback = true)
     }
 
+    // --- seek history -----------------------------------------------------
+
+    /** Previous positions of the currently-playing episode, newest first,
+     *  for the player screen's "previous positions" dropdown (same behavior
+     *  as the audiobook player's history menu). */
+    fun seekHistoryEntries(): List<SeekHistoryEntry> {
+        val key = currentKey ?: return emptyList()
+        val a = app.applicationContext as App
+        return a.seekHistory.entries(key.first, key.second)
+    }
+
+    /** Jump back to a previous position: the current position is snapshotted
+     *  FIRST (same chain semantics as the audiobook player — every jump can
+     *  itself be undone from the same menu). */
+    fun jumpToHistoryEntry(entry: SeekHistoryEntry) {
+        recordCurrentPositionForHistory()
+        seekTo(entry.positionMs, recordHistory = false)
+    }
+
+    /** Snapshot where playback is right now into the seek history, so the
+     *  seek that is about to land can be undone. Skips when nothing is
+     *  loaded or there is no meaningful position (never played). */
+    private fun recordCurrentPositionForHistory() {
+        val key = currentKey ?: return
+        val c = _controller.value ?: return
+        if (c.currentMediaItem == null) return
+        val pos = positionTracker.effectivePositionMs(c.currentPosition)
+        if (pos <= 0) return
+        val a = app.applicationContext as App
+        a.seekHistory.add(key.first, key.second, SeekHistoryEntry(pos))
+    }
+
     /** Bring back the last-played episode after process death. Paused — the
      *  user taps play to continue (Connor's call: no surprise audio on
      *  open). Kept separate from [play]: a restore must NOT consume a queue
@@ -192,6 +235,14 @@ class PlayerConnection(
             ?: Uri.parse(enclosureTransportUrl(episode.enclosureUrl))
         val state = a.episodes.get(sub.slug, episode.guid)
         currentKey = sub.slug to episode.guid
+        // From here until playback actually starts, the intended position is
+        // what persists — never the controller's transient read (0 while the
+        // item loads, stale on a failed prepare). This is the resume-position
+        // bug fix: the restore's own playbackParameters set used to fire a
+        // saveCurrent that wrote 0 over the stored position milliseconds
+        // after restoring it.
+        positionTracker.onLoad(startMs)
+        guardedSaveLogged = false
 
         val item = MediaItem.Builder()
             .setMediaId("${sub.slug}\t${episode.guid}")
@@ -215,14 +266,29 @@ class PlayerConnection(
         Preamp.set(effectiveGainDb(sub, a.settings.defaultGainDb.value))
     }
 
-    fun seekTo(ms: Long) {
-        _controller.value?.seekTo(ms.coerceAtLeast(0))
+    /**
+     * Seek the current item to [ms]. Records the pre-seek position into the
+     * seek history unless [recordHistory] is false (history jumps and the
+     * clip preview's temporary seeks must not pollute the undo list — the
+     * audiobook player records on the same boundaries: bar/chapter/notes
+     * seeks and history jumps, not ±30s skips).
+     */
+    fun seekTo(ms: Long, recordHistory: Boolean = true) {
+        if (recordHistory) recordCurrentPositionForHistory()
+        val target = ms.coerceAtLeast(0)
+        _controller.value?.seekTo(target)
+        // The target is the persisted truth immediately: the controller's
+        // counter still reads the pre-seek position until the seek lands, and
+        // paused seeks get no later save to correct it.
+        positionTracker.onSeek(target, isPlayingNow = _controller.value?.isPlaying == true)
         saveCurrent(finished = false)
     }
 
     fun skip(deltaSec: Int) {
         val c = _controller.value ?: return
-        c.seekTo((c.currentPosition + deltaSec * 1000L).coerceAtLeast(0))
+        val target = (c.currentPosition + deltaSec * 1000L).coerceAtLeast(0)
+        c.seekTo(target)
+        positionTracker.onSeek(target, isPlayingNow = c.isPlaying)
         saveCurrent(finished = false)
     }
 
@@ -305,9 +371,20 @@ class PlayerConnection(
         val key = currentKey ?: return
         val c = _controller.value ?: return
         val a = app.applicationContext as App
+        val livePos = if (c.currentMediaItem == null) null else c.currentPosition
+        if (positionTracker.isGuarded(livePos) && !guardedSaveLogged) {
+            guardedSaveLogged = true
+            Telemetry.event(
+                "position_save_guarded",
+                mapOf(
+                    "keptMs" to positionTracker.effectivePositionMs(livePos),
+                    "controllerMs" to (livePos ?: 0L)
+                )
+            )
+        }
         a.episodes.update(key.first, key.second) { base ->
             mutate(base).copy(
-                positionMs = c.currentPosition.coerceAtLeast(0),
+                positionMs = positionTracker.effectivePositionMs(livePos),
                 durationMs = if (c.duration > 0) c.duration else base.durationMs,
                 // finished=true is written by onEnded() at STATE_ENDED. The
                 // isPlaying=false that media3 fires right after the natural

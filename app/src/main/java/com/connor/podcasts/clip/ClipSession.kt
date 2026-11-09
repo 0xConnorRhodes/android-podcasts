@@ -179,7 +179,9 @@ class ClipSession(
         prePreviewKey = now.slug to now.guid
         previewArmed = false
         _clipState.value = _clipState.value?.copy(previewing = true, nowMs = state.startMs)
-        app.player.seekTo(state.startMs)
+        // recordHistory=false: preview seeks are temporary (stopPreview seeks
+        // back) and must not pollute the previous-positions list.
+        app.player.seekTo(state.startMs, recordHistory = false)
         app.player.setSpeed(state.previewSpeed)
         app.player.play()
     }
@@ -192,7 +194,7 @@ class ClipSession(
         _clipState.value = state.copy(previewing = false)
         app.player.pause()
         if (restore) {
-            prePreviewPosition?.let { app.player.seekTo(it) }
+            prePreviewPosition?.let { app.player.seekTo(it, recordHistory = false) }
             prePreviewSpeed?.let { app.player.setSpeed(it) }
         }
         prePreviewPosition = null
