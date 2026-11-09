@@ -18,8 +18,9 @@
 #      per Connor's 2026-11 choice — and the pointer is never cleared)
 #
 # Fixture: two real wavs served over loopback via `adb reverse` (streaming,
-# same as 10-queue). 60 s keeps the first episode playing through the test;
-# 3 s plays through to STATE_ENDED for the finished leg.
+# same as 10-queue). 60 s keeps the first episode playing through the test
+# (legs play ~6 s + ~8 s cumulatively); 3 s plays through to STATE_ENDED for
+# the finished leg.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 note() { echo "scenario: $*" >&2; }
@@ -186,8 +187,68 @@ if e2e_text_on_screen "Pause"; then
 fi
 e2e_screenshot 03-restored-after-update
 note "episode restored after app update (install -r)"
+e2e_tap_text "E2E Remember Me"
+e2e_wait_text "Collapse" 10
+adb_e shell input keyevent 4          # back to home
+sleep 1
 
-# --- leg 3: finished episode restores NOTHING (pointer kept, not cleared) ---
+# --- leg 3: resume position survives a kill MID-PLAYBACK (no pause) --------
+# The 2026-11-09 bug: Connor's episode reopened at 0:00 after the process
+# died while playing. The save path looked fine (5 s ticks), but the
+# RESTORE's own playbackParameters set fired a saveCurrent that read the
+# controller's not-yet-loaded position (0) and clobbered the stored one —
+# so the SECOND open resumed from 0. Regression: play, never pause,
+# force-stop (the exact overnight shape), relaunch, require the persisted
+# position (read from prefs, non-zero) to be the restored position AND to
+# survive the restore untouched.
+e2e_tap_text "E2E Remember"
+e2e_wait_text "E2E Remember Me" 15
+ROW_Y=$(e2e_node_center "E2E Remember Me" | cut -d" " -f2)
+for N in 1 2 3; do
+    PLAY_X=$(e2e_node_center_nth "Play" "$N" | cut -d" " -f1)
+    adb_e shell input tap "$PLAY_X" "$ROW_Y"
+    if e2e_wait_text "Collapse" 5; then break; fi
+    [ "$N" = 3 ] && {
+        echo "e2e: FAIL — could not start playback for the mid-play kill" >&2
+        exit 1
+    }
+done
+sleep 8                                # ≥1 five-second position-save tick
+adb_e shell am force-stop "$PKG"       # kill MID-PLAYBACK: no pause, no save
+sleep 2
+# The last tick save is what's on disk; must be non-zero.
+NO_PAUSE_MS=""
+for i in $(seq 1 20); do
+    P=$(adb_e shell run-as "$PKG" cat shared_prefs/episodes.xml 2>/dev/null \
+        | grep -oE 'positionMs[^0-9]+[0-9]+' | head -1 | grep -oE '[0-9]+$' || true)
+    if [ -n "$P" ] && [ "$P" -ge 5000 ]; then NO_PAUSE_MS=$P; break; fi
+    sleep 1
+done
+[ -n "$NO_PAUSE_MS" ] || {
+    echo "e2e: FAIL — no ≥5s position persisted after mid-playback kill" >&2
+    exit 1
+}
+e2e_launch "$PKG/.MainActivity"
+e2e_wait_text "E2E Remember Me" 30
+e2e_assert_text "Play"                 # restored paused
+e2e_tap_text "E2E Remember Me"
+e2e_wait_text "Collapse" 10
+NP_LABEL=$(python3 -c "ms=$NO_PAUSE_MS//1000; print(f'{ms//60}:{ms%60:02d}')")
+e2e_assert_text "$NP_LABEL"
+# The restore must not have clobbered it back to 0 (the bug's exact damage:
+# pos was rewritten to 0 milliseconds after the restore event).
+POST_MS=$(adb_e shell run-as "$PKG" cat shared_prefs/episodes.xml 2>/dev/null \
+    | grep -oE 'positionMs[^0-9]+[0-9]+' | head -1 | grep -oE '[0-9]+$' || true)
+[ -n "$POST_MS" ] && [ "$POST_MS" -ge 5000 ] || {
+    echo "e2e: FAIL — restore clobbered positionMs ($POST_MS); bug regression" >&2
+    exit 1
+}
+e2e_screenshot 06-restored-mid-play-kill
+note "mid-playback kill resumed at $NP_LABEL and kept positionMs=$POST_MS after restore"
+adb_e shell input keyevent 4
+sleep 1
+
+# --- leg 4: finished episode restores NOTHING (pointer kept, not cleared) ---
 e2e_tap_text "E2E Remember"
 e2e_wait_text "E2E Short One" 15
 # The restored miniplayer's play button (desc "Play") and the rows' play
