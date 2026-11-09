@@ -2,6 +2,7 @@ package com.connor.podcasts.net
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.util.Log
 import com.connor.podcasts.BuildConfig
@@ -24,8 +25,26 @@ class NetworkMonitor(context: Context) {
     private val cm = context.applicationContext
         .getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
-    private val _online = MutableStateFlow(currentlyOnline())
+    private val _online = MutableStateFlow(false)
     val online: StateFlow<Boolean> = _online
+
+    private val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { refresh() }
+        override fun onLost(network: Network) { refresh() }
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { refresh() }
+    }
+
+    init {
+        refresh()
+        // Track the default network for the whole process. The monitor used
+        // to sample connectivity exactly once, at process start: WorkManager
+        // wakes this app while the phone is in doze, one read saw an
+        // unvalidated network, and every fetch/sync in that process then
+        // failed as "offline" all day on a working Wi-Fi — the 2026-11-09
+        // add-by-Apple-URL bug (telemetry: every fetch_failed that day is
+        // reason=offline, all hosts, one long-lived session).
+        cm.registerDefaultNetworkCallback(callback)
+    }
 
     fun refresh() {
         _online.value = currentlyOnline()
@@ -36,9 +55,16 @@ class NetworkMonitor(context: Context) {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
+    /** Usable default network. Deliberately NOT NET_CAPABILITY_VALIDATED:
+     *  that flag only means Android's connectivitycheck probe succeeded,
+     *  which fails on DNS-filtered LANs while real HTTPS works fine —
+     *  treating it as offline made the app refuse fetches on a working
+     *  network. The fetch itself is the real connectivity test; on a
+     *  genuinely dead network it fails with a concrete reason instead of
+     *  a false "offline". */
     private fun currentlyOnline(): Boolean {
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 }
 
@@ -75,6 +101,10 @@ class FeedFetcher(
      *  failed on the phone for days with no way to see why, 2026-11). */
     suspend fun fetch(feedUrl: String): FeedSnapshot? = withContext(Dispatchers.IO) {
         lastFailure = null
+        // Decide on a fresh read, not the last callback's snapshot: a fetch
+        // can run before NetworkMonitor's first callback fires (process wake
+        // from doze), and a stale snapshot here fails live networks.
+        net.refresh()
         if (!net.online.value) {
             fail("offline", feedUrl)
             return@withContext null
