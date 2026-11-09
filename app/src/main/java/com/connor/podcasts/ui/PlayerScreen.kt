@@ -61,10 +61,13 @@ import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -164,6 +167,10 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
     var showPreamp by rememberSaveable { mutableStateOf(false) }
     var showChapters by rememberSaveable { mutableStateOf(false) }
     var speedExpanded by rememberSaveable { mutableStateOf(false) }
+    // Previous-positions dropdown contents; null = closed (audiobook's
+    // seekHistoryMenu pattern). Screen-local so leaving the player always
+    // closes it — an app-scoped flow would re-open the popup on return.
+    var seekHistory by remember { mutableStateOf<List<com.connor.podcasts.data.SeekHistoryEntry>?>(null) }
     val chapters by app.chapters.chapters.collectAsState()
     // Mirror of the controller speed: chevron taps and slider drags update it
     // directly so the label tracks even while paused (no playback state change
@@ -433,6 +440,45 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                 modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Shownotes")
+                        }
+                    }
+                    // Previous-positions list (the audiobook player's seek
+                    // history): history icon opens a dropdown of positions
+                    // snapshotted before each seek; tapping one jumps back so
+                    // an accidental skip can be undone. Empty episodes show a
+                    // placeholder row, same as the audiobook menu.
+                    ToolPillVisibility(visible = !speedExpanded) {
+                        Box {
+                            IconButton(onClick = {
+                                seekHistory = app.player.seekHistoryEntries()
+                            }) {
+                                Icon(
+                                    Icons.Filled.History,
+                                    contentDescription = "Previous positions"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = seekHistory != null,
+                                onDismissRequest = { seekHistory = null }
+                            ) {
+                                val items = seekHistory.orEmpty()
+                                if (items.isEmpty()) {
+                                    Text(
+                                        modifier = Modifier.padding(16.dp),
+                                        text = "No previous positions"
+                                    )
+                                } else {
+                                    items.forEach { entry ->
+                                        DropdownMenuItem(
+                                            text = { Text(formatMs(entry.positionMs)) },
+                                            onClick = {
+                                                seekHistory = null
+                                                app.player.jumpToHistoryEntry(entry)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     ToolPillVisibility(visible = speedExpanded) {
