@@ -442,45 +442,6 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                             Text("Shownotes")
                         }
                     }
-                    // Previous-positions list (the audiobook player's seek
-                    // history): history icon opens a dropdown of positions
-                    // snapshotted before each seek; tapping one jumps back so
-                    // an accidental skip can be undone. Empty episodes show a
-                    // placeholder row, same as the audiobook menu.
-                    ToolPillVisibility(visible = !speedExpanded) {
-                        Box {
-                            IconButton(onClick = {
-                                seekHistory = app.player.seekHistoryEntries()
-                            }) {
-                                Icon(
-                                    Icons.Filled.History,
-                                    contentDescription = "Previous positions"
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = seekHistory != null,
-                                onDismissRequest = { seekHistory = null }
-                            ) {
-                                val items = seekHistory.orEmpty()
-                                if (items.isEmpty()) {
-                                    Text(
-                                        modifier = Modifier.padding(16.dp),
-                                        text = "No previous positions"
-                                    )
-                                } else {
-                                    items.forEach { entry ->
-                                        DropdownMenuItem(
-                                            text = { Text(formatMs(entry.positionMs)) },
-                                            onClick = {
-                                                seekHistory = null
-                                                app.player.jumpToHistoryEntry(entry)
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
                     ToolPillVisibility(visible = speedExpanded) {
                         OutlinedIconButton(onClick = {
                             onSpeedChange((speed - SPEED_STEP).coerceAtLeast(MIN_SPEED))
@@ -676,19 +637,59 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
 
                     // AntennaPod collapses the player with a downward chevron;
                     // the collapse slides the pane down like the swipe gesture.
+                    // Top right: clip scissors, then the previous-positions clock
+                    // at the absolute edge (Connor, 2026-11-09).
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = collapse) {
                             Icon(Icons.Filled.KeyboardArrowDown,
                                 contentDescription = "Collapse", modifier = Modifier.size(32.dp))
                         }
                         Spacer(Modifier.weight(1f))
-                        // Clip button, top right like the audiobook player's
-                        // app-bar scissors; hidden while the clip panel is open
+                        // Clip button; hidden while the clip panel is open
                         // (the panel's \u00d7 closes it).
                         if (now != null && clipState == null) {
                             IconButton(onClick = { clip.open() }) {
                                 Icon(Icons.Filled.ContentCut,
                                     contentDescription = "Clip")
+                            }
+                        }
+                        // Previous-positions list (the audiobook player's seek
+                        // history): history icon opens a dropdown of positions
+                        // snapshotted before each seek; tapping one jumps back so
+                        // an accidental skip can be undone. Empty episodes show a
+                        // placeholder row, same as the audiobook menu.
+                        if (now != null) {
+                            Box {
+                                IconButton(onClick = {
+                                    seekHistory = app.player.seekHistoryEntries()
+                                }) {
+                                    Icon(
+                                        Icons.Filled.History,
+                                        contentDescription = "Previous positions"
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = seekHistory != null,
+                                    onDismissRequest = { seekHistory = null }
+                                ) {
+                                    val items = seekHistory.orEmpty()
+                                    if (items.isEmpty()) {
+                                        Text(
+                                            modifier = Modifier.padding(16.dp),
+                                            text = "No previous positions"
+                                        )
+                                    } else {
+                                        items.forEach { entry ->
+                                            DropdownMenuItem(
+                                                text = { Text(formatMs(entry.positionMs)) },
+                                                onClick = {
+                                                    seekHistory = null
+                                                    app.player.jumpToHistoryEntry(entry)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
