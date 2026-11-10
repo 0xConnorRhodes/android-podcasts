@@ -83,6 +83,7 @@ import com.connor.podcasts.data.DownloadState
 import com.connor.podcasts.data.Episode
 import com.connor.podcasts.data.QueueItem
 import com.connor.podcasts.data.Subscription
+import com.connor.podcasts.data.applyEpisodeSort
 import com.connor.podcasts.data.effectiveGainDb
 import com.connor.podcasts.data.matchesContentFilter
 import com.connor.podcasts.data.nowIso
@@ -95,6 +96,13 @@ private enum class EpisodeFilter(val mode: String, val label: String) {
     UNPLAYED("unplayed", "Unplayed"),
     PLAYED("played", "Played"),
     DOWNLOADED("downloaded", "Downloaded")
+}
+
+/** Episode list sort order, same menu as the filters. Null (never chosen
+ *  for this podcast) keeps the feed's own document order. */
+private enum class EpisodeSort(val mode: String, val label: String) {
+    NEWEST("newest", "Newest first"),
+    OLDEST("oldest", "Oldest first")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -119,6 +127,7 @@ fun PodcastScreen(
     var showContentFilter by remember(slug) { mutableStateOf(false) }
     var selection by remember(slug) { mutableStateOf<Set<String>>(emptySet()) }
     var filter by remember(slug) { mutableStateOf(app.settings.episodeFilter(slug)) }
+    var sort by remember(slug) { mutableStateOf(app.settings.episodeSort(slug)) }
     var showEpisode by remember(slug) { mutableStateOf<Episode?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -179,12 +188,24 @@ fun PodcastScreen(
     // content filter (filterText/mode/field) applies first, shrinking the
     // universe the view filter sees.
     val allEpisodes = snapshot?.episodes.orEmpty().filter { it.matchesContentFilter(sub) }
-    val episodes = when (filter) {
-        EpisodeFilter.UNPLAYED.mode -> allEpisodes.filter { states["$slug\t${it.guid}"]?.finished != true }
-        EpisodeFilter.PLAYED.mode -> allEpisodes.filter { states["$slug\t${it.guid}"]?.finished == true }
-        EpisodeFilter.DOWNLOADED.mode -> allEpisodes.filter { downloads["$slug\t${it.guid}"]?.state == DownloadState.DONE }
-        else -> allEpisodes
+    // pubDate epoch per guid, parsed once per snapshot, not per sort call:
+    // parseDateMs throws its way through two parsers per call (see the
+    // new-inbox-sort learning) and the episode list rebuilds on every
+    // recomposition while playing.
+    val pubTs = remember(snapshot) {
+        HashMap<String, Long?>().apply {
+            snapshot?.episodes?.forEach { put(it.guid, parseDateMs(it.pubDate)) }
+        }
     }
+    val episodes = applyEpisodeSort(
+        when (filter) {
+            EpisodeFilter.UNPLAYED.mode -> allEpisodes.filter { states["$slug\t${it.guid}"]?.finished != true }
+            EpisodeFilter.PLAYED.mode -> allEpisodes.filter { states["$slug\t${it.guid}"]?.finished == true }
+            EpisodeFilter.DOWNLOADED.mode -> allEpisodes.filter { downloads["$slug\t${it.guid}"]?.state == DownloadState.DONE }
+            else -> allEpisodes
+        },
+        sort
+    ) { pubTs[it] }
     val allGuids = episodes.map { it.guid }.toSet()
     BackHandler(enabled = selection.isNotEmpty()) { selection = emptySet() }
 
@@ -282,6 +303,28 @@ fun PodcastScreen(
                                         onClick = {
                                             filter = f.mode
                                             app.settings.setEpisodeFilter(slug, f.mode)
+                                            showFilterMenu = false
+                                        }
+                                    )
+                                }
+                                HorizontalDivider()
+                                Text(
+                                    "Sort order",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp)
+                                )
+                                for (s in EpisodeSort.entries) {
+                                    DropdownMenuItem(
+                                        text = { Text(s.label) },
+                                        trailingIcon = {
+                                            if (sort == s.mode) {
+                                                Icon(Icons.Filled.Check, contentDescription = null)
+                                            }
+                                        },
+                                        onClick = {
+                                            sort = s.mode
+                                            app.settings.setEpisodeSort(slug, s.mode)
                                             showFilterMenu = false
                                         }
                                     )

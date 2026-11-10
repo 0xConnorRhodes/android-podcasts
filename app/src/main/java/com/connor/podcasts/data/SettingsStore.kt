@@ -61,6 +61,16 @@ class SettingsStore(context: Context) {
         prefs.edit { putString("filter_$slug", mode) }
     }
 
+    /** Per-podcast episode list sort order ("newest"/"oldest"), from the
+     *  podcast screen's filter menu. Local-only, not synced. Null = never
+     *  chosen: the feed's own document order, the historical default. */
+    fun episodeSort(slug: String): String? =
+        prefs.getString("sort_$slug", null)?.takeIf { it == "newest" || it == "oldest" }
+
+    fun setEpisodeSort(slug: String, order: String) {
+        prefs.edit { putString("sort_$slug", order) }
+    }
+
     fun setDefaultGainDb(gain: Float) {
         _defaultGainDb.value = gain
         prefs.edit {

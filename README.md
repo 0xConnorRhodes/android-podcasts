@@ -30,6 +30,10 @@ and keep playback progress in sync between the phone and Emacs.
   Issues, Etc.). Syncs on the subscription; applies to the podcast list,
   the New inbox, and auto-download. Episodes stay cached, so blanking the
   filter brings them back with no refetch.
+- **Sort order**: per podcast, in the same filter menu ("Sort order":
+  Newest first / Oldest first). Until you pick one, episodes stay in the
+  feed's own order; the pick is remembered per podcast on this device and
+  re-sorts the list immediately.
 - **Preamp**: Settings holds a global default dB slider; the `dB` button
   on a podcast screen sets that podcast's override. Volume is adjusted at
   playback time, so nothing is ever re-encoded and you can change your
