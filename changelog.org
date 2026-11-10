@@ -1,0 +1,31 @@
+* Removed the v74 auto-resume after audio focus loss
+<2026-11-10 Tue>
+
+v74 ("resume background playback after a focus steal that isn't real
+audio") added =BackgroundPlaybackGuard= + =FocusResumeController=: after
+an audio-focus loss it waited ~1.5 s and resumed playback if nothing
+else was playing and no call was up; if another app was playing, it held
+until that audio stopped and resumed then, retrying a refused focus
+re-request up to 3 times. That was built on an unproven assumption — the
+theory was that other apps stole focus without playing anything, but the
+telemetry recorded no focus event, no player error, and no crash behind
+the background stops, so the cause was never confirmed.
+
+Worse, the workaround broke dictation: dictating in another app (voice
+input, or the dictation option in a news app) pauses podcasts as it
+should, and ~2-3 s later the guard pressed play again and talked over
+the dictation.
+
+This change removes the whole mechanism: the delayed resume, the resume
+when other audio stops, the focus re-request, and all of the guard's
+bookkeeping (=FocusResume.kt=, =BackgroundPlaybackGuard.kt= deleted;
+=PlaybackService= no longer arms anything). After a focus-loss pause,
+playback stays paused until play is pressed — media3's normal handling,
+untouched. Everything else is unchanged.
+
+The v74 telemetry is kept: =play_when_ready= (play/pause with reason),
+=playback_error=, and =playback_focus= (now =decision=paused_focus_loss=
+at the moment of a focus-loss pause, with position and other active
+players). The listener that emits it lives in =PlaybackTelemetry.kt=;
+=PlaybackTelemetryTest= asserts the new contract — a focus-loss pause is
+logged and is NOT followed by any automatic resume.
