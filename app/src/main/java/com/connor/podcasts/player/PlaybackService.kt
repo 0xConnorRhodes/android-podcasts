@@ -87,6 +87,7 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var preamp: SessionPreamp? = null
     private var appliedGain = Float.NaN
+    private var focusGuard: BackgroundPlaybackGuard? = null
     private val scope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate
     )
@@ -110,6 +111,10 @@ class PlaybackService : MediaSessionService() {
             .setSeekBackIncrementMs(30_000)
             .setSeekForwardIncrementMs(30_000)
             .build()
+        // Permanent focus loss (another app merely opening) pauses SPEECH
+        // and media3 never resumes it. The guard starts playback again when
+        // that other app isn't actually playing. See FocusResume.
+        focusGuard = BackgroundPlaybackGuard(this, player).also { it.start() }
 
         val sessionActivity = Intent(this, MainActivity::class.java)
             .apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP }
@@ -187,6 +192,8 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        focusGuard?.stop()
+        focusGuard = null
         scope.cancel()
         preamp?.release()
         preamp = null
