@@ -151,6 +151,22 @@ if e2e_text_on_screen "NOW PLAYING"; then
 fi
 note "swipe down from a queue row dismissed the sheet (nested scroll)"
 
+# --- SHORT swipes commit too (56dp threshold, M3-sheet default) -------------
+# ~110dp of travel each: well past the commit line, far short of a full-
+# screen drag. Guards the sensitivity Connor asked for (v73): the sheet
+# must not need a long deliberate drag.
+adb_e shell input swipe 540 2250 540 1950 250
+e2e_wait_text "NOW PLAYING" 10
+note "short swipe up (~110dp) opens the sheet"
+HDR_Y=$(e2e_node_center "NOW PLAYING" | cut -d" " -f2)
+adb_e shell input swipe 200 "$HDR_Y" 200 $((HDR_Y + 300)) 250
+sleep 1
+if e2e_text_on_screen "NOW PLAYING"; then
+    echo "e2e: FAIL — short swipe down (~110dp) did not dismiss the sheet" >&2
+    exit 1
+fi
+note "short swipe down (~110dp) dismisses the sheet"
+
 # --- swipe DOWN on the player (sheet closed) collapses to the list ----------
 # Screen y grows downward, so a swipe DOWN runs from a small y to a large
 # one: start mid-screen on the cover art (taps only, drags bubble), end in
