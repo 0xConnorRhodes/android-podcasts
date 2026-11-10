@@ -152,7 +152,10 @@ fi
 note "swipe down from a queue row dismissed the sheet (nested scroll)"
 
 # --- swipe DOWN on the player (sheet closed) collapses to the list ----------
-adb_e shell input swipe 540 2250 540 900 300
+# Screen y grows downward, so a swipe DOWN runs from a small y to a large
+# one: start mid-screen on the cover art (taps only, drags bubble), end in
+# the empty strip below the controls.
+adb_e shell input swipe 540 900 540 2250 300
 sleep 1
 if e2e_text_on_screen "Collapse"; then
     echo "e2e: FAIL — swipe down on the player did not collapse to the list" >&2
