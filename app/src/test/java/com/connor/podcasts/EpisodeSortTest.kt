@@ -48,7 +48,7 @@ class EpisodeSortTest {
     fun `unparsable date string counts as undated`() {
         val garbage = ep("garbage")
         val parsed = mapOf("garbage" to null as Long?)
-        assertEquals(listOf(jan, feb, mar, garbage), applyEpisodeSort(feedOrder + garbage, "newest") { parsed[it] ?: ts[it] })
+        assertEquals(listOf(mar, feb, jan, garbage), applyEpisodeSort(feedOrder + garbage, "newest") { parsed[it] ?: ts[it] })
     }
 
     @Test
