@@ -150,6 +150,21 @@ fun parseDateMs(raw: String?): Long? {
     }
 }
 
+/** Per-podcast episode list sort order. "newest" / "oldest" order by
+ *  parsed pubDate; episodes without a parsable date sink to the bottom in
+ *  either direction; ties keep feed order (stable sort). Any other value
+ *  (null = never chosen for this podcast) keeps the feed's own document
+ *  order, the historical default. Timestamps come from [ts], never parsed
+ *  here: parseDateMs is too expensive to run inside a sort or per
+ *  recomposition (see podcasts learnings,
+ *  new-inbox-sort-comparator-date-parsing.md). */
+fun applyEpisodeSort(eps: List<Episode>, order: String?, ts: (String) -> Long?): List<Episode> =
+    when (order) {
+        "oldest" -> eps.sortedBy { ts(it.guid) ?: Long.MAX_VALUE }
+        "newest" -> eps.sortedByDescending { ts(it.guid) ?: Long.MIN_VALUE }
+        else -> eps
+    }
+
 // --- JSON codecs (org.json keeps the app dependency-light) ------------------
 
 fun Subscription.toJson(): JSONObject = JSONObject().apply {
