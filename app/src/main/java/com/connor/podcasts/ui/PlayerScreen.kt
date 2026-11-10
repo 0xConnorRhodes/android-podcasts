@@ -274,15 +274,16 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             sheetOnScreen = false
         }
     }
-    val sheetCommitPx = with(LocalDensity.current) { 150.dp.toPx() }
+    val sheetCommitPx = with(LocalDensity.current) { 56.dp.toPx() }
     // Settle a finger-following sheet drag. The commit rule is relative to
     // where the drag STARTED (queueOpen is still the pre-drag state —
     // openSheet/closeSheet only run here): dismiss-dragging an open sheet
-    // down 150dp commits the dismissal, swiping a closed sheet up 150dp
-    // commits the open, and anything less springs back to where it was.
-    // (Measuring absolute shown height instead would re-open a sheet the
-    // user just dragged most of the way down — the screen is always taller
-    // than 150dp.)
+    // down commits the dismissal, swiping a closed sheet up commits the
+    // open, and anything less springs back to where it was. (Measuring
+    // absolute shown height instead would re-open a sheet the user just
+    // dragged most of the way down — the screen is always taller than the
+    // threshold.) 56dp matches M3's sheet positional default; 150dp (the
+    // player-collapse rule) needed a deliberate, uncomfortable swipe.
     val settleSheet: () -> Unit = {
         if (queueOpen) {
             if (sheetY.value * screenH >= sheetCommitPx) closeSheet() else openSheet()
