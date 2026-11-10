@@ -22,10 +22,17 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.Podcasts">
+            <!-- No android:configChanges: fold/unfold on the Pixel 9 Pro Fold
+                 must RELAUNCH the activity so the window is rebuilt on each
+                 display switch. With in-place config handling the surviving
+                 window/insets pipeline accumulated a downward offset on every
+                 fold cycle (content shifted one system-bar inset per cycle
+                 until the controls ran off the bottom into the gesture area).
+                 Playback is owned by PlaybackService and survives relaunch;
+                 UI state is rememberSaveable-backed (see AppNav). -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
