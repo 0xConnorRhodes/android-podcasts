@@ -1,28 +1,44 @@
 #!/usr/bin/env bash
-# podcasts: Up Next queue end-to-end (player pager edition).
+# podcasts: Up Next queue end-to-end (bottom-sheet edition).
 #
 # Verifies the queue against a fresh emulator:
 #   1. "Play last" from an episode row's ⋮ menu adds to the queue
 #      (Undo snackbar appears)
-#   2. the miniplayer queue button opens the FULL-SCREEN queue page —
-#      the right page of the player's horizontal pager
-#   3. swiping between the player and queue pages is DISABLED (the drag
-#      moves neither page); navigation is the queue button + back gesture
-#   4. when the playing episode ends, the queue head auto-advances
+#   2. swiping UP on the player slides the queue sheet up over it
+#      (bottom sheet; replaces the old two-page horizontal pager whose
+#      swiping was disabled — horizontal swipes must still do nothing on
+#      both surfaces)
+#   3. swiping DOWN on the sheet dismisses it back to the player — both
+#      from the header chrome (Scaffold drag) and from a queue row while
+#      the list is at its top (nested-scroll leftover)
+#   4. swiping DOWN on the player (sheet closed) collapses to the list
+#   5. the miniplayer queue button opens the player with the sheet
+#      already up; back dismisses the sheet first, then the player
+#   6. when the playing episode ends, the queue head auto-advances
 #      (queue-strict advance) and the queue then reads empty
 #
-# Fixture: two 20 s tone wavs served over the emulator's loopback via
+# Fixture: two 90 s tone wavs served over the emulator's loopback via
 # `adb reverse`; feed order puts "Queue Second" on top so the first
-# "More options" button in the dump is that row's menu. 20 s is long
-# enough that the first episode is still playing (queue non-empty)
-# through the navigation tests below, and short enough that the 45 s
-# auto-advance wait fires well within budget.
+# "More options" button in the dump is that row's menu. 90 s keeps the
+# first episode playing through every gesture section — an auto-advance
+# mid-scenario drains the queue and breaks the row assertions — while
+# the final 45 s wait still catches the end.
+#
+# Identity markers (see $home_repo/apps/android/learnings/e2e-assert-stable-page-markers-not-
+# draining-headers.md): player → "Collapse" chevron; queue sheet →
+# "NOW PLAYING" (present whether the queue is full or drained). The
+# parked sheet's nodes are invisibleToUser, so text presence cleanly
+# distinguishes the two surfaces.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 note() { echo "scenario: $*" >&2; }
 
 PKG="${E2E_PKG:?}"
 adb_e shell settings put global podcasts_disable_sync 1
+# Clean portrait start: a failed earlier run may have left the unfolded
+# wm override stuck to the AVD (silently flipping this run's portrait leg).
+adb_e shell wm size reset >/dev/null 2>&1 || true
+adb_e shell wm density reset >/dev/null 2>&1 || true
 
 FIXTURE_DIR="$(mktemp -d)"
 cat > "$FIXTURE_DIR/feed.xml" <<'XML'
@@ -34,26 +50,26 @@ cat > "$FIXTURE_DIR/feed.xml" <<'XML'
     <title>E2E Queue Second</title>
     <guid>q-2</guid>
     <itunes:duration>2</itunes:duration>
-    <enclosure url="http://127.0.0.1:8123/q-2.wav" type="audio/wav" length="1764044"/>
+    <enclosure url="http://127.0.0.1:8123/q-2.wav" type="audio/wav" length="7938044"/>
   </item>
   <item>
     <title>E2E Queue First</title>
     <guid>q-1</guid>
     <itunes:duration>2</itunes:duration>
-    <enclosure url="http://127.0.0.1:8123/q-1.wav" type="audio/wav" length="1764044"/>
+    <enclosure url="http://127.0.0.1:8123/q-1.wav" type="audio/wav" length="7938044"/>
   </item>
 </channel>
 </rss>
 XML
-# Both episodes get REAL 12 s wavs: each must play through to STATE_ENDED
-# for the auto-advance under test; a bogus file errors out instead.
+# Both episodes get REAL 90 s wavs: the auto-advance at the end needs each
+# to play through to STATE_ENDED; a bogus file errors out instead.
 python3 - "$FIXTURE_DIR/q-1.wav" "$FIXTURE_DIR/q-2.wav" <<'EOF'
 import wave, math, struct, sys
 for path, hz in (sys.argv[1], 520), (sys.argv[2], 660):
     w = wave.open(path, "w")
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
     frames = bytearray()
-    for i in range(44100 * 20):
+    for i in range(44100 * 90):
         frames += struct.pack("<h", int(9000 * math.sin(2 * math.pi * hz * i / 44100)))
     w.writeframes(bytes(frames)); w.close()
 EOF
@@ -95,71 +111,134 @@ PLAY_X=$(e2e_node_center "Play" | cut -d" " -f1)
 ROW_Y=$(e2e_node_center "E2E Queue First" | cut -d" " -f2)
 adb_e shell input tap "$PLAY_X" "$ROW_Y"
 e2e_wait_text "Collapse" 30           # full player is up, episode one playing
+e2e_screenshot 04-player
 
-# --- the miniplayer queue button opens the full-screen queue page ------------
-adb_e shell input keyevent 4          # collapse to the list; miniplayer bar shows
-sleep 1
-e2e_screenshot 03b-miniplayer-badge  # badge on the miniplayer queue button
-e2e_tap_text "Up Next queue"
+# --- swipe UP on the player slides the queue sheet up over it ---------------
+# (540, 2250) is the empty strip below the skip-silence toggle: the swipe
+# reaches the Scaffold's vertical detector with no child claiming it.
+adb_e shell input swipe 540 2250 540 700 300
 e2e_wait_text "NOW PLAYING" 10
 e2e_wait_text "UP NEXT" 10
-e2e_wait_text "E2E Queue Second" 10   # the queued row, on the queue page
-e2e_screenshot 04-queue-page
+e2e_wait_text "E2E Queue Second" 10   # the queued row, on the sheet
+e2e_screenshot 05-queue-sheet
+note "swipe up on the player slid the queue sheet up"
 
-# --- swiping between pages is DISABLED; nav is the queue button + back ------
-# y=2250 is empty space on BOTH pages: on the player it sits below the skip
-# silence toggle (the slider above consumes horizontal drags as seeks, and
-# the cover art toggles play/pause), on the queue page it's blank list area.
-# Page identity is asserted via stable markers: the player always shows the
-# "Collapse" chevron, the queue page always shows "NOW PLAYING" (stable even
-# once the queue drains mid-test — the 20 s episode may auto-advance under
-# us; "UP NEXT" disappears when it does, so it can't gate here).
-adb_e shell input keyevent 4          # queue page -> player page
-e2e_wait_text "Collapse" 10
-e2e_screenshot 05-player
+# --- swipe DOWN on the sheet chrome dismisses it back to the player ---------
+# Start on the header area (left side, clear of the Clear button): drags
+# that START on the queue list scroll the list instead.
+HDR_Y=$(e2e_node_center "NOW PLAYING" | cut -d" " -f2)
+adb_e shell input swipe 200 "$HDR_Y" 200 $((HDR_Y + 1300)) 300
+# "Collapse" is also in the dump while the sheet covers the player, so the
+# REAL dismissal check is the sheet marker going absent (the parked sheet's
+# nodes are invisibleToUser).
+e2e_assert_text "Collapse"
+if e2e_text_on_screen "NOW PLAYING"; then
+    echo "e2e: FAIL — swipe down on the sheet chrome did not dismiss it" >&2
+    exit 1
+fi
+e2e_screenshot 06-sheet-dismissed
+note "swipe down on the sheet chrome dismissed it to the player"
 
-# swipe LEFT on the player (old: jump to queue) must not move the pager
+# --- swipe DOWN from a queue ROW (list at its top) dismisses it too ---------
+adb_e shell input swipe 540 2250 540 700 300
+e2e_wait_text "NOW PLAYING" 10
+ROW_Y=$(e2e_node_center "E2E Queue Second" | cut -d" " -f2)
+adb_e shell input swipe 540 "$ROW_Y" 540 $((ROW_Y + 1300)) 300
+e2e_assert_text "Collapse"
+if e2e_text_on_screen "NOW PLAYING"; then
+    echo "e2e: FAIL — swipe down from a queue row did not dismiss the sheet" >&2
+    exit 1
+fi
+note "swipe down from a queue row dismissed the sheet (nested scroll)"
+
+# --- swipe DOWN on the player (sheet closed) collapses to the list ----------
+adb_e shell input swipe 540 2250 540 900 300
+sleep 1
+if e2e_text_on_screen "Collapse"; then
+    echo "e2e: FAIL — swipe down on the player did not collapse to the list" >&2
+    exit 1
+fi
+e2e_screenshot 07-swipe-down-to-list   # list + miniplayer bar
+note "swipe down on the player collapsed to the list"
+
+# --- the miniplayer queue button opens the player with the sheet up ---------
+e2e_tap_text "Up Next queue"
+e2e_wait_text "NOW PLAYING" 10
+e2e_screenshot 08-mini-bar-to-sheet
+adb_e shell input keyevent 4          # back: dismisses the sheet first
+e2e_assert_text "Collapse"
+if e2e_text_on_screen "NOW PLAYING"; then
+    echo "e2e: FAIL — back did not dismiss the queue sheet" >&2
+    exit 1
+fi
+note "mini bar queue button opens the sheet; back dismisses sheet-first"
+
+# --- horizontal swipes still do nothing on both surfaces --------------------
+# y=2250 is the empty strip on the player; the sheet check starts on the
+# header row (left side, clear of the Clear button). Identity markers:
+# player → "Collapse", sheet → "NOW PLAYING"; the swipe left must open
+# neither surface.
 adb_e shell input swipe 850 2250 150 2250 250
 sleep 1
 e2e_assert_text "Collapse"
 if e2e_text_on_screen "NOW PLAYING"; then
-    echo "e2e: FAIL — swipe left on the player navigated to the queue page" >&2
+    echo "e2e: FAIL — swipe left on the player opened the queue sheet" >&2
     exit 1
 fi
-e2e_screenshot 06-swipe-left-no-nav
-note "swipe left on player does not open the queue"
+e2e_screenshot 09-swipe-left-no-op
 
-# the player's queue button jumps straight to the queue page
-e2e_tap_text "Up Next queue"
+adb_e shell input swipe 540 2250 540 700 300
 e2e_wait_text "NOW PLAYING" 10
-e2e_screenshot 07-q-button-to-queue
-
-# swipe RIGHT on the queue page (old: jump to player) must not move the pager
-adb_e shell input swipe 150 2250 850 2250 250
+HDR_Y=$(e2e_node_center "NOW PLAYING" | cut -d" " -f2)
+adb_e shell input swipe 200 "$HDR_Y" 900 "$HDR_Y" 250
 sleep 1
-e2e_assert_text "NOW PLAYING"
-if e2e_text_on_screen "Collapse"; then
-    echo "e2e: FAIL — swipe right on the queue navigated to the player page" >&2
-    exit 1
-fi
-e2e_screenshot 08-swipe-right-no-nav
-note "swipe right on queue does not open the player; queue button + back navigate"
+e2e_assert_text "NOW PLAYING"         # sheet must still be up, unmoved
+e2e_screenshot 10-swipe-right-on-sheet-no-op
+note "horizontal swipes open nothing and dismiss nothing"
 
 # --- episode one ends: queue-strict advance consumes the head ----------------
-adb_e shell input keyevent 4          # queue page -> player page
+adb_e shell input keyevent 4          # sheet -> player
 e2e_wait_text "Collapse" 10
 adb_e shell input keyevent 4          # player -> collapse to the list
 sleep 1
-e2e_wait_text "E2E Queue Second" 45   # miniplayer bar now shows the queued episode
-e2e_screenshot 09-advanced
+# Static podcast rows carry the same title, so this is pacing, not proof —
+# the drain check below is what actually proves the advance.
+e2e_wait_text "E2E Queue Second" 45
+e2e_screenshot 11-advanced
 note "auto-advance played the queued episode"
 
-# --- queue drained: reopen the queue page and assert it reads empty ----------
+# --- queue drained: reopen the sheet and assert it reads empty --------------
 e2e_tap_text "Up Next queue"
 e2e_wait_text "NOW PLAYING" 10
 e2e_wait_text "0 episodes" 10
 e2e_wait_text "Nothing queued" 10
-e2e_screenshot 10-empty
+e2e_screenshot 12-empty
 note "queue drained after advance"
 
-echo "e2e: PASS — queue add, queue page, swipe disabled, q-button/back nav, auto-advance, drain verified" >&2
+# --- unfolded (near-square) form factor: sheet must still work --------------
+# The wm override recreates the activity; playback survives (service) and
+# the nav state restores to the podcast screen, player still closed.
+adb_e shell wm size 2076x2152
+adb_e shell wm density 480
+sleep 3
+e2e_wait_text "E2E Show" 15           # recreated under us, list is back
+e2e_tap_text "Up Next queue"          # mini bar (player closed → single match)
+e2e_wait_text "NOW PLAYING" 15
+e2e_screenshot 13-unfolded-sheet
+adb_e shell input keyevent 4
+e2e_assert_text "Collapse"
+if e2e_text_on_screen "NOW PLAYING"; then
+    echo "e2e: FAIL — back did not dismiss the queue sheet (unfolded)" >&2
+    exit 1
+fi
+# The cover pane (left 45% in the side-by-side layout) is unscrollable, so
+# a swipe there reaches the Scaffold's detector; the right column's
+# controls pane is a verticalScroll and would eat the drag.
+adb_e shell input swipe 500 1500 500 600 300
+e2e_wait_text "NOW PLAYING" 15
+e2e_screenshot 14-unfolded-sheet-swipe
+adb_e shell wm size reset
+adb_e shell wm density reset
+note "unfolded form factor: sheet via mini bar and swipe-up"
+
+echo "e2e: PASS — queue add, swipe-up sheet, swipe-down dismiss (chrome + row), swipe-down collapse, mini-bar/back nav, horizontal no-ops, auto-advance, drain verified" >&2

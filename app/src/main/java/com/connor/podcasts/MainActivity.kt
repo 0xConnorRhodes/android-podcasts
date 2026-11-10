@@ -75,8 +75,8 @@ private fun AppNav() {
     // (with the mini player bar) mid-gesture instead of the window
     // background. List screens crossfade quickly between each other.
     var playerOpen by rememberSaveable { mutableStateOf(false) }
-    // Which pager page the player opens on: 0 = player, 1 = Up Next queue.
-    // The miniplayer's queue button lands directly on the queue page.
+    // What the player opens with: 0 = just the player, 1 = the queue
+    // sheet already up. The miniplayer's queue button lands on the sheet.
     var playerOpenPage by rememberSaveable { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize()) {
         NavHost(
@@ -124,9 +124,10 @@ private fun AppNav() {
             // itself off-screen, then clears the flag): unmount instantly.
             exit = ExitTransition.None
         ) {
-            // key() by the requested page: pager state restores its saved page
-            // via rememberSaveable on re-entry, which would ignore initialPage.
-            // A new key forces a fresh pagerState that honors it.
+            // key() by the requested page: PlayerScreen's rememberSaveable
+            // state (queue sheet open, panels) would restore stale values on
+            // re-entry and ignore initialPage. A new key forces fresh state
+            // that honors it (0 = player, 1 = queue sheet open).
             key(playerOpenPage) {
                 PlayerScreen(onBack = { playerOpen = false }, initialPage = playerOpenPage)
             }

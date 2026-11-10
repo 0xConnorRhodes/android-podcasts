@@ -79,11 +79,13 @@ private data class ResolvedQueueEntry(
 )
 
 /**
- * The full-screen Up Next queue page — the right page of the player's
- * horizontal pager (swipe left from the player, or tap the player's queue
- * button). A NOW PLAYING card on top, then the queue: drag a row to
- * reorder, swipe it away to remove, tap to play it now, Clear for the
- * whole list (with a confirm).
+ * The Up Next queue, hosted in the player's bottom sheet: swipe up on the
+ * player (or tap the player's queue button) slides the sheet up over the
+ * player; swipe down on it — handle, header, or a list already at its
+ * top — or press back, slides it back down. Contents unchanged from the
+ * old full-screen queue page: a NOW PLAYING card on top, then the queue —
+ * drag a row to reorder, swipe it away to remove, tap to play it now,
+ * Clear for the whole list (with a confirm).
  */
 @Composable
 fun QueuePage() {

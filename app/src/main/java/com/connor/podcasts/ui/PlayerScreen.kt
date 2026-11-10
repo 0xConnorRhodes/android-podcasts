@@ -45,8 +45,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,11 +101,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -115,6 +120,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Velocity
 import com.connor.podcasts.App
 import com.connor.podcasts.R
 import com.connor.podcasts.clip.ClipSession
@@ -148,6 +154,12 @@ private val ART_PANE_MIN = 96.dp
  * Shownotes / speed / dB (speed expands into chevrons + slider), the seek bar,
  * and the controls row of prev-chapter / rewind / big play-pause / forward /
  * next-chapter centered with next episode at the right edge.
+ *
+ * The Up Next queue is a bottom sheet over the pane: swipe up anywhere on
+ * the player — or tap the cover-corner queue button — slides it up over
+ * the player; swipe down on it (handle, header, or a list at its top) or
+ * back slides it away. Swipe down on the player itself (sheet closed)
+ * collapses to the screen beneath.
  *
  * Episodes with chapters (Podcasting 2.0 JSON sidecar or ID3 CHAP frames, see
  * ChaptersStore) additionally show a circled chapter chip right of the episode
@@ -235,19 +247,86 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             }
         }
     }
-    // Player (page 0) and the Up Next queue (page 1) are pages of one
-    // horizontal pager, but swiping between them is off: the queue button
-    // on the cover art jumps straight to the queue page and back returns
-    // from the queue page to the player; back on the player collapses.
-    // (userScrollEnabled=false only blocks finger drags; programmatic
-    // animateScrollToPage still works.)
-    val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, 1)) { 2 }
-    BackHandler {
-        if (pagerState.currentPage == 1 || pagerState.targetPage == 1) {
-            scope.launch { pagerState.animateScrollToPage(0) }
-        } else {
-            collapse()
+    // The Up Next queue is a bottom-sheet overlay: swiping UP anywhere on
+    // the player slides it up over the player (the sheet follows the
+    // finger), and swiping DOWN on it — or back — slides it back down.
+    // The cover-corner queue button runs the same slide. sheetY tracks
+    // the offset as a FRACTION of screen height (0 = open, 1 = parked
+    // below the screen) so a mid-session resize (fold/unfold) can't
+    // strand it at a stale pixel position.
+    var queueOpen by rememberSaveable { mutableStateOf(initialPage == 1) }
+    val sheetY = remember { Animatable(if (queueOpen) 0f else 1f) }
+    // Whether the sheet is on screen (or in flight). While parked below the
+    // screen its nodes stay composed but must leave the accessibility tree:
+    // TalkBack would otherwise focus an invisible queue, and uiautomator
+    // dumps would report the sheet's markers as "on screen" at its parked
+    // coordinates. Flipped at animation boundaries only — never per frame.
+    var sheetOnScreen by remember { mutableStateOf(initialPage == 1) }
+    val openSheet: () -> Unit = {
+        queueOpen = true
+        sheetOnScreen = true
+        scope.launch { sheetY.animateTo(0f, tween(300, easing = FastOutSlowInEasing)) }
+    }
+    val closeSheet: () -> Unit = {
+        queueOpen = false
+        scope.launch {
+            sheetY.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
+            sheetOnScreen = false
         }
+    }
+    val sheetCommitPx = with(LocalDensity.current) { 150.dp.toPx() }
+    // Settle a finger-following sheet drag. The commit rule is relative to
+    // where the drag STARTED (queueOpen is still the pre-drag state —
+    // openSheet/closeSheet only run here): dismiss-dragging an open sheet
+    // down 150dp commits the dismissal, swiping a closed sheet up 150dp
+    // commits the open, and anything less springs back to where it was.
+    // (Measuring absolute shown height instead would re-open a sheet the
+    // user just dragged most of the way down — the screen is always taller
+    // than 150dp.)
+    val settleSheet: () -> Unit = {
+        if (queueOpen) {
+            if (sheetY.value * screenH >= sheetCommitPx) closeSheet() else openSheet()
+        } else {
+            if ((1f - sheetY.value) * screenH >= sheetCommitPx) openSheet() else closeSheet()
+        }
+    }
+    // Drags that start on the queue LIST dismiss the sheet too (standard
+    // bottom-sheet feel): once the list is at its top, leftover downward
+    // drag pulls the sheet; once displaced, the sheet owns the rest of
+    // the drag; lifting settles it with the same commit rule.
+    val sheetScroll = remember {
+        object : NestedScrollConnection {
+            fun pull(y: Float) {
+                scope.launch {
+                    sheetY.snapTo((sheetY.value + y / screenH).coerceIn(0f, 1f))
+                }
+            }
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
+                if (available.y > 0f && sheetY.value > 0f) {
+                    pull(available.y)
+                    Offset(0f, available.y)
+                } else Offset.Zero
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset =
+                if (available.y > 0f) {
+                    pull(available.y)
+                    Offset(0f, available.y)
+                } else Offset.Zero
+
+            override suspend fun onPreFling(available: Velocity): Velocity =
+                if (sheetY.value > 0f) {
+                    settleSheet()
+                    available // consumed: settle the sheet, don't fling the list
+                } else Velocity.Zero
+        }
+    }
+    BackHandler {
+        if (queueOpen) closeSheet() else collapse()
     }
 
     Scaffold(
@@ -255,16 +334,38 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             .onSizeChanged { screenH = it.height }
             .offset { IntOffset(0, dragY.value.roundToInt()) }
             .pointerInput(Unit) {
+                // detectVerticalDragGestures only claims a gesture after
+                // vertical touch slop, so horizontal swipes (the seek
+                // slider's drag, queue-row swipe-to-dismiss, any future
+                // seek/brightness gestures) keep their axis untouched: a
+                // horizontal-dominant drag never reaches this detector.
                 val dismissPx = 150.dp.toPx()
+                // The first decisive move latches the gesture's target for
+                // its whole life: upward (or any move while the queue sheet
+                // is open) drags the sheet; downward on the closed player
+                // drags the collapse. Reversing mid-gesture stays with the
+                // latched target; the settle threshold judges at release.
+                var sheetDrag = false
                 detectVerticalDragGestures(
+                    onDragStart = { sheetDrag = false },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
-                        scope.launch {
-                            dragY.snapTo((dragY.value + dragAmount).coerceAtLeast(0f))
+                        if (!sheetDrag && (queueOpen || dragAmount < 0)) sheetDrag = true
+                        if (sheetDrag) {
+                            scope.launch {
+                                sheetY.snapTo(
+                                    (sheetY.value + dragAmount / screenH).coerceIn(0f, 1f)
+                                )
+                            }
+                        } else {
+                            scope.launch {
+                                dragY.snapTo((dragY.value + dragAmount).coerceAtLeast(0f))
+                            }
                         }
                     },
                     onDragEnd = {
-                        if (dragY.value >= dismissPx) collapse()
+                        if (sheetDrag) settleSheet()
+                        else if (dragY.value >= dismissPx) collapse()
                         else scope.launch {
                             dragY.animateTo(
                                 0f,
@@ -273,7 +374,8 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                         }
                     },
                     onDragCancel = {
-                        scope.launch {
+                        if (sheetDrag) settleSheet()
+                        else scope.launch {
                             dragY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
                         }
                     }
@@ -282,458 +384,489 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(clipSnackbar) }
     ) { padding ->
-        HorizontalPager(
-            state = pagerState,
-            userScrollEnabled = false,
-            modifier = Modifier
+        Box(
+            Modifier
                 .fillMaxSize()
                 .padding(padding)
-        ) { page ->
-            when (page) {
-                1 -> QueuePage()
-                else -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                    // Side-by-side on wide/short windows (landscape, split
-                    // panes, unfolded foldables): cover left, controls right.
-                    // The stacked portrait layout starves the weighted cover
-                    // pane there and still overflows the screen bottom.
-                    val sideBySide = maxWidth >= 480.dp && maxHeight <= 760.dp
+        ) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Side-by-side on wide/short windows (landscape, split
+                // panes, unfolded foldables): cover left, controls right.
+                // The stacked portrait layout starves the weighted cover
+                // pane there and still overflows the screen bottom.
+                val sideBySide = maxWidth >= 480.dp && maxHeight <= 760.dp
 
-                    // Cover art or show notes occupy the pane, AntennaPod-style.
-                    val paneContent: @Composable () -> Unit = {
-                        if (now == null) {
-                            Text(
-                                "Nothing playing",
-                                style = MaterialTheme.typography.headlineSmall,
-                                textAlign = TextAlign.Center
-                            )
-                        } else if (showNotes) {
-                            Column(
-                                Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                            ) {
-                                ShowNotesText(
-                                    episode?.description,
-                                    onTimestamp = remember { { ms: Long -> app.player.seekTo(ms) } }
-                                )
-                            }
-                        } else {
-                            // aspectRatio alone: within the pane the square fits
-                            // the SMALLER dimension, so near-square windows can't
-                            // balloon it to the full window width. Box centers it.
-                            // The queue button is pinned to the art's bottom-right
-                            // corner (one-hand reach) and floats 10dp PAST it, so
-                            // the wrapper reserves that overhang inside the pane:
-                            // width-constrained squares (the folded cover display)
-                            // fill the pane exactly and the button used to fall
-                            // past the pane clip — sliced off at the screen's
-                            // right edge on the Pixel 9 Pro Fold outer display.
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .padding(12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                            Box(Modifier.aspectRatio(1f)) {
-                                CoverWithPlayPauseBurst(
-                                    coverUrl = now.coverUrl,
-                                    title = now.podcast,
-                                    playing = now.isPlaying,
-                                    onPlayPause = { app.player.togglePlayPause() },
-                                    modifier = Modifier.aspectRatio(1f)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .offset(x = 10.dp, y = 10.dp)
-                                        .size(52.dp)
-                                ) {
-                                    // Badge is a sibling of the IconButton, not its child:
-                                    // IconButton clips content to a circle, which cut the
-                                    // badge's corner off.
-                                    Box {
-                                        IconButton(
-                                            onClick = {
-                                                scope.launch { pagerState.animateScrollToPage(1) }
-                                            },
-                                            modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                CircleShape
-                                            )
-                                        ) {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.PlaylistPlay,
-                                                contentDescription = "Up Next queue"
-                                            )
-                                        }
-                                        if (queueCount.isNotEmpty()) {
-                                            QueueCountBadge(
-                                                queueCount.size,
-                                                Modifier.align(Alignment.TopEnd)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            }
-                        }
-                    }
-
-                    val controls: @Composable ColumnScope.() -> Unit = {
-            if (now != null) {
-                Text(
-                    now.podcast +
-                        episode?.pubDate?.let { parseDateMs(it) }?.let { "  •  ${formatDateMs(it)}" }.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                // Episode title with the current-chapter chip to its right;
-                // the chip IS the chapters button (tap = picker sheet).
-                // Centered as one block; the title's width cap keeps the pair
-                // from pushing itself off-screen (title ellipsizes first, then
-                // the chip uses whatever width is left up to the screen edge).
-                val chapterIdx = findChapterIndex(chapters, position)
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        now.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 190.dp)
-                    )
-                    if (chapterIdx >= 0) {
-                        Spacer(Modifier.width(10.dp))
-                        ChapterChip(
-                            chapter = chapters[chapterIdx],
-                            onClick = { showChapters = true }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-
-                // AntennaPod's pill row: Shownotes / speed / dB (preamp, the
-                // app's per-podcast volume control). Tapping speed expands
-                // into the audiobook player's speed tool: the pill centers
-                // itself flanked by ± chevrons for fine stepping while the
-                // slider below opens; Shownotes and dB fold away until it
-                // collapses again.
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Spacer(Modifier.weight(1f))
-                    ToolPillVisibility(visible = !speedExpanded) {
-                        OutlinedButton(onClick = {
-                            if (episode?.description != null) showNotes = !showNotes
-                        }) {
-                            Icon(Icons.Filled.Info, contentDescription = null,
-                                modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Shownotes")
-                        }
-                    }
-                    ToolPillVisibility(visible = speedExpanded) {
-                        OutlinedIconButton(onClick = {
-                            onSpeedChange((speed - SPEED_STEP).coerceAtLeast(MIN_SPEED))
-                        }) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                contentDescription = "Decrease speed")
-                        }
-                    }
-                    OutlinedButton(onClick = { speedExpanded = !speedExpanded }) {
-                        Text("${"%.2f".format(speed)}x")
-                    }
-                    ToolPillVisibility(visible = speedExpanded) {
-                        OutlinedIconButton(onClick = {
-                            onSpeedChange((speed + SPEED_STEP).coerceAtMost(MAX_SPEED))
-                        }) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "Increase speed")
-                        }
-                    }
-                    ToolPillVisibility(visible = !speedExpanded) {
-                        OutlinedButton(onClick = { showPreamp = !showPreamp }) {
-                            Text("dB")
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(8.dp))
-
-                // Variable speed slider, hosted right under the pill that
-                // toggles it. Expanding takes height from the weighted cover
-                // pane above, so the controls below never move.
-                SpeedSlider(
-                    speed = speed,
-                    expanded = speedExpanded,
-                    onSpeedChange = onSpeedChange
-                )
-
-                if (showPreamp && sub != null) {
-                    var value by remember(sub.slug, sub.gainDb) {
-                        mutableFloatStateOf(sub.gainDb ?: defaultGain)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                // Cover art or show notes occupy the pane, AntennaPod-style.
+                val paneContent: @Composable () -> Unit = {
+                    if (now == null) {
                         Text(
-                            if (sub.gainDb != null)
-                                "Preamp ${"%.0f".format(sub.gainDb)} dB"
-                            else "Preamp ${"%.0f".format(value)} dB (default)",
-                            style = MaterialTheme.typography.labelLarge
+                            "Nothing playing",
+                            style = MaterialTheme.typography.headlineSmall,
+                            textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.weight(1f))
-                        if (sub.gainDb != null) {
-                            TextButton(onClick = {
-                                app.updateSubscription(sub.copy(gainDb = null, updatedAt = nowIso()))
-                            }) { Text("Use default") }
-                        }
-                    }
-                    Slider(
-                        value = value,
-                        onValueChange = { value = it },
-                        onValueChangeFinished = {
-                            app.updateSubscription(sub.copy(gainDb = value, updatedAt = nowIso()))
-                            com.connor.podcasts.player.Preamp.set(value)
-                        },
-                        valueRange = -25f..25f
-                    )
-                }
-
-                // Seek
-                var scrub by remember(now?.guid) { mutableFloatStateOf(Float.MIN_VALUE) }
-                val shown = if (scrub > Float.MIN_VALUE) (scrub * duration).toLong() else position
-                Slider(
-                    value = if (duration > 0) shown.toFloat() / duration else 0f,
-                    onValueChange = { scrub = it },
-                    onValueChangeFinished = {
-                        if (duration > 0 && scrub > Float.MIN_VALUE) {
-                            app.player.seekTo((scrub * duration).toLong())
-                        }
-                        scrub = Float.MIN_VALUE
-                    },
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        thumbColor = MaterialTheme.colorScheme.primary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatMs(shown), style = MaterialTheme.typography.labelMedium)
-                    Text(if (duration > 0) formatMs(duration) else "--:--",
-                        style = MaterialTheme.typography.labelMedium)
-                }
-
-                Spacer(Modifier.height(20.dp))
-
-                // Rewind / play / forward centered on screen, play exactly
-                // mid-screen; next episode pins to the right edge. Speed
-                // lives in the pill row above, where its slider opens.
-                Box(Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.align(Alignment.Center),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Chapter skips, only when the episode has chapters.
-                        // Back: restart the chapter, or the previous one when
-                        // already near its start (chapterBackTarget).
-                        if (chapters.isNotEmpty()) {
-                            ControlsButton(onClick = {
-                                chapterBackTarget(chapters, position)?.let { app.player.seekTo(it) }
-                            }) {
-                                Icon(Icons.Filled.KeyboardDoubleArrowLeft,
-                                    contentDescription = "Previous chapter",
-                                    modifier = Modifier.size(30.dp))
-                            }
-                        }
-                        ControlsButton(onClick = { app.player.skip(-30) }) {
-                            Icon(Icons.Filled.Replay30, contentDescription = "Back 30s",
-                                modifier = Modifier.size(32.dp))
-                        }
-                        FilledIconButton(
-                            onClick = { app.player.togglePlayPause() },
-                            modifier = Modifier.size(76.dp),
-                            shape = CircleShape,
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        ) {
-                            Icon(
-                                if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (now.isPlaying) "Pause" else "Play",
-                                modifier = Modifier.size(44.dp)
-                            )
-                        }
-                        ControlsButton(onClick = { app.player.skip(30) }) {
-                            Icon(Icons.Filled.Forward30, contentDescription = "Forward 30s",
-                                modifier = Modifier.size(32.dp))
-                        }
-                        if (chapters.isNotEmpty()) {
-                            ControlsButton(onClick = {
-                                chapterForwardTarget(chapters, position)?.let { app.player.seekTo(it) }
-                            }) {
-                                Icon(Icons.Filled.KeyboardDoubleArrowRight,
-                                    contentDescription = "Next chapter",
-                                    modifier = Modifier.size(30.dp))
-                            }
-                        }
-                    }
-                    ControlsButton(
-                        onClick = { app.player.skipToNext() },
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    ) {
-                        Icon(Icons.Filled.SkipNext, contentDescription = "Next episode",
-                            modifier = Modifier.size(32.dp))
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-
-                // Skip silence, the app's one extra playback toggle.
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("Skip silence", style = MaterialTheme.typography.labelLarge)
-                    Switch(
-                        checked = skipSilence,
-                        onCheckedChange = { app.settings.setSkipSilence(it) }
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-
-                // Clip panel: an in-column card like the audiobook player's
-                // clip sheet, taking height from the weighted cover pane so
-                // the controls below never move. Playback controls above stay
-                // usable — the selection follows the playhead via the
-                // session's position subscription.
-                clipState?.let { state ->
-                    ClipSheet(
-                        viewState = state,
-                        onSetStartFromCurrent = clip::setStartFromCurrentPosition,
-                        onSetEndFromCurrent = clip::setEndFromCurrentPosition,
-                        onAdjustStart = clip::adjustStart,
-                        onAdjustEnd = clip::adjustEnd,
-                        onPreview = clip::preview,
-                        onStopPreview = clip::stopPreview,
-                        onPreviewSpeedSelected = clip::setPreviewSpeed,
-                        onSave = { showSaveClip = true },
-                        onClose = { clip.close() }
-                    )
-                }
-                        }   // now != null
-                    }
-
-                    // AntennaPod collapses the player with a downward chevron;
-                    // the collapse slides the pane down like the swipe gesture.
-                    // Top right: clip scissors, then the previous-positions clock
-                    // at the absolute edge (Connor, 2026-11-09).
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = collapse) {
-                            Icon(Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "Collapse", modifier = Modifier.size(32.dp))
-                        }
-                        Spacer(Modifier.weight(1f))
-                        // Clip button; hidden while the clip panel is open
-                        // (the panel's \u00d7 closes it).
-                        if (now != null && clipState == null) {
-                            IconButton(onClick = { clip.open() }) {
-                                Icon(Icons.Filled.ContentCut,
-                                    contentDescription = "Clip")
-                            }
-                        }
-                        // Previous-positions list (the audiobook player's seek
-                        // history): history icon opens a dropdown of positions
-                        // snapshotted before each seek; tapping one jumps back so
-                        // an accidental skip can be undone. Empty episodes show a
-                        // placeholder row, same as the audiobook menu.
-                        if (now != null) {
-                            Box {
-                                IconButton(onClick = {
-                                    seekHistory = app.player.seekHistoryEntries()
-                                }) {
-                                    Icon(
-                                        Icons.Filled.History,
-                                        contentDescription = "Previous positions"
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = seekHistory != null,
-                                    onDismissRequest = { seekHistory = null }
-                                ) {
-                                    val items = seekHistory.orEmpty()
-                                    if (items.isEmpty()) {
-                                        Text(
-                                            modifier = Modifier.padding(16.dp),
-                                            text = "No previous positions"
-                                        )
-                                    } else {
-                                        items.forEach { entry ->
-                                            DropdownMenuItem(
-                                                text = { Text(formatMs(entry.positionMs)) },
-                                                onClick = {
-                                                    seekHistory = null
-                                                    app.player.jumpToHistoryEntry(entry)
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (sideBySide) {
-                        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                            CoverPane(
-                                Modifier
-                                    .weight(0.45f)
-                                    .fillMaxHeight()
-                                    .padding(vertical = 8.dp),
-                                content = paneContent
-                            )
-                            Column(
-                                Modifier
-                                    .weight(0.55f)
-                                    .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(start = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                controls()
-                            }
-                        }
-                    } else {
+                    } else if (showNotes) {
                         Column(
                             Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 24.dp),
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            ShowNotesText(
+                                episode?.description,
+                                onTimestamp = remember { { ms: Long -> app.player.seekTo(ms) } }
+                            )
+                        }
+                    } else {
+                        // aspectRatio alone: within the pane the square fits
+                        // the SMALLER dimension, so near-square windows can't
+                        // balloon it to the full window width. Box centers it.
+                        // The queue button is pinned to the art's bottom-right
+                        // corner (one-hand reach) and floats 10dp PAST it, so
+                        // the wrapper reserves that overhang inside the pane:
+                        // width-constrained squares (the folded cover display)
+                        // fill the pane exactly and the button used to fall
+                        // past the pane clip — sliced off at the screen's
+                        // right edge on the Pixel 9 Pro Fold outer display.
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                        Box(Modifier.aspectRatio(1f)) {
+                            CoverWithPlayPauseBurst(
+                                coverUrl = now.coverUrl,
+                                title = now.podcast,
+                                playing = now.isPlaying,
+                                onPlayPause = { app.player.togglePlayPause() },
+                                modifier = Modifier.aspectRatio(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .offset(x = 10.dp, y = 10.dp)
+                                    .size(52.dp)
+                            ) {
+                                // Badge is a sibling of the IconButton, not its child:
+                                // IconButton clips content to a circle, which cut the
+                                // badge's corner off.
+                                Box {
+                                    IconButton(
+                                        onClick = openSheet,
+                                        modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            CircleShape
+                                        )
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.PlaylistPlay,
+                                            contentDescription = "Up Next queue"
+                                        )
+                                    }
+                                    if (queueCount.isNotEmpty()) {
+                                        QueueCountBadge(
+                                            queueCount.size,
+                                            Modifier.align(Alignment.TopEnd)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        }
+                    }
+                }
+
+                val controls: @Composable ColumnScope.() -> Unit = {
+        if (now != null) {
+            Text(
+                now.podcast +
+                    episode?.pubDate?.let { parseDateMs(it) }?.let { "  •  ${formatDateMs(it)}" }.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            // Episode title with the current-chapter chip to its right;
+            // the chip IS the chapters button (tap = picker sheet).
+            // Centered as one block; the title's width cap keeps the pair
+            // from pushing itself off-screen (title ellipsizes first, then
+            // the chip uses whatever width is left up to the screen edge).
+            val chapterIdx = findChapterIndex(chapters, position)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    now.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 190.dp)
+                )
+                if (chapterIdx >= 0) {
+                    Spacer(Modifier.width(10.dp))
+                    ChapterChip(
+                        chapter = chapters[chapterIdx],
+                        onClick = { showChapters = true }
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            // AntennaPod's pill row: Shownotes / speed / dB (preamp, the
+            // app's per-podcast volume control). Tapping speed expands
+            // into the audiobook player's speed tool: the pill centers
+            // itself flanked by ± chevrons for fine stepping while the
+            // slider below opens; Shownotes and dB fold away until it
+            // collapses again.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Spacer(Modifier.weight(1f))
+                ToolPillVisibility(visible = !speedExpanded) {
+                    OutlinedButton(onClick = {
+                        if (episode?.description != null) showNotes = !showNotes
+                    }) {
+                        Icon(Icons.Filled.Info, contentDescription = null,
+                            modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Shownotes")
+                    }
+                }
+                ToolPillVisibility(visible = speedExpanded) {
+                    OutlinedIconButton(onClick = {
+                        onSpeedChange((speed - SPEED_STEP).coerceAtLeast(MIN_SPEED))
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Decrease speed")
+                    }
+                }
+                OutlinedButton(onClick = { speedExpanded = !speedExpanded }) {
+                    Text("${"%.2f".format(speed)}x")
+                }
+                ToolPillVisibility(visible = speedExpanded) {
+                    OutlinedIconButton(onClick = {
+                        onSpeedChange((speed + SPEED_STEP).coerceAtMost(MAX_SPEED))
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Increase speed")
+                    }
+                }
+                ToolPillVisibility(visible = !speedExpanded) {
+                    OutlinedButton(onClick = { showPreamp = !showPreamp }) {
+                        Text("dB")
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+
+            // Variable speed slider, hosted right under the pill that
+            // toggles it. Expanding takes height from the weighted cover
+            // pane above, so the controls below never move.
+            SpeedSlider(
+                speed = speed,
+                expanded = speedExpanded,
+                onSpeedChange = onSpeedChange
+            )
+
+            if (showPreamp && sub != null) {
+                var value by remember(sub.slug, sub.gainDb) {
+                    mutableFloatStateOf(sub.gainDb ?: defaultGain)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (sub.gainDb != null)
+                            "Preamp ${"%.0f".format(sub.gainDb)} dB"
+                        else "Preamp ${"%.0f".format(value)} dB (default)",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (sub.gainDb != null) {
+                        TextButton(onClick = {
+                            app.updateSubscription(sub.copy(gainDb = null, updatedAt = nowIso()))
+                        }) { Text("Use default") }
+                    }
+                }
+                Slider(
+                    value = value,
+                    onValueChange = { value = it },
+                    onValueChangeFinished = {
+                        app.updateSubscription(sub.copy(gainDb = value, updatedAt = nowIso()))
+                        com.connor.podcasts.player.Preamp.set(value)
+                    },
+                    valueRange = -25f..25f
+                )
+            }
+
+            // Seek
+            var scrub by remember(now?.guid) { mutableFloatStateOf(Float.MIN_VALUE) }
+            val shown = if (scrub > Float.MIN_VALUE) (scrub * duration).toLong() else position
+            Slider(
+                value = if (duration > 0) shown.toFloat() / duration else 0f,
+                onValueChange = { scrub = it },
+                onValueChangeFinished = {
+                    if (duration > 0 && scrub > Float.MIN_VALUE) {
+                        app.player.seekTo((scrub * duration).toLong())
+                    }
+                    scrub = Float.MIN_VALUE
+                },
+                valueRange = 0f..1f,
+                colors = SliderDefaults.colors(
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    thumbColor = MaterialTheme.colorScheme.primary
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatMs(shown), style = MaterialTheme.typography.labelMedium)
+                Text(if (duration > 0) formatMs(duration) else "--:--",
+                    style = MaterialTheme.typography.labelMedium)
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            // Rewind / play / forward centered on screen, play exactly
+            // mid-screen; next episode pins to the right edge. Speed
+            // lives in the pill row above, where its slider opens.
+            Box(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Chapter skips, only when the episode has chapters.
+                    // Back: restart the chapter, or the previous one when
+                    // already near its start (chapterBackTarget).
+                    if (chapters.isNotEmpty()) {
+                        ControlsButton(onClick = {
+                            chapterBackTarget(chapters, position)?.let { app.player.seekTo(it) }
+                        }) {
+                            Icon(Icons.Filled.KeyboardDoubleArrowLeft,
+                                contentDescription = "Previous chapter",
+                                modifier = Modifier.size(30.dp))
+                        }
+                    }
+                    ControlsButton(onClick = { app.player.skip(-30) }) {
+                        Icon(Icons.Filled.Replay30, contentDescription = "Back 30s",
+                            modifier = Modifier.size(32.dp))
+                    }
+                    FilledIconButton(
+                        onClick = { app.player.togglePlayPause() },
+                        modifier = Modifier.size(76.dp),
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(
+                            if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (now.isPlaying) "Pause" else "Play",
+                            modifier = Modifier.size(44.dp)
+                        )
+                    }
+                    ControlsButton(onClick = { app.player.skip(30) }) {
+                        Icon(Icons.Filled.Forward30, contentDescription = "Forward 30s",
+                            modifier = Modifier.size(32.dp))
+                    }
+                    if (chapters.isNotEmpty()) {
+                        ControlsButton(onClick = {
+                            chapterForwardTarget(chapters, position)?.let { app.player.seekTo(it) }
+                        }) {
+                            Icon(Icons.Filled.KeyboardDoubleArrowRight,
+                                contentDescription = "Next chapter",
+                                modifier = Modifier.size(30.dp))
+                        }
+                    }
+                }
+                ControlsButton(
+                    onClick = { app.player.skipToNext() },
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                ) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = "Next episode",
+                        modifier = Modifier.size(32.dp))
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            // Skip silence, the app's one extra playback toggle.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("Skip silence", style = MaterialTheme.typography.labelLarge)
+                Switch(
+                    checked = skipSilence,
+                    onCheckedChange = { app.settings.setSkipSilence(it) }
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+
+            // Clip panel: an in-column card like the audiobook player's
+            // clip sheet, taking height from the weighted cover pane so
+            // the controls below never move. Playback controls above stay
+            // usable — the selection follows the playhead via the
+            // session's position subscription.
+            clipState?.let { state ->
+                ClipSheet(
+                    viewState = state,
+                    onSetStartFromCurrent = clip::setStartFromCurrentPosition,
+                    onSetEndFromCurrent = clip::setEndFromCurrentPosition,
+                    onAdjustStart = clip::adjustStart,
+                    onAdjustEnd = clip::adjustEnd,
+                    onPreview = clip::preview,
+                    onStopPreview = clip::stopPreview,
+                    onPreviewSpeedSelected = clip::setPreviewSpeed,
+                    onSave = { showSaveClip = true },
+                    onClose = { clip.close() }
+                )
+            }
+                    }   // now != null
+                }
+
+                // AntennaPod collapses the player with a downward chevron;
+                // the collapse slides the pane down like the swipe gesture.
+                // Top right: clip scissors, then the previous-positions clock
+                // at the absolute edge (Connor, 2026-11-09).
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = collapse) {
+                        Icon(Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "Collapse", modifier = Modifier.size(32.dp))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    // Clip button; hidden while the clip panel is open
+                    // (the panel's \u00d7 closes it).
+                    if (now != null && clipState == null) {
+                        IconButton(onClick = { clip.open() }) {
+                            Icon(Icons.Filled.ContentCut,
+                                contentDescription = "Clip")
+                        }
+                    }
+                    // Previous-positions list (the audiobook player's seek
+                    // history): history icon opens a dropdown of positions
+                    // snapshotted before each seek; tapping one jumps back so
+                    // an accidental skip can be undone. Empty episodes show a
+                    // placeholder row, same as the audiobook menu.
+                    if (now != null) {
+                        Box {
+                            IconButton(onClick = {
+                                seekHistory = app.player.seekHistoryEntries()
+                            }) {
+                                Icon(
+                                    Icons.Filled.History,
+                                    contentDescription = "Previous positions"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = seekHistory != null,
+                                onDismissRequest = { seekHistory = null }
+                            ) {
+                                val items = seekHistory.orEmpty()
+                                if (items.isEmpty()) {
+                                    Text(
+                                        modifier = Modifier.padding(16.dp),
+                                        text = "No previous positions"
+                                    )
+                                } else {
+                                    items.forEach { entry ->
+                                        DropdownMenuItem(
+                                            text = { Text(formatMs(entry.positionMs)) },
+                                            onClick = {
+                                                seekHistory = null
+                                                app.player.jumpToHistoryEntry(entry)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (sideBySide) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                        CoverPane(
+                            Modifier
+                                .weight(0.45f)
+                                .fillMaxHeight()
+                                .padding(vertical = 8.dp),
+                            content = paneContent
+                        )
+                        Column(
+                            Modifier
+                                .weight(0.55f)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            CoverPane(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .padding(vertical = 8.dp),
-                                content = paneContent
-                            )
                             controls()
                         }
                     }
-                }           // page content
-            }           // when (page)
-        }               // HorizontalPager content lambda
+                } else {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CoverPane(
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(vertical = 8.dp),
+                            content = paneContent
+                        )
+                        controls()
+                    }
+                }
+                }           // player pane
+
+            // Up Next queue sheet. Always composed and parked one screen
+            // height below via graphicsLayer: the first swipe-up gesture
+            // never pays a mid-motion composition cost (the audiobook
+            // player's swipe-down rewrite lesson), and the layer block
+            // writes translation per frame without recomposing anything.
+            val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = sheetY.value * screenH
+                        shadowElevation = 12.dp.toPx()
+                        shape = sheetShape
+                        // this. — PlayerScreen's local ClipSession `clip`
+                        // shadows the GraphicsLayerScope property otherwise.
+                        this.clip = true
+                    }
+                    .nestedScroll(sheetScroll)
+                    .background(MaterialTheme.colorScheme.background, sheetShape)
+                    .then(if (sheetOnScreen) Modifier else Modifier.semantics { invisibleToUser() })
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    // Sheet drag handle; drags here (or anywhere off the
+                    // list) fall through to the Scaffold's detector.
+                    Box(
+                        Modifier
+                            .padding(top = 10.dp)
+                            .size(width = 36.dp, height = 4.dp)
+                            .background(
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                CircleShape
+                            )
+                            .align(Alignment.CenterHorizontally)
+                    )
+                    QueuePage()
+                }
+            }
+        }                   // padded content box
     }                   // Scaffold content lambda
 
     // Chapter picker sheet (design 1: bottom sheet list). Only reachable
