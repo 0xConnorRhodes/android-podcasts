@@ -175,11 +175,10 @@ note "podcast B kept feed order after A was switched"
 e2e_tap_text "Filter episodes"
 e2e_wait_text "Newest first" 10
 e2e_screenshot 05-beta-menu-no-sort-chosen
-# Dismiss the popup. Its scrim marks the activity's nodes invisibleToUser
-# (same trap as 10-queue's parked sheet), so the title text is not in the
-# dump — tap the popup's non-clickable "Sort order" header instead; the
-# click falls through to the scrim and closes the menu. Then back to home.
-e2e_tap_text "Sort order"
+# Popup content eats taps (even on non-clickable header text), so there is
+# no in-popup scrim target. Close the menu with BACK, then BACK again to
+# leave the screen; the wait below verifies where we landed.
+adb_e shell input keyevent 4
 sleep 1
 adb_e shell input keyevent 4
 e2e_wait_text "E2E Sort Alpha" 15
