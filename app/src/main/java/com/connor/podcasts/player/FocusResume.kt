@@ -23,8 +23,9 @@ fun anotherAppIsPlaying(active: List<ActivePlayer>): Boolean {
     if (active.isEmpty()) return false
     if (active.size == 1) {
         val only = active[0]
-        val maybeUs = only.contentType == CONTENT_TYPE_SPEECH &&
-            (only.usage == USAGE_MEDIA || only.usage == USAGE_UNKNOWN)
+        val maybeUs = only.contentType == FocusResumeController.CONTENT_TYPE_SPEECH &&
+            (only.usage == FocusResumeController.USAGE_MEDIA ||
+                only.usage == FocusResumeController.USAGE_UNKNOWN)
         if (maybeUs) return false
     }
     return true
