@@ -165,6 +165,14 @@ fun applyEpisodeSort(eps: List<Episode>, order: String?, ts: (String) -> Long?):
         else -> eps
     }
 
+/** Subscriptions that feed the New-episodes inbox: live, and not excluded.
+ *  Exclusion is a pure listing filter — playback state, downloads, and the
+ *  queue of an excluded podcast are untouched, and the filter applies
+ *  before the inbox's 7-day window and render cap (those see only the
+ *  surviving subs). Slugs missing from [excluded] stay in. */
+fun applyNewExclusion(subs: List<Subscription>, excluded: Set<String>): List<Subscription> =
+    subs.filter { !it.deleted && it.slug !in excluded }
+
 // --- JSON codecs (org.json keeps the app dependency-light) ------------------
 
 fun Subscription.toJson(): JSONObject = JSONObject().apply {

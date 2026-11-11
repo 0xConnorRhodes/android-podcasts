@@ -162,6 +162,9 @@ class App : Application() {
     fun unsubscribe(slug: String) {
         val sub = subs.bySlug(slug)
         subs.remove(slug)
+        // An exclusion without a subscription is dead weight and would
+        // surprise a resubscriber with an empty inbox — clear it.
+        settings.setNewExcluded(slug, false)
         sub?.let { applicationScope.launch { sync.pushSub(it.copy(deleted = true, updatedAt = nowIso())) } }
     }
 
