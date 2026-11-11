@@ -1,40 +1,30 @@
-* Rebuild the window on fold/unfold — fixes the progressive player-screen drift on the foldable
+* Hide individual podcasts from the New-episodes page
 <2026-11-10 Tue>
 
-Connor's the foldable: every fold/unfold cycle shifted the player
-screen one system-bar inset further down, until the Skip silence row was
-cut off at the screen edge and rendered inside the gesture area — both
-folded and unfolded. (The chapter chip crowding the episode title in his
-screenshot was the same downward shift moving the title row mid-screen.)
+v77 adds a per-podcast exclusion for the New page (the cross-subscription
+inbox): a new "New episodes" section in the podcast screen's filter menu
+(the same menu as the episode filters and sort order) with a checkable
+"Show in New" item — unchecked hides the podcast from New, with a
+snackbar and a "Hidden from New" label under the podcast title while
+hidden. Excluded podcasts stay fully subscribed: their pages, playback,
+downloads, and queue entries are untouched; only the New listing drops
+them (the exclusion applies before the 7-day window and the 100-row cap,
+and the filter chips and summary line recount accordingly).
 
-Root cause: MainActivity declared =android:configChanges=
-(orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|
-uiMode|density — template boilerplate since the app was scaffolded), so
-the activity's window survived the phone's display switches in place.
-Nothing in the app's Compose tree accumulates offset state (dragY resets,
-sheetY is a fraction of fresh screenH, Scaffold insets replace per
-dispatch) and the app relayouts pixel-stable across 20+ fold cycles on
-the fold AVDs (API 35 and 36, leisurely and rapid, with screen
-off/on, background folds, mid-animation folds, resizes, density cycles,
-rotations) — but the AVD never MOVES a window between displays
-(mDisplayId stays 0), so only the real device exercises the
-surviving-window path, where insets/surface state across the two
-physical panels accumulated one inset per cycle. The app-side ingredient
-was the in-place config handling.
+Undo lives on the New page itself: a "N podcasts hidden from New ·
+Manage" row under the filter chips (rendered even when the inbox is
+empty, so exclusions are never a dead end) opens a dialog listing every
+hidden podcast with a "Show" button; un-excluding re-inserts its
+episodes immediately. The exclusion set is device-local (SharedPreferences
+StringSet =newExcluded= in SettingsStore, same shelf as the per-podcast
+sort order — not synced), and is cleared on unsubscribe so a resubscribe
+starts un-excluded.
 
-Fix: remove the =android:configChanges= override. Each fold/unfold now
-relaunches the activity and rebuilds the window from scratch — the
-platform default that cannot accumulate (audiobook_player, with no
-configChanges line, never drifted). Playback is owned by
-PlaybackService and keeps playing through the relaunch; UI state is
-rememberSaveable-backed. Regression guard:
-=scripts/android-e2e/podcasts/55-fold-player-stability.sh= folds/unfolds
-the player N times on the real-device fold AVD and asserts per state
-that the player is up, the Collapse chevron sits at the same y (no
-downward drift), and the Skip silence row stays fully above the
-navigation-bar gesture area. movie_player and notes carry the same
-configChanges line and the same exposure; left untouched until they
-show the symptom.
+E2E =55-exclude-from-new= covers the round trip (exclude, vanish,
+manage-restore, persistence across relaunch); the filter itself is unit
+tested (=applyNewExclusion=, SettingsStore Robolectric tests). It runs
+its fixture on port 8124: a stray foreign server bound to 8123 on the
+build host silently 404'd a 15-new-page run while debugging.
 
 * Removed the v74 auto-resume after audio focus loss
 <2026-11-10 Tue>

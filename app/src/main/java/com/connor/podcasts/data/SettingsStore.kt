@@ -71,6 +71,25 @@ class SettingsStore(context: Context) {
         prefs.edit { putString("sort_$slug", order) }
     }
 
+    /** Podcasts hidden from the New-episodes inbox. Local-only, not synced,
+     *  same shelf as the per-podcast sort order. A StateFlow (not a getter)
+     *  because the inbox rebuild re-keys on it: un-excluding must re-insert
+     *  the podcast's episodes without reopening the screen. Cleared when the
+     *  podcast is unsubscribed so a resubscribe starts un-excluded. */
+    private val _newExcluded = MutableStateFlow(
+        prefs.getStringSet(KEY_NEW_EXCLUDED, null).orEmpty().toSet()
+    )
+    val newExcluded: StateFlow<Set<String>> = _newExcluded
+
+    fun isNewExcluded(slug: String): Boolean = slug in _newExcluded.value
+
+    fun setNewExcluded(slug: String, excluded: Boolean) {
+        val next = _newExcluded.value.toMutableSet()
+        if (excluded) next += slug else next -= slug
+        _newExcluded.value = next.toSet()
+        prefs.edit { putStringSet(KEY_NEW_EXCLUDED, _newExcluded.value) }
+    }
+
     fun setDefaultGainDb(gain: Float) {
         _defaultGainDb.value = gain
         prefs.edit {
@@ -113,6 +132,7 @@ class SettingsStore(context: Context) {
         private const val KEY_GRID_TITLES = "gridShowTitles"
         private const val KEY_CLIP_FOLDER = "clipFolderUri"
         private const val KEY_GAIN_MIGRATED = "gainMigratedTrueDb"
+        private const val KEY_NEW_EXCLUDED = "newExcluded"
 
         fun defaultDeviceName(): String = android.os.Build.MODEL ?: "android"
     }

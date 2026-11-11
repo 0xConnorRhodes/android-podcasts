@@ -19,6 +19,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -33,6 +35,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -55,6 +58,7 @@ import com.connor.podcasts.data.EpisodeState
 import com.connor.podcasts.data.FeedSnapshot
 import com.connor.podcasts.data.QueueItem
 import com.connor.podcasts.data.Subscription
+import com.connor.podcasts.data.applyNewExclusion
 import com.connor.podcasts.data.matchesContentFilter
 import com.connor.podcasts.data.parseDateMs
 import com.connor.podcasts.telemetry.Telemetry
@@ -118,9 +122,11 @@ fun NewScreen(
     val app = App.get()
     val subs by app.subs.subs.collectAsState()
     val states by app.episodes.states.collectAsState()
+    val excluded by app.settings.newExcluded.collectAsState()
     val refreshing = remember { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf("all") }
     var showEpisode by remember { mutableStateOf<NewEntry?>(null) }
+    var showHidden by remember { mutableStateOf(false) }
     val dateCache = remember { DateCache() }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -139,8 +145,8 @@ fun NewScreen(
     // means the first build is still running.
     var inbox by remember { mutableStateOf<List<NewEntry>?>(null) }
     val all = inbox ?: emptyList()
-    LaunchedEffect(subs, states) {
-        val live = subs.filter { !it.deleted }
+    LaunchedEffect(subs, states, excluded) {
+        val live = applyNewExclusion(subs, excluded)
         withContext(Dispatchers.Default) {
             val cutoffMs = System.currentTimeMillis() - NEW_WINDOW_MS
             inbox = buildList {
@@ -230,6 +236,50 @@ fun NewScreen(
         )
     }
 
+    // See and undo exclusions without visiting each podcast. "Show"
+    // re-inserts the podcast's episodes immediately (the inbox build
+    // re-keys on the exclusion flow).
+    if (showHidden) {
+        val hiddenSubs = subs.filter { !it.deleted && it.slug in excluded }
+        AlertDialog(
+            onDismissRequest = { showHidden = false },
+            title = { Text("Hidden from New") },
+            text = {
+                Column {
+                    if (hiddenSubs.isEmpty()) {
+                        Text("No podcasts are hidden.", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    for (s in hiddenSubs) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                        ) {
+                            Text(
+                                s.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { app.settings.setNewExcluded(s.slug, false) }) {
+                                Text("Show")
+                            }
+                        }
+                    }
+                    Text(
+                        "Hidden podcasts stay subscribed — their episodes just don't appear here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHidden = false }) { Text("Done") }
+            }
+        )
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -290,15 +340,18 @@ fun NewScreen(
                         CircularProgressIndicator()
                     }
                 }
-                all.isEmpty() -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            "No new episodes",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                }
-                else -> Column {
+                // The manage row lives outside the empty-state switch so
+                // exclusions stay undoable even when every podcast is
+                // hidden and the inbox reads "No new episodes".
+                else -> Column(Modifier.fillMaxSize()) {
+                    if (all.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                            Text(
+                                "No new episodes",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    } else {
                     if (entries.isNotEmpty()) {
                         Text(
                             (if (all.size > entries.size) "Newest ${entries.size} of ${all.size} episodes · "
@@ -318,6 +371,9 @@ fun NewScreen(
                             filter == "unplayed") { filter = "unplayed" }
                         Chip("In progress", all.count { inProgress(it) },
                             filter == "progress") { filter = "progress" }
+                    }
+                    if (excluded.isNotEmpty()) {
+                        HiddenRow(excluded.size) { showHidden = true }
                     }
                     if (entries.isEmpty()) {
                         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -362,9 +418,36 @@ fun NewScreen(
                             }
                         }
                     }
+                    }
                 }
             }
         }
+    }
+}
+
+/** Compact affordance showing exclusions exist; opens the manage dialog
+ *  (see-and-undo without visiting each podcast's page). */
+@Composable
+private fun HiddenRow(count: Int, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Icon(
+            Icons.Filled.VisibilityOff,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            "$count ${if (count == 1) "podcast" else "podcasts"} hidden from New · Manage",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 8.dp)
+        )
     }
 }
 

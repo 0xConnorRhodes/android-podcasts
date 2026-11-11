@@ -76,4 +76,26 @@ class ModelsTest {
         val ms = parseDateMs("Sat, 14 Jun 2025 10:00:00 GMT")
         assertEquals(1749895200000L, ms)
     }
+
+    private fun sub(slug: String, deleted: Boolean = false) = Subscription(
+        slug = slug, title = slug, feedUrl = "https://example.com/$slug.xml",
+        source = "rss", addedAt = "", updatedAt = "", deleted = deleted
+    )
+
+    @Test
+    fun `new-exclusion drops excluded and deleted, keeps the rest`() {
+        val subs = listOf(
+            sub("a"),
+            sub("b", deleted = true),
+            sub("c")
+        )
+        val kept = applyNewExclusion(subs, excluded = setOf("a", "gone-forever"))
+        assertEquals(listOf("c"), kept.map { it.slug })
+    }
+
+    @Test
+    fun `new-exclusion with empty set keeps all live subs`() {
+        val subs = listOf(sub("a"), sub("b", deleted = true))
+        assertEquals(listOf("a"), applyNewExclusion(subs, emptySet()).map { it.slug })
+    }
 }

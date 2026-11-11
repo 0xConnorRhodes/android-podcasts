@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -128,6 +129,7 @@ fun PodcastScreen(
     var selection by remember(slug) { mutableStateOf<Set<String>>(emptySet()) }
     var filter by remember(slug) { mutableStateOf(app.settings.episodeFilter(slug)) }
     var sort by remember(slug) { mutableStateOf(app.settings.episodeSort(slug)) }
+    var newExcluded by remember(slug) { mutableStateOf(app.settings.isNewExcluded(slug)) }
     var showEpisode by remember(slug) { mutableStateOf<Episode?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -330,6 +332,42 @@ fun PodcastScreen(
                                     )
                                 }
                                 HorizontalDivider()
+                                // Exclude this podcast from the New inbox.
+                                // Same sectioned-menu pattern as "Sort
+                                // order"; check = shown in New, eye-off =
+                                // hidden (still subscribed everywhere else).
+                                Text(
+                                    "New episodes",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp)
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Show in New") },
+                                    trailingIcon = {
+                                        if (!newExcluded) {
+                                            Icon(Icons.Filled.Check, contentDescription = null)
+                                        } else {
+                                            Icon(
+                                                Icons.Filled.VisibilityOff,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        newExcluded = !newExcluded
+                                        app.settings.setNewExcluded(slug, newExcluded)
+                                        showFilterMenu = false
+                                        scope.launch {
+                                            snackbar.showSnackbar(
+                                                if (newExcluded) "Hidden from New episodes"
+                                                else "Back in New episodes"
+                                            )
+                                        }
+                                    }
+                                )
+                                HorizontalDivider()
                                 DropdownMenuItem(
                                     text = { Text("Content filter…") },
                                     onClick = {
@@ -393,6 +431,24 @@ fun PodcastScreen(
                                 Text("video channel",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            // Visible state marker while this podcast is
+                            // hidden from the New inbox.
+                            if (newExcluded) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Filled.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        "Hidden from New",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }
