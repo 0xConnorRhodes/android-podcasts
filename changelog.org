@@ -1,5 +1,35 @@
+* v79 — canonical rebuild from merged main; release guard added after v78 shipped a stale tree
+<2026-11-11 Wed>
+
+The installed v78 was missing the v77 feature "hide a podcast from the
+New-episodes page" (Show in New toggle, Hidden from New pill, Manage row).
+Diagnosis from the build records on the build host (~/.cache/android-release/last.log):
+v78's gradle ran in the fold-branch worktree
+(t3-podcast-player-fold--e1c06ebdc205fb8d, then at 655177b) and the release
+log's SRCHASH (608881cc4951...) matches a git archive of exactly that tree —
+while merged main (575e357, current origin/main) hashes 2c6618bd14a9... The
+fold branch predated 7e933c325 (hide-from-New), so the APK was built from a
+tree that never contained the feature. Nothing was wrong with the merge on
+main; the release was simply built from the wrong worktree, and several
+concurrent dev sessions had edited the app at once.
+
+v79 is built from current origin/main, which contains everything: the
+hide-from-New feature, the fold/unfold window-rebuild fix, per-podcast
+episode sort order, and all earlier work. Verified in ONE build: unit tests
+plus the android-e2e scenarios 55-exclude-from-new.sh (hide-from-New) and
+55-fold-player-stability.sh (fold stability).
+
+Prevention, in scripts/bin/android-release (survives this incident only if
+it ships): (a) a freshness guard — the script fetches origin/main before
+every release and refuses to release any tree that does not contain it,
+naming the missing commits; (b) a version guard — refusing any release
+whose version is not strictly greater than the highest version of that app
+already deployed in the sync folder. Full write-up in
+$home_repo/apps/android/learnings/v78-shipped-from-unmerged-branch.md.
+
 * Rebuild the window on fold/unfold — fixes the progressive player-screen drift on the foldable
 <2026-11-10 Tue>
+
 
 Connor's the foldable: every fold/unfold cycle shifted the player
 screen one system-bar inset further down, until the Skip silence row was
