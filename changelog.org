@@ -1,3 +1,43 @@
+* v84 — mini player swipe-up: drag-linked expand (the audiobook FingerFollow interaction)
+<2026-11-12 Thu>
+
+Swiping up on the mini player bar now expands the full player the way
+the audiobook player's does (their v57-v59 FingerFollowSheet bar pull):
+the drag births the player at the finger's position and tracks it frame
+by frame through the whole gesture, mid-drag reversals included — not
+a swipe that triggers an independent animation after the finger lifts.
+The expand settle rule is copied from the audiobook bar: commit to
+fully open at 40dp of shown drag distance, or on an upward fling at
+500dp/s or faster; anything less springs back down into the bar
+(spring(StiffnessMediumLow)); the birth distance is 24dp.
+
+Mechanics (the audiobook PlaybackOpenDrag protocol): the bar's new
+expandPlayerOnDrag modifier owns the opening drag and writes the
+player's offset as a fraction of screen height into a shared
+PlayerOpenDrag state. MainActivity skips the slide-in for a drag birth,
+PlayerScreen is born AT the drag position and mirrors the fraction
+(PlayerOpenDragMirror) until the bar's settle animation hands ownership
+back: a parked handback closes the player seamlessly (it is already
+fully offscreen), a handback at 0 stays open and the player's own
+collapse takes over. Collapse is untouched — the player reached by
+swipe-up dismisses with the same Settings-configured swipe-down
+distance (50/100/150/200dp, default 150) as the tap-opened one,
+judged positionally at release. Taps are untouched: tapping the bar
+still expands, and the play/pause and queue buttons keep their taps
+(the drag claims the pointer stream only after touch slop, so a tap on
+either never expands).
+
+Tests: MiniPlayerExpandDragTest pins the bar gesture (birth once at
+24dp, spring-back below commit, fling commit, mid-drag reversal,
+tap and button taps) and the settle rule's inclusive 40dp/500dp/s
+boundaries; PlayerOpenDragMirrorTest pins the handoff (the offset
+follows the fraction, handback at 0 stays open, parked handback
+aborts). New e2e 65-mini-player-swipe-up.sh covers the slow drag past
+commit (screenrecord + mid-drag frames as drag-linked evidence), the
+short-drag spring-back, the mid-drag reversal, the fling, tap expand,
+play/pause tap, and swipe-down collapse at the 150dp default and the
+50dp setting on the swipe-up-opened player.
+
 * v83 — configurable swipe-down dismiss distance (50/100/150/200dp)
 <2026-11-11 Wed>
 

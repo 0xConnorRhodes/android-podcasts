@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -30,6 +31,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.connor.podcasts.ui.HomeScreen
 import com.connor.podcasts.ui.NewScreen
+import com.connor.podcasts.ui.PlayerOpenDrag
 import com.connor.podcasts.ui.PlayerScreen
 import com.connor.podcasts.ui.PodcastScreen
 import com.connor.podcasts.ui.SettingsScreen
@@ -78,6 +80,12 @@ private fun AppNav() {
     // What the player opens with: 0 = just the player, 1 = the queue
     // sheet already up. The miniplayer's queue button lands on the sheet.
     var playerOpenPage by rememberSaveable { mutableIntStateOf(0) }
+    // Set at open time (read once inside the callback, no per-frame
+    // subscription): the mini bar's swipe-up expand births the player AT
+    // the finger's position, so the entry slide-in must not run — the
+    // player's own offset (dragY) starts at the drag and the bar's settle
+    // animates it from there. A tap open keeps the slide.
+    var playerOpenFromDrag by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         NavHost(
             navController = nav,
@@ -91,7 +99,10 @@ private fun AppNav() {
                 HomeScreen(
                     onOpenPodcast = { slug -> nav.navigate("pod/$slug") },
                     onOpenSettings = { nav.navigate("settings") },
-                    onOpenPlayer = { playerOpenPage = 0; playerOpen = true },
+                    onOpenPlayer = {
+                        playerOpenFromDrag = PlayerOpenDrag.fraction.value != null
+                        playerOpenPage = 0; playerOpen = true
+                    },
                     onOpenQueue = { playerOpenPage = 1; playerOpen = true },
                     onOpenNew = { nav.navigate("new") }
                 )
@@ -100,7 +111,10 @@ private fun AppNav() {
                 NewScreen(
                     onBack = { nav.popBackStack() },
                     onOpenSettings = { nav.navigate("settings") },
-                    onOpenPlayer = { playerOpenPage = 0; playerOpen = true },
+                    onOpenPlayer = {
+                        playerOpenFromDrag = PlayerOpenDrag.fraction.value != null
+                        playerOpenPage = 0; playerOpen = true
+                    },
                     onOpenQueue = { playerOpenPage = 1; playerOpen = true }
                 )
             }
@@ -109,7 +123,10 @@ private fun AppNav() {
                 PodcastScreen(
                     slug = slug,
                     onBack = { nav.popBackStack() },
-                    onOpenPlayer = { playerOpenPage = 0; playerOpen = true },
+                    onOpenPlayer = {
+                        playerOpenFromDrag = PlayerOpenDrag.fraction.value != null
+                        playerOpenPage = 0; playerOpen = true
+                    },
                     onOpenQueue = { playerOpenPage = 1; playerOpen = true }
                 )
             }
@@ -119,7 +136,12 @@ private fun AppNav() {
         }
         AnimatedVisibility(
             visible = playerOpen,
-            enter = slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it },
+            // Drag births skip the slide-in entirely: the player is already
+            // positioned at the finger (dragY), and a slide running under it
+            // would fight the mirror. EnterTransition.None places it
+            // immediately; the mini bar's settle does the motion.
+            enter = if (playerOpenFromDrag) EnterTransition.None
+            else slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it },
             // Closing is choreographed inside PlayerScreen (the pane slides
             // itself off-screen, then clears the flag): unmount instantly.
             exit = ExitTransition.None
@@ -129,7 +151,13 @@ private fun AppNav() {
             // re-entry and ignore initialPage. A new key forces fresh state
             // that honors it (0 = player, 1 = queue sheet open).
             key(playerOpenPage) {
-                PlayerScreen(onBack = { playerOpen = false }, initialPage = playerOpenPage)
+                PlayerScreen(
+                    onBack = {
+                        playerOpen = false
+                        playerOpenFromDrag = false
+                    },
+                    initialPage = playerOpenPage
+                )
             }
         }
     }
