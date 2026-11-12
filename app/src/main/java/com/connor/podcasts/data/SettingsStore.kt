@@ -46,6 +46,19 @@ class SettingsStore(context: Context) {
     private val _clipFolderUri = MutableStateFlow(prefs.getString(KEY_CLIP_FOLDER, null))
     val clipFolderUri: StateFlow<String?> = _clipFolderUri
 
+    /** Swipe down on the full player to dismiss it: the commit distance in
+     *  dp, judged from the raw drag displacement at release. Default 150dp,
+     *  matching the podcasts app's mini-player setting. */
+    private val _dismissSwipeDp = MutableStateFlow(
+        prefs.getInt(KEY_DISMISS_SWIPE_DP, DEFAULT_DISMISS_SWIPE_DP)
+    )
+    val dismissSwipeDp: StateFlow<Int> = _dismissSwipeDp
+
+    fun setDismissSwipeDp(distanceDp: Int) {
+        _dismissSwipeDp.value = distanceDp
+        prefs.edit { putInt(KEY_DISMISS_SWIPE_DP, distanceDp) }
+    }
+
     fun setDeviceName(name: String) {
         _deviceName.value = name.trim().ifEmpty { defaultDeviceName() }
         prefs.edit { putString(KEY_DEVICE, _deviceName.value) }
@@ -124,7 +137,13 @@ class SettingsStore(context: Context) {
     }
 
     companion object {
+        /** Commit distance options for the player swipe-down dismiss (dp),
+         *  most sensitive first — mirrored in the audiobooks app's setting. */
+        val DISMISS_SWIPE_OPTIONS = intArrayOf(50, 100, 150, 200)
+        const val DEFAULT_DISMISS_SWIPE_DP = 150
+
         private const val KEY_DEVICE = "deviceName"
+        private const val KEY_DISMISS_SWIPE_DP = "dismissSwipeDp"
         private const val KEY_GAIN = "defaultGainDb"
         private const val KEY_UNMETERED = "refreshUnmeteredOnly"
         private const val KEY_SKIP_SILENCE = "skipSilence"

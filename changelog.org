@@ -1,38 +1,3 @@
-* v80 — show notes no longer render under the player header icons, unfolded or folded
-<2026-11-11 Wed>
-
-Connor's screenshot (Pixel 9 Pro Fold, unfolded, show notes open): the
-description's first line ran edge to edge underneath the player header
-row. The Collapse chevron covered its first words and the Clip /
-Previous-positions icons covered its last word. Root cause: the header
-Row was a direct sibling inside BoxWithConstraints (a Box), so it
-floated over the pane/controls layout and reserved no layout space;
-the show-notes pane starts at the top of its slot, so its text began
-under the icons. Cover art never showed it because the art is a
-centered square below the header, but the scrollable notes text fills
-the pane from the top.
-
-Fix, in PlayerScreen: the header row and the pane/controls layout now
-live in a Column, the header in flow reserving its real height in both
-the stacked and side-by-side layouts, in both fold postures. No
-hardcoded inset: the space reserved is exactly the header row's own
-height.
-
-Same screenshot, second defect: the episode title was capped at a
-fixed 190dp beside the chapter chip, a width sized for the narrow
-folded phone. On the wide unfolded window the title squeezed into a
-narrow multi-line column crowding the "Welcome to The Launch!" chip
-while most of the row sat empty. Both caps are now fractions of the
-row's actual width (title up to 58%, chip up to 38% plus the gap), so
-the pair cannot collide in either posture and the title takes one line
-when the window is wide.
-
-Regression guard: scripts/android-e2e/podcasts/60-shownotes-header.sh
-(fold AVD; a fixture episode mirroring the screenshot asserts the notes
-text starts below the header row, intersects neither header icon, and
-the title and chip do not intersect, across 3 fold/unfold cycles, with
-screenshots of both states and a scrolled notes view).
-
 * v79 — canonical rebuild from merged main; release guard added after v78 shipped a stale tree
 <2026-11-11 Wed>
 

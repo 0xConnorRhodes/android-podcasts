@@ -1,5 +1,6 @@
 package com.connor.podcasts.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -33,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts.App
+import com.connor.podcasts.data.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -41,6 +44,7 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(onBack: () -> Unit) {
     val app = App.get()
     val device by app.settings.deviceName.collectAsState()
+    val dismissSwipeDp by app.settings.dismissSwipeDp.collectAsState()
     val defaultGain by app.settings.defaultGainDb.collectAsState()
     val unmeteredOnly by app.settings.refreshUnmeteredOnly.collectAsState()
     val subs by app.subs.subs.collectAsState()
@@ -131,6 +135,35 @@ fun SettingsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(20.dp))
             HorizontalDivider()
             Spacer(Modifier.height(20.dp))
+
+            Spacer(Modifier.height(20.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(20.dp))
+
+            Text("Swipe down to dismiss player", style = MaterialTheme.typography.titleSmall)
+            Text("How far to drag the player down before it collapses to the mini player.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingsStore.DISMISS_SWIPE_OPTIONS.forEach { distanceDp ->
+                val label = when (distanceDp) {
+                    SettingsStore.DISMISS_SWIPE_OPTIONS.first() -> "$distanceDp dp — most sensitive"
+                    SettingsStore.DISMISS_SWIPE_OPTIONS.last() -> "$distanceDp dp — least sensitive"
+                    else -> "$distanceDp dp"
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { app.settings.setDismissSwipeDp(distanceDp) }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = distanceDp == dismissSwipeDp,
+                        onClick = { app.settings.setDismissSwipeDp(distanceDp) }
+                    )
+                    Text(label, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
 
             Text("Library", style = MaterialTheme.typography.titleSmall)
             val finished = states.values.count { it.finished }
