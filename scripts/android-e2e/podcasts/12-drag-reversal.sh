@@ -114,28 +114,36 @@ if [ "$BASE_TOP" = "ABSENT" ]; then
 fi
 note "baseline: Collapse top y = $BASE_TOP"
 
-# --- THE REVERSAL GESTURE: one touch, down 350px then up 550px --------------
-# A single adb shell invocation chains the motionevents, so the finger
-# never lifts between the down-drag and the up-drag. Start on the cover
-# art (540,1200): drags there reach the Scaffold's vertical detector.
-GESTURE=$(python3 - <<'EOF'
-x, y0, down, up = 540, 1200, 350, 550
+# --- REVERSAL GESTURES -------------------------------------------------------
+# One touch, two legs: drag D1 px in one direction, then D2 px back the
+# other way, finger never lifting. A single adb shell invocation chains
+# the motionevents. $1=x $2=y0 $3=d1(signed, + = down) $4=d2(signed)
+reversal_gesture() {
+    local gesture
+    gesture=$(python3 - "$1" "$2" "$3" "$4" <<'EOF'
+import sys
+x, y0, d1, d2 = map(int, sys.argv[1:5])
 cmds = [f"input motionevent DOWN {x} {y0}"]
 y = y0
-while y < y0 + down:
-    y = min(y + 50, y0 + down)
-    cmds.append(f"input motionevent MOVE {x} {y} && sleep 0.12")
-target = y0 + down - up
-while y > target:
-    y = max(y - 50, target)
-    cmds.append(f"input motionevent MOVE {x} {y} && sleep 0.12")
+for d in (d1, d2):
+    target = y + d
+    step = 50 if d > 0 else -50
+    while (step > 0 and y < target) or (step < 0 and y > target):
+        y = min(y + step, target) if step > 0 else max(y + step, target)
+        cmds.append(f"input motionevent MOVE {x} {y} && sleep 0.12")
 cmds.append("sleep 0.4")
 cmds.append(f"input motionevent UP {x} {y}")
 print(" && ".join(cmds))
 EOF
-)
-adb_e shell "$GESTURE"
-sleep 2
+    )
+    adb_e shell "$gesture"
+    sleep 2
+}
+
+# Reversal A (the reported bug): down 350px then up 550px on the player.
+# Start on the cover art (540,1200): drags there reach the Scaffold's
+# vertical detector.
+reversal_gesture 540 1200 350 -550
 e2e_screenshot 02-after-reversal
 
 # The sheet must not be on screen in ANY position: parked sheet nodes
@@ -154,45 +162,70 @@ if [ "$DIFF" -gt 24 ]; then
     echo "e2e: FAIL — reversal stranded the player ${DIFF}px from its rest position (Collapse top $TOP vs baseline $BASE_TOP)" >&2
     exit 1
 fi
-note "reversal in one touch: player back at rest (Collapse top $TOP vs baseline $BASE_TOP), sheet fully parked"
+note "reversal A in one touch: player back at rest (Collapse top $TOP vs baseline $BASE_TOP), sheet fully parked"
 
-# --- normal gestures still work afterwards ----------------------------------
-# Swipe up opens the sheet fully.
-adb_e shell input swipe 540 2250 540 700 300
+# Reversal B: up 550px then back down 350px on the player (one touch,
+# starting low on the empty strip). The sheet target latches on the up
+# leg; net displacement is 200px toward open, past the 56dp commit, so
+# the sheet must end FULLY open — and the player must be untouched.
+reversal_gesture 540 2000 -550 350
+e2e_screenshot 03-after-reversal-b
 e2e_wait_text "NOW PLAYING" 10
 e2e_wait_text "UP NEXT" 10
-e2e_screenshot 03-sheet-open
-note "swipe up opens the sheet after the reversal"
-
-# Swipe down on the sheet chrome dismisses it; player still at rest.
-HDR_Y=$(e2e_node_center "NOW PLAYING" | cut -d" " -f2)
-adb_e shell input swipe 200 "$HDR_Y" 200 $((HDR_Y + 1300)) 300
-sleep 1
-if e2e_text_on_screen "NOW PLAYING"; then
-    echo "e2e: FAIL — swipe down did not dismiss the sheet after the reversal" >&2
-    exit 1
-fi
 TOP=$(collapse_top)
 if [ "$TOP" = "ABSENT" ]; then
-    echo "e2e: FAIL — player gone after sheet dismissal (Collapse absent)" >&2
+    echo "e2e: FAIL — player gone after reversal B (Collapse absent)" >&2
     exit 1
 fi
 DIFF=$((TOP - BASE_TOP)); DIFF=${DIFF#-}
 if [ "$DIFF" -gt 24 ]; then
-    echo "e2e: FAIL — player not at rest after sheet dismissal (Collapse top $TOP vs baseline $BASE_TOP)" >&2
+    echo "e2e: FAIL — reversal B moved the player ${DIFF}px (Collapse top $TOP vs baseline $BASE_TOP)" >&2
+    exit 1
+fi
+note "reversal B: sheet fully open, player untouched at rest"
+
+# Dismiss the sheet normally (chrome swipe down); player still at rest.
+HDR_Y=$(e2e_node_center "NOW PLAYING" | cut -d" " -f2)
+adb_e shell input swipe 200 "$HDR_Y" 200 $((HDR_Y + 1300)) 300
+sleep 1
+if e2e_text_on_screen "NOW PLAYING"; then
+    echo "e2e: FAIL — swipe down did not dismiss the sheet after reversal B" >&2
     exit 1
 fi
 e2e_screenshot 04-sheet-dismissed
-note "swipe down dismisses the sheet; player at rest"
+note "swipe down dismisses the sheet after reversal B"
 
-# Swipe down on the player collapses to the list.
+# Reversal C: with the sheet OPEN, drag down 350px then back up 550px in
+# one touch (start on the sheet chrome). Net displacement is toward
+# open, so the sheet must stay fully open, header at its open position.
+adb_e shell input swipe 540 2250 540 700 300
+e2e_wait_text "NOW PLAYING" 10
+HDR_Y=$(e2e_node_center "NOW PLAYING" | cut -d" " -f2)
+reversal_gesture 200 "$HDR_Y" 350 -550
+e2e_screenshot 05-after-reversal-c
+e2e_assert_text "NOW PLAYING"
+HDR_Y2=$(e2e_node_center "NOW PLAYING" | cut -d" " -f2)
+DIFF=$((HDR_Y2 - HDR_Y)); DIFF=${DIFF#-}
+if [ "$DIFF" -gt 24 ]; then
+    echo "e2e: FAIL — reversal C stranded the open sheet ${DIFF}px from its open position (header y $HDR_Y2 vs $HDR_Y)" >&2
+    exit 1
+fi
+note "reversal C: open sheet stayed fully open (header y $HDR_Y2 vs $HDR_Y)"
+
+# Final dismissal, then swipe down on the player collapses to the list.
+adb_e shell input swipe 200 "$HDR_Y2" 200 $((HDR_Y2 + 1300)) 300
+sleep 1
+if e2e_text_on_screen "NOW PLAYING"; then
+    echo "e2e: FAIL — final swipe down did not dismiss the sheet" >&2
+    exit 1
+fi
 adb_e shell input swipe 540 900 540 2250 300
 sleep 1
 if e2e_text_on_screen "Collapse"; then
     echo "e2e: FAIL — swipe down on the player did not collapse to the list" >&2
     exit 1
 fi
-e2e_screenshot 05-collapsed-to-list
+e2e_screenshot 06-collapsed-to-list
 note "swipe down on the player collapsed to the list"
 
-echo "e2e: PASS — mid-drag reversal ends consistent (player at rest, sheet parked); swipe-up sheet, swipe-down dismiss, swipe-down collapse all still work" >&2
+echo "e2e: PASS — mid-drag reversals end consistent for both targets (player at rest / sheet parked or fully open); swipe-up sheet, swipe-down dismiss, swipe-down collapse all still work" >&2
