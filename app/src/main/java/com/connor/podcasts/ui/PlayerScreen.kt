@@ -175,7 +175,6 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
     val subs by app.subs.subs.collectAsState()
     val defaultGain by app.settings.defaultGainDb.collectAsState()
     val skipSilence by app.settings.skipSilence.collectAsState()
-    val dismissSwipeDp by app.settings.dismissSwipeDp.collectAsState()
     var showNotes by rememberSaveable { mutableStateOf(false) }
     var showPreamp by rememberSaveable { mutableStateOf(false) }
     var showChapters by rememberSaveable { mutableStateOf(false) }
@@ -335,15 +334,13 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
         modifier = Modifier
             .onSizeChanged { screenH = it.height }
             .offset { IntOffset(0, dragY.value.roundToInt()) }
-            .pointerInput(dismissSwipeDp) {
+            .pointerInput(Unit) {
                 // detectVerticalDragGestures only claims a gesture after
                 // vertical touch slop, so horizontal swipes (the seek
                 // slider's drag, queue-row swipe-to-dismiss, any future
                 // seek/brightness gestures) keep their axis untouched: a
                 // horizontal-dominant drag never reaches this detector.
-                // Keyed on the configured commit distance: changing it in
-                // Settings re-arms this detector with the new value.
-                val dismissPx = dismissSwipeDp.dp.toPx()
+                val dismissPx = 150.dp.toPx()
                 // The first decisive move latches the gesture's target for
                 // its whole life: upward (or any move while the queue sheet
                 // is open) drags the sheet; downward on the closed player
@@ -493,29 +490,42 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             )
             // Episode title with the current-chapter chip to its right;
             // the chip IS the chapters button (tap = picker sheet).
-            // Centered as one block; the title's width cap keeps the pair
-            // from pushing itself off-screen (title ellipsizes first, then
-            // the chip uses whatever width is left up to the screen edge).
+            // Centered as one block. Both caps are fractions of the row's
+            // ACTUAL width, not a fixed dp value: the old fixed 190.dp title
+            // cap (sized for a narrow folded phone) left the title squeezed
+            // into a narrow column crowding the chip on the wide unfolded
+            // window, even though most of the row was empty. Title gets up
+            // to 58% and the chip up to 38% (plus the 10.dp gap), so the
+            // pair can never collide in either posture and the title
+            // expands to one line when the window is wide.
             val chapterIdx = findChapterIndex(chapters, position)
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    now.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 190.dp)
-                )
-                if (chapterIdx >= 0) {
-                    Spacer(Modifier.width(10.dp))
-                    ChapterChip(
-                        chapter = chapters[chapterIdx],
-                        onClick = { showChapters = true }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val hasChip = chapterIdx >= 0
+                // Captured here: inside the Row lambda the
+                // BoxWithConstraintsScope receiver is no longer implicit.
+                val titleMax = if (hasChip) maxWidth * 0.58f else maxWidth
+                val chipMax = maxWidth * 0.38f
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        now.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = titleMax)
                     )
+                    if (hasChip) {
+                        Spacer(Modifier.width(10.dp))
+                        ChapterChip(
+                            chapter = chapters[chapterIdx],
+                            onClick = { showChapters = true },
+                            modifier = Modifier.widthIn(max = chipMax)
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -735,6 +745,12 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     }   // now != null
                 }
 
+                // The header row sits IN FLOW above the pane/controls layout
+                // (this Column), never as a floating sibling in the enclosing
+                // Box: floated, it reserved no space, so the show-notes text
+                // started at the pane top and ran underneath the chevron and
+                // the clip / history icons (Connor's 2026-11-11 screenshot).
+                Column(Modifier.fillMaxSize()) {
                 // AntennaPod collapses the player with a downward chevron;
                 // the collapse slides the pane down like the swipe gesture.
                 // Top right: clip scissors, then the previous-positions clock
@@ -795,7 +811,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 }
 
                 if (sideBySide) {
-                    Row(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                    Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
                         CoverPane(
                             Modifier
                                 .weight(0.45f)
@@ -817,7 +833,8 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 } else {
                     Column(
                         Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .padding(horizontal = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -831,6 +848,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                         controls()
                     }
                 }
+                }           // header + layout Column
                 }           // player pane
 
             // Up Next queue sheet. Always composed and parked one screen
@@ -1007,11 +1025,11 @@ private fun CoverWithPlayPauseBurst(
 /** The circled current-chapter name shown right of the episode title.
  *  Same text size as the episode title (titleLarge). */
 @Composable
-private fun ChapterChip(chapter: Chapter, onClick: () -> Unit) {
+private fun ChapterChip(chapter: Chapter, onClick: () -> Unit, modifier: Modifier = Modifier) {
     OutlinedButton(
         onClick = onClick,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 5.dp),
-        modifier = Modifier.heightIn(min = 40.dp)
+        modifier = modifier.heightIn(min = 40.dp)
     ) {
         Text(
             chapter.title,
