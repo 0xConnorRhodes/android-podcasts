@@ -47,10 +47,20 @@ import com.connor.podcasts.telemetry.Telemetry
  *    player is impossible by construction.
  *  - keeps the focus listener registered after a permanent loss (media3
  *    abandons; we do not) so that gain can arrive at all.
- *  - resumes after a focus pause only when, at gain time, no other
- *    playback configuration is active and the loss is at most
- *    [RESUME_WINDOW_MS] old. A user pause, a headphone unplug, or the
- *    end of the episode cancels any pending resume and abandons focus.
+ *  - resumes after a focus pause only when, at gain time, the number
+ *    of active playback configurations has not grown past what it was
+ *    when the loss hit, and the loss is at most [RESUME_WINDOW_MS]
+ *    old. (The raw count includes our own player's configuration —
+ *    it stays in the list while paused — and the public API offers no
+ *    way to tell ours apart: AudioPlaybackConfiguration exposes no
+ *    client uid/pid. AVD verification of the first version, which
+ *    required a raw count of 0, proved the point: the gain after a
+ *    phone call was vetoed by our own configuration, otherActive=1,
+ *    and playback never resumed. Comparing against the loss-time
+ *    baseline asks the question that actually matters: is anybody
+ *    playing now who was not already there when we were stopped?)
+ *    A user pause, a headphone unplug, or the end of the episode
+ *    cancels any pending resume and abandons focus.
  *  - treats transient losses (and can-duck losses — content type is
  *    SPEECH, which pauses when ducked) the way media3 did: pause, then
  *    resume on gain. Dictation holds transient focus for its whole
@@ -73,12 +83,23 @@ class PlaybackFocusController(
 
         fun abandon()
 
-        /** AudioManager.getActivePlaybackConfigurations().size right now. */
+        /**
+         * AudioManager.getActivePlaybackConfigurations().size right
+         * now. This is the RAW count: it includes this app's own
+         * player (a paused player's configuration stays in the list),
+         * and the public API cannot tell configurations apart by
+         * owner. Callers must compare counts, never expect 0 to mean
+         * "nobody else is playing".
+         */
         fun otherActiveCount(): Int
     }
 
     private var resumeOnGain = false
     private var lossAtMs = 0L
+
+    /** Raw active-configuration count captured when the current
+     *  resume was armed; the gain-time count must not exceed it. */
+    private var baselineActiveCount = -1
 
     /**
      * The playWhenReady value our own last internal play()/pause() will
@@ -118,6 +139,7 @@ class PlaybackFocusController(
     fun stop() {
         player.removeListener(listener)
         resumeOnGain = false
+        baselineActiveCount = -1
         gateway.abandon()
     }
 
@@ -135,6 +157,7 @@ class PlaybackFocusController(
     private fun onUserPlay() {
         // A deliberate play press always wins over a pending resume.
         resumeOnGain = false
+        baselineActiveCount = -1
         when (gateway.requestGain()) {
             AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
                 // Someone else holds focus right now; Android will deliver
@@ -142,6 +165,7 @@ class PlaybackFocusController(
                 // of playing over them.
                 resumeOnGain = true
                 lossAtMs = nowMs()
+                baselineActiveCount = gateway.otherActiveCount()
                 internalPause()
                 onEvent(
                     "playback_focus",
@@ -169,6 +193,7 @@ class PlaybackFocusController(
 
     private fun onUserStop() {
         resumeOnGain = false
+        baselineActiveCount = -1
         gateway.abandon()
     }
 
@@ -181,6 +206,7 @@ class PlaybackFocusController(
         resumeOnGain = true
         lossAtMs = nowMs()
         val otherActive = gateway.otherActiveCount()
+        baselineActiveCount = otherActive
         internalPause()
         onEvent(
             "playback_focus",
@@ -195,9 +221,15 @@ class PlaybackFocusController(
     private fun onFocusGain() {
         if (!resumeOnGain) return
         resumeOnGain = false
+        val baseline = baselineActiveCount
+        baselineActiveCount = -1
         val ageMs = nowMs() - lossAtMs
         val otherActive = gateway.otherActiveCount()
-        if (ageMs <= RESUME_WINDOW_MS && otherActive == 0) {
+        // The raw count includes our own player's configuration, so
+        // "nobody else is playing" cannot be count == 0. It is: the
+        // count has not grown past what it was when the loss hit
+        // (see the class doc; AVD-verified 2026-11-11).
+        if (ageMs <= RESUME_WINDOW_MS && baseline >= 0 && otherActive <= baseline) {
             internalPlay()
             onEvent(
                 "playback_focus",
@@ -205,6 +237,7 @@ class PlaybackFocusController(
                     "decision" to "resumed_focus_gain",
                     "positionMs" to player.currentPosition,
                     "otherActive" to otherActive,
+                    "baselineCount" to baseline,
                     "lossAgeMs" to ageMs
                 )
             )
@@ -215,6 +248,7 @@ class PlaybackFocusController(
                     "decision" to "held_focus_gain",
                     "positionMs" to player.currentPosition,
                     "otherActive" to otherActive,
+                    "baselineCount" to baseline,
                     "lossAgeMs" to ageMs
                 )
             )

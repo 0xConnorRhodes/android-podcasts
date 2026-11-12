@@ -36,9 +36,16 @@ The app holds its own AudioFocusRequest and keeps the listener
 registered across a focus-loss pause. A loss (permanent, transient,
 or can-duck; the content type is SPEECH, which pauses when ducked)
 pauses and arms a resume. The only resume trigger is the system's
-own AUDIOFOCUS_GAIN callback, gated on no other playback
-configuration being active at gain time and the loss being at most
-30 minutes old. A user pause, a headphone unplug, or the end of the
+own AUDIOFOCUS_GAIN callback, gated on the loss being at most
+30 minutes old and on the active playback configuration count not
+having grown past what it was when the loss hit. (The raw count
+includes this app's own player, which stays in the list while
+paused, and the public API cannot tell configurations apart by
+owner, so a count of 0 is never the right test. The first on-device
+run proved it: the gain after a phone call was held with
+otherActive=1, our own configuration, and playback stayed paused.
+Comparing against the loss-time count asks the right question: is
+anybody playing now who was not already there when we stopped?) A user pause, a headphone unplug, or the end of the
 episode cancels the resume and abandons focus.
 
 This is not the v74 guard that Connor had removed in v75: that one
