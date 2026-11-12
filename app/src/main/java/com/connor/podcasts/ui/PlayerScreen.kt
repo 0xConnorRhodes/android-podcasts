@@ -501,6 +501,10 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             val chapterIdx = findChapterIndex(chapters, position)
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val hasChip = chapterIdx >= 0
+                // Captured here: inside the Row lambda the
+                // BoxWithConstraintsScope receiver is no longer implicit.
+                val titleMax = if (hasChip) maxWidth * 0.58f else maxWidth
+                val chipMax = maxWidth * 0.38f
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -512,16 +516,14 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(
-                            max = if (hasChip) maxWidth * 0.58f else maxWidth
-                        )
+                        modifier = Modifier.widthIn(max = titleMax)
                     )
                     if (hasChip) {
                         Spacer(Modifier.width(10.dp))
                         ChapterChip(
                             chapter = chapters[chapterIdx],
                             onClick = { showChapters = true },
-                            modifier = Modifier.widthIn(max = maxWidth * 0.38f)
+                            modifier = Modifier.widthIn(max = chipMax)
                         )
                     }
                 }
