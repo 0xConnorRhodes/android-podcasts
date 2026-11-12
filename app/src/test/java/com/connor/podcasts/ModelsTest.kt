@@ -47,6 +47,30 @@ class ModelsTest {
     }
 
     @Test
+    fun `skip settings round trip through sub json`() {
+        val sub = Subscription(
+            slug = "s", title = "t", feedUrl = "f",
+            skipFirstSec = 30, skipLastSec = 60
+        )
+        val back = subFromJson(sub.toJson())
+        assertEquals(30, back.skipFirstSec)
+        assertEquals(60, back.skipLastSec)
+    }
+
+    @Test
+    fun `skip settings default to off and stay out of the json`() {
+        val sub = Subscription(slug = "s", title = "t", feedUrl = "f")
+        assertEquals(0, sub.skipFirstSec)
+        assertEquals(0, sub.skipLastSec)
+        val json = sub.toJson()
+        assertEquals(false, json.has("skipFirstSec"))
+        assertEquals(false, json.has("skipLastSec"))
+        val back = subFromJson(json)
+        assertEquals(0, back.skipFirstSec)
+        assertEquals(0, back.skipLastSec)
+    }
+
+    @Test
     fun `effective gain prefers per-podcast override`() {
         val sub = Subscription(slug = "s", title = "t", feedUrl = "f", gainDb = -12f)
         assertEquals(-12f, effectiveGainDb(sub, -6f))

@@ -126,6 +126,7 @@ fun PodcastScreen(
     var showGain by remember { mutableStateOf(false) }
     var showFilterMenu by remember { mutableStateOf(false) }
     var showContentFilter by remember(slug) { mutableStateOf(false) }
+    var showSkipSettings by remember(slug) { mutableStateOf(false) }
     var selection by remember(slug) { mutableStateOf<Set<String>>(emptySet()) }
     var filter by remember(slug) { mutableStateOf(app.settings.episodeFilter(slug)) }
     var sort by remember(slug) { mutableStateOf(app.settings.episodeSort(slug)) }
@@ -375,6 +376,13 @@ fun PodcastScreen(
                                         showContentFilter = true
                                     }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Skip intro and outro…") },
+                                    onClick = {
+                                        showFilterMenu = false
+                                        showSkipSettings = true
+                                    }
+                                )
                             }
                         }
                         IconButton(onClick = { showGain = !showGain }) {
@@ -465,6 +473,18 @@ fun PodcastScreen(
                 if (sub != null && sub.autoDownload) {
                     Text(
                         "Auto-download on",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
+                if (sub != null && (sub.skipFirstSec > 0 || sub.skipLastSec > 0)) {
+                    val parts = listOfNotNull(
+                        if (sub.skipFirstSec > 0) "first ${sub.skipFirstSec}s" else null,
+                        if (sub.skipLastSec > 0) "last ${sub.skipLastSec}s" else null
+                    )
+                    Text(
+                        "Skips ${parts.joinToString(" and ")} of each episode",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 20.dp)
@@ -579,6 +599,17 @@ fun PodcastScreen(
                 showContentFilter = false
             },
             onDismiss = { showContentFilter = false }
+        )
+    }
+
+    if (showSkipSettings && sub != null) {
+        SkipSettingsDialog(
+            sub = sub,
+            onSave = { next ->
+                app.updateSubscription(next)
+                showSkipSettings = false
+            },
+            onDismiss = { showSkipSettings = false }
         )
     }
 
@@ -913,6 +944,72 @@ private fun SelectionTile(
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+/** Per-podcast intro/outro skip, stored on the subscription (syncs via
+ *  CouchDB like the content filter): new episodes start skipFirstSec in,
+ *  and playback finishes skipLastSec before the true end. 0 = off. */
+@Composable
+private fun SkipSettingsDialog(
+    sub: Subscription,
+    onSave: (Subscription) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var first by remember {
+        mutableStateOf(if (sub.skipFirstSec > 0) sub.skipFirstSec.toString() else "")
+    }
+    var last by remember {
+        mutableStateOf(if (sub.skipLastSec > 0) sub.skipLastSec.toString() else "")
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Skip intro and outro") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = first,
+                    onValueChange = { first = it.filter(Char::isDigit).take(5) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                    ),
+                    label = { Text("Skip first (seconds)") }
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = last,
+                    onValueChange = { last = it.filter(Char::isDigit).take(5) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                    ),
+                    label = { Text("Skip last (seconds)") }
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Applies when an episode of this podcast starts " +
+                        "playing. Blank or 0 turns a skip off.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(
+                    sub.copy(
+                        skipFirstSec = first.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+                        skipLastSec = last.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                    )
+                )
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 /** Per-podcast episode content filter, stored on the subscription (syncs via
