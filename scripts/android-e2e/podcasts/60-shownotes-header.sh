@@ -219,14 +219,14 @@ sleep 1
 adb_e emu unfold; sleep 3
 dismiss_keyguard
 e2e_wait_text "Loop is winning Chris over" 30
-check_shownotes "unfold-0"
 screenshot_matching_display 01-shownotes-unfolded
+check_shownotes "unfold-0"
 
 adb_e emu fold; sleep 3
 dismiss_keyguard
 e2e_wait_text "Loop is winning Chris over" 30
-check_shownotes "fold-0"
 screenshot_matching_display 02-shownotes-folded
+check_shownotes "fold-0"
 
 for i in 1 2 3; do
     adb_e emu unfold; sleep 3
@@ -242,8 +242,8 @@ done
 adb_e emu unfold; sleep 3
 dismiss_keyguard
 e2e_wait_text "Loop is winning Chris over" 30
-check_shownotes "unfold-final"
 screenshot_matching_display 03-shownotes-unfolded-final
+check_shownotes "unfold-final"
 # Scroll the notes pane: the links below must render clear too.
 W=$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | head -1 | cut -dx -f1)
 adb_e shell input swipe $((W/4)) 700 $((W/4)) 300 400
