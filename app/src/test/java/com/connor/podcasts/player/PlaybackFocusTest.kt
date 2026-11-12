@@ -151,8 +151,12 @@ class PlaybackFocusTest {
         val loss = events.decisions()
         assertEquals(listOf("paused_focus_loss"), loss)
 
-        gateway.otherActive = 0
-        now += 10 * 60 * 1000 // the silent holder lets go 10 minutes later
+        // The silent holder lets go 10 minutes later. Our own player's
+        // configuration is STILL in the raw count at gain time (it never
+        // leaves the list while paused — the exact case the first
+        // on-device run got wrong, vetoing the gain with otherActive=1).
+        // Baseline was 1, gain count is 1: not grown, so resume.
+        now += 10 * 60 * 1000
         c.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
         assertTrue(fake.playWhenReady)
         assertEquals(listOf("paused_focus_loss", "resumed_focus_gain"), events.decisions())
@@ -176,9 +180,10 @@ class PlaybackFocusTest {
         val fake = FakePlayer(); val gateway = FakeGateway(); val events = Events()
         val c = controller(fake, gateway, events)
         playing(fake)
+        gateway.otherActive = 1 // just our own configuration at loss time
 
         c.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
-        gateway.otherActive = 2
+        gateway.otherActive = 2 // another player appeared during the pause
         c.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
         assertFalse(fake.playWhenReady)
         assertEquals(listOf("paused_focus_loss", "held_focus_gain"), events.decisions())
