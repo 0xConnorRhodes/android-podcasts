@@ -104,7 +104,9 @@ e2e_screenshot 02-short-drag-default-springs-back
 Y3=$((H * 90 / 100))
 adb_e shell input swipe $X $Y1 $X $Y3 250
 e2e_wait_text "E2E Show" 15
-adb_e shell input keyevent 4          # podcast screen -> home
+# Home deterministically: CLEAR_TOP on the root activity clears the nav
+# stack to the podcasts home (a keyevent here exits the app entirely).
+adb_e shell am start -n "$PKG/com.connor.podcasts.MainActivity" -f 0x10800000
 sleep 2
 TAP=$(e2e_dump | python3 -c"
 import re, sys
