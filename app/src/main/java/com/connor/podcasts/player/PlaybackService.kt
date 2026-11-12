@@ -88,6 +88,12 @@ class PlaybackService : MediaSessionService() {
     private var preamp: SessionPreamp? = null
     private var appliedGain = Float.NaN
     private var playbackTelemetry: PlaybackTelemetry? = null
+    private var playbackFocus: PlaybackFocusController? = null
+    private var focusRequest: android.media.AudioFocusRequest? = null
+    private val focusChangeListener =
+        android.media.AudioManager.OnAudioFocusChangeListener { change ->
+            playbackFocus?.onAudioFocusChange(change)
+        }
     private val scope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate
     )
@@ -105,17 +111,57 @@ class PlaybackService : MediaSessionService() {
                     // (same rationale as podcast_player v1).
                     .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
                     .build(),
-                /* handleAudioFocus = */ true
+                // Focus is handled by PlaybackFocusController below, NOT
+                // by media3: media3 abandons focus on a permanent loss, so
+                // a silent focus grab (another app that takes focus
+                // without playing anything) stopped playback for good
+                // with no way to resume when the grabber let go
+                // (2026-11-11, see PlaybackFocus.kt). The controller
+                // keeps the listener registered and resumes only on the
+                // system's own AUDIOFOCUS_GAIN callback.
+                /* handleAudioFocus = */ false
             )
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(30_000)
             .setSeekForwardIncrementMs(30_000)
             .build()
-        // Telemetry only (see PlaybackTelemetry): when another app takes
-        // audio focus and playback pauses, it stays paused until the user
-        // presses play. v74's auto-resume on top of this was removed — it
-        // restarted playback over dictation in other apps.
+        // Telemetry (see PlaybackTelemetry): passive recording of why
+        // playback starts and stops, including isPlaying / state /
+        // suppression changes — the events whose absence hid one of the
+        // 2026-11-11 background stops entirely.
         playbackTelemetry = PlaybackTelemetry(this, player).also { it.start() }
+
+        // Audio focus (see PlaybackFocusController): our own request,
+        // kept registered across a focus-loss pause so the system's
+        // AUDIOFOCUS_GAIN can resume playback when a silent focus holder
+        // lets go. willPauseWhenDucked(true) matches the SPEECH content
+        // type: a can-duck steal pauses instead of fading speech to 20%.
+        val audioManager =
+            getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+        val focusAttrs = android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        focusRequest = android.media.AudioFocusRequest
+            .Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(focusAttrs)
+            .setWillPauseWhenDucked(true)
+            .setAcceptsDelayedFocusGain(true)
+            .setOnAudioFocusChangeListener(focusChangeListener)
+            .build()
+        val gateway = object : PlaybackFocusController.FocusGateway {
+            override fun requestGain(): Int =
+                focusRequest?.let { audioManager.requestAudioFocus(it) }
+                    ?: android.media.AudioManager.AUDIOFOCUS_REQUEST_FAILED
+
+            override fun abandon() {
+                focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            }
+
+            override fun otherActiveCount(): Int =
+                audioManager.activePlaybackConfigurations.size
+        }
+        playbackFocus = PlaybackFocusController(player, gateway).also { it.start() }
 
         val sessionActivity = Intent(this, MainActivity::class.java)
             .apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP }
@@ -159,6 +205,13 @@ class PlaybackService : MediaSessionService() {
                 player.skipSilenceEnabled = it
             }
         }
+        // Service lifecycle is telemetry too: on 2026-11-11 the process
+        // died sometime after a focus-loss pause and the only evidence
+        // was a new session restoring the episode 15 minutes later.
+        com.connor.podcasts.telemetry.Telemetry.event(
+            "service_lifecycle",
+            mapOf("event" to "create")
+        )
     }
 
     private fun attach(sessionId: Int) {
@@ -185,6 +238,14 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
+        com.connor.podcasts.telemetry.Telemetry.event(
+            "service_lifecycle",
+            mapOf(
+                "event" to "task_removed",
+                "playWhenReady" to (player?.playWhenReady ?: false),
+                "mediaItemCount" to (player?.mediaItemCount ?: 0)
+            )
+        )
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
             stopSelf()
         }
@@ -193,6 +254,18 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        val player = mediaSession?.player
+        com.connor.podcasts.telemetry.Telemetry.event(
+            "service_lifecycle",
+            mapOf(
+                "event" to "destroy",
+                "playWhenReady" to (player?.playWhenReady ?: false),
+                "mediaItemCount" to (player?.mediaItemCount ?: 0)
+            )
+        )
+        playbackFocus?.stop()
+        playbackFocus = null
+        focusRequest = null
         playbackTelemetry?.stop()
         playbackTelemetry = null
         scope.cancel()

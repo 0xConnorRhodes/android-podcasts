@@ -344,64 +344,40 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 // The first decisive move latches the gesture's target for
                 // its whole life: upward (or any move while the queue sheet
                 // is open) drags the sheet; downward on the closed player
-                // drags the collapse. The latch must be STICKY — decided
-                // once, from the first non-zero move, and never revisited.
-                // The old code re-checked `dragAmount < 0` on every move
-                // while the latch was unset, so a collapse drag that
-                // REVERSED upward mid-touch (finger slides down, then back
-                // up, never lifting) flipped to a sheet drag partway
-                // through: dragY was stranded at its partial offset
-                // (onDragEnd settled only the sheet, nothing ever zeroed
-                // dragY) while sheetY rose from parked and settled into
-                // its own end state — the player stayed stuck partway
-                // down the screen with the sheet partway over it, and
-                // dismissing the sheet left the player still stuck
-                // (Connor, 2026-11-11; regression scenario
-                // scripts/android-e2e/podcasts/12-drag-reversal.sh).
-                // With a sticky latch a reversal just retraces the SAME
-                // target's offset back toward (and clamped at) its start,
-                // and release settles that one target — a consistent end
-                // state by construction.
-                var sheetDrag: Boolean? = null
+                // drags the collapse. Reversing mid-gesture stays with the
+                // latched target; the settle threshold judges at release.
+                var sheetDrag = false
                 detectVerticalDragGestures(
-                    onDragStart = { sheetDrag = null },
+                    onDragStart = { sheetDrag = false },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
-                        if (sheetDrag == null && dragAmount != 0f) {
-                            sheetDrag = queueOpen || dragAmount < 0
-                        }
-                        when (sheetDrag) {
-                            true -> scope.launch {
+                        if (!sheetDrag && (queueOpen || dragAmount < 0)) sheetDrag = true
+                        if (sheetDrag) {
+                            scope.launch {
                                 sheetY.snapTo(
                                     (sheetY.value + dragAmount / screenH).coerceIn(0f, 1f)
                                 )
                             }
-                            false -> scope.launch {
+                        } else {
+                            scope.launch {
                                 dragY.snapTo((dragY.value + dragAmount).coerceAtLeast(0f))
                             }
-                            null -> Unit
                         }
                     },
                     onDragEnd = {
-                        when (sheetDrag) {
-                            true -> settleSheet()
-                            false -> if (dragY.value >= dismissPx) collapse()
-                            else scope.launch {
-                                dragY.animateTo(
-                                    0f,
-                                    spring(stiffness = Spring.StiffnessMediumLow)
-                                )
-                            }
-                            null -> Unit
+                        if (sheetDrag) settleSheet()
+                        else if (dragY.value >= dismissPx) collapse()
+                        else scope.launch {
+                            dragY.animateTo(
+                                0f,
+                                spring(stiffness = Spring.StiffnessMediumLow)
+                            )
                         }
                     },
                     onDragCancel = {
-                        when (sheetDrag) {
-                            true -> settleSheet()
-                            false -> scope.launch {
-                                dragY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
-                            }
-                            null -> Unit
+                        if (sheetDrag) settleSheet()
+                        else scope.launch {
+                            dragY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
                         }
                     }
                 )
