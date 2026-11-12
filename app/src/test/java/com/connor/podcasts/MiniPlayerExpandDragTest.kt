@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.advanceEventTime
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -31,9 +32,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 
 /**
  * The mini player bar's swipe-up expand drag (the audiobook MiniPlayerBar's
@@ -44,10 +45,12 @@ import kotlin.test.assertTrue
  *
  * Robolectric density is 1 (1dp = 1px). Birth and commit measure the RAW
  * upward travel (24dp and 40dp; the slop only gates when the drag claims
- * the stream), so a -30px drag births and springs back, and -22px (past
- * any slop, under birth) is a no-op whose tap is cancelled by the claim.
- * All moves carry a durationMillis so the settle sees sub-fling velocity
- * and the DISTANCE rule is what is under test.
+ * the stream), so a ~30px drag births and springs back, and ~23px (past
+ * slop, under birth) is a no-op whose tap is cancelled by the claim.
+ * Velocity is controlled with advanceEventTime (moveBy has no
+ * durationMillis in this compose version): steps are ~1px per 10-20ms so
+ * the settle sees sub-fling velocity and the DISTANCE rule is what is
+ * under test.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], application = android.app.Application::class)
@@ -97,15 +100,18 @@ class MiniPlayerExpandDragTest {
     fun slowDragPastCommitExpandsOpen() {
         setContent()
 
-        // 120px raw travel (past the 40dp commit), velocity ~300px/s (under
-        // the 500dp/s fling) — the distance rule commits.
+        // 120px raw travel (past the 40dp commit) over ~320ms (~375px/s,
+        // under the 500dp/s fling) — the distance rule commits.
         rule.onNodeWithTag("mini_row").performTouchInput {
             down(center)
-            moveBy(Offset(0f, -120f), durationMillis = 400)
+            repeat(20) {
+                advanceEventTime(16)
+                moveBy(Offset(0f, -6f))
+            }
             up()
         }
 
-        assertTrue(opens.get() == 1)
+        assertEquals(1, opens.get())
         rule.waitUntil(5_000) { PlayerOpenDrag.fraction.value == null }
     }
 
@@ -114,11 +120,14 @@ class MiniPlayerExpandDragTest {
         setContent()
 
         // 30px: past the 24dp birth (the player is birthed and the row
-        // navigates), short of the 40dp commit and slow — the settle
-        // springs the fraction back down into the bar and clears it.
+        // navigates), short of the 40dp commit and slow (~100px/s) — the
+        // settle springs the fraction back down into the bar and clears it.
         rule.onNodeWithTag("mini_row").performTouchInput {
             down(center)
-            moveBy(Offset(0f, -30f), durationMillis = 300)
+            repeat(15) {
+                advanceEventTime(20)
+                moveBy(Offset(0f, -2f))
+            }
             up()
         }
 
@@ -130,11 +139,14 @@ class MiniPlayerExpandDragTest {
     fun dragBelowBirthDistanceDoesNothing() {
         setContent()
 
-        // 22px: past any plausible slop (so the claim cancels the row's
-        // tap) but under the 24dp birth — no navigation, no fraction.
+        // 23px: past slop (so the claim cancels the row's tap) but under
+        // the 24dp birth — no navigation, no fraction.
         rule.onNodeWithTag("mini_row").performTouchInput {
             down(center)
-            moveBy(Offset(0f, -22f), durationMillis = 200)
+            repeat(11) {
+                advanceEventTime(18)
+                moveBy(Offset(0f, -2f))
+            }
             up()
         }
         rule.waitForIdle()
@@ -152,8 +164,14 @@ class MiniPlayerExpandDragTest {
         // spring back. The reversal must not birth a second time.
         rule.onNodeWithTag("mini_row").performTouchInput {
             down(center)
-            moveBy(Offset(0f, -60f), durationMillis = 300)
-            moveBy(Offset(0f, 30f), durationMillis = 300)
+            repeat(10) {
+                advanceEventTime(16)
+                moveBy(Offset(0f, -3f))
+            }
+            repeat(7) {
+                advanceEventTime(16)
+                moveBy(Offset(0f, 2f))
+            }
             up()
         }
 
@@ -165,12 +183,17 @@ class MiniPlayerExpandDragTest {
     fun flingSettlesOpenBelowTheCommitDistance() {
         setContent()
 
-        // 33px total (under the 40dp commit) but released at ~1000px/s —
-        // the fling rule commits where the distance rule would spring back.
+        // 33px total (under the 40dp commit) released at ~700px/s — the
+        // fling rule commits where the distance rule would spring back.
+        // Uniform 8px steps 8ms apart: the velocity tracker sees a fast
+        // tail whether the slop crossed it early or late.
         rule.onNodeWithTag("mini_row").performTouchInput {
             down(center)
-            moveBy(Offset(0f, -8f), durationMillis = 200)
-            moveBy(Offset(0f, -25f), durationMillis = 25)
+            repeat(4) {
+                advanceEventTime(8)
+                moveBy(Offset(0f, -8f))
+            }
+            moveBy(Offset(0f, -1f))
             up()
         }
 
@@ -184,7 +207,10 @@ class MiniPlayerExpandDragTest {
 
         rule.onNodeWithTag("mini_row").performTouchInput {
             down(center)
-            moveBy(Offset(0f, 200f), durationMillis = 300)
+            repeat(12) {
+                advanceEventTime(16)
+                moveBy(Offset(0f, 8f))
+            }
             up()
         }
         rule.waitForIdle()
@@ -223,7 +249,10 @@ class MiniPlayerExpandDragTest {
         // fires even though the gesture starts on it.
         rule.onNodeWithContentDescription("Pause").performTouchInput {
             down(center)
-            moveBy(Offset(0f, -height * 3f), durationMillis = 300)
+            repeat(12) {
+                advanceEventTime(12)
+                moveBy(Offset(0f, -12f))
+            }
             up()
         }
 
