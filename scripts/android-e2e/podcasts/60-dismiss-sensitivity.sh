@@ -45,13 +45,14 @@ cat > "$FIXTURE_DIR/feed.xml" <<'XML'
 </channel>
 </rss>
 XML
+# 10 minutes at 8kHz mono: playback must outlast the whole scenario (a 3s
+# episode ENDS mid-run and the finished episode leaves the mini player).
 python3 - "$FIXTURE_DIR/e2e-1.wav" <<'EOF'
 import wave, math, struct, sys
 w = wave.open(sys.argv[1], "w")
-w.setnchannels(1); w.setsampwidth(2); w.setframerate(44100)
-frames = bytearray()
-for i in range(44100 * 3):
-    frames += struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 44100)))
+w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
+period = [int(12000 * math.sin(2 * math.pi * i / 40)) for i in range(40)]
+frames = struct.pack("<" + "h" * 40, *period) * ((8000 * 600) // 40)
 w.writeframes(bytes(frames)); w.close()
 EOF
 printf 'x' > "$FIXTURE_DIR/e2e-2.mp3"
