@@ -1,3 +1,25 @@
+* v81 — configurable swipe-down dismiss distance (50/100/150/200dp)
+<2026-11-11 Tue>
+
+The player's swipe-down dismiss commit distance is configurable:
+Settings gains a "Swipe down to dismiss player" section with 50/100/
+150/200dp options (labels show the dp value; 50 marked most sensitive,
+200 least), default 150dp. Stored in SharedPreferences
+(SettingsStore.dismissSwipeDp, default DEFAULT_DISMISS_SWIPE_DP) and
+read as a flow by the player, whose dismiss detector is keyed on the
+value — a change takes effect on the next swipe with no restart. The
+collapse mechanism is otherwise untouched: positional commit at
+release from the raw drag displacement, no velocity rule, the same
+spring-back and slide, the queue sheet's 56dp commit and the seek/
+brightness gestures unaffected. The same setting shipped in the
+audiobook player with identical wording, options and default (their
+collapse gesture shares this design). SettingsStoreDismissSwipeTest
+pins default and persistence; new e2e 60-dismiss-sensitivity.sh shows
+a short ~80dp drag that springs back at the 150dp default dismissing
+at 50dp, with the Settings screen captured.
+
+* v80 — unreleased intermediate (superseded by v81; see v79 for the release-guard story)
+
 * v79 — canonical rebuild from merged main; release guard added after v78 shipped a stale tree
 <2026-11-11 Wed>
 
