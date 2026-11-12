@@ -1,3 +1,52 @@
+* v85 — per-podcast skip intro/outro, and playback speed no longer resets to 1x
+<2026-11-12 Thu>
+
+Per-podcast skip settings: each subscription now carries skipFirstSec
+and skipLastSec (seconds, default 0 = off), stored and synced on the
+sub doc like gainDb and the content filter. Edit them on the podcast
+screen: the filter (funnel) menu in the top bar gains a "Skip intro
+and outro…" item that opens a dialog with "Skip first (seconds)" and
+"Skip last (seconds)" fields, in the same dialog style as the content
+filter. When either is set, the podcast page shows a summary line
+under the header ("Skips first 5s and last 20s of each episode").
+
+Playback applies the settings in PlayerConnection. A load starts at
+SkipPolicy.startPositionMs: a fresh start (or a resume still inside
+the intro) moves to the end of the intro; a resume past it and an
+explicit chapter or timestamp start are untouched. During playback
+the position ticker checks SkipPolicy's end threshold (duration minus
+skip last) and, on reaching it, takes the natural-end path: mark
+finished, push, and advance the queue; with an empty queue playback
+pauses on the finished episode. Edge cases are SkipPolicy's guard:
+when the duration is known and the two skips together would cover the
+whole episode, both are off for that episode (no instant finishes, no
+queue burn-through), and skip last stays off until a real duration is
+known. A paused seek into the outro does not advance; only playing
+through the threshold does.
+
+Playback speed persistence: the speed Connor last chose is now one
+global value (SettingsStore.playbackSpeed, persisted). Root cause of
+the reset: loadEpisode initialized the player's playback parameters
+from the incoming episode's own EpisodeState.speed, which is the 1f
+default for any episode not yet played, so every queue advance
+re-initialized the player at 1x. Loads now initialize from the global
+speed at the same point in loadEpisode, and setSpeed plus the
+playback-parameters listener keep the global value current, so the
+speed also survives process death.
+
+Tests: SkipPolicyTest pins the start, threshold, unknown-duration,
+and whole-episode guard rules; SettingsStorePlaybackSpeedTest pins
+the global speed's default and persistence; SubscriptionSkipJsonTest
+pins the sub JSON round trip (the fields stay out of the doc when
+off). Full unit suite green on the build host (170 tests). New e2e
+70-skip-and-speed.sh sets 5s/20s skips in the dialog, verifies the
+summary and persistence across a relaunch, screenshots the dialog
+folded and unfolded, proves a 30s episode starts at the skip-first
+position, finishes at 10s under skip last, advances, and starts the
+next episode past its intro, then sets 1.50x on one episode, taps
+Next episode, and verifies the next episode still plays at 1.50x.
+Regression e2e 10-queue and 35-remember-last pass.
+
 * v84 — mini player swipe-up: drag-linked expand (the audiobook FingerFollow interaction)
 <2026-11-12 Thu>
 
