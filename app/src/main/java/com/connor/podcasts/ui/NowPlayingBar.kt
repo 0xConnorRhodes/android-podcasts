@@ -61,6 +61,13 @@ fun QueueCountBadge(count: Int, modifier: Modifier = Modifier) {
  * the tappable mini player — the text row itself always sits above the
  * gesture area. Tapping anywhere on it opens the full player; the queue
  * button (with a count badge) opens the player on the Up Next queue page.
+ * A vertical swipe UP on the row is the drag-linked expand (the audiobook
+ * mini player's pull): the full player births at the finger's position and
+ * tracks it frame by frame — mid-drag reversals included — then settles
+ * open or back down into the bar by drag distance and fling velocity
+ * (see MiniPlayerExpandDrag). The play/pause and queue buttons keep their
+ * own taps: the drag claims the pointer stream only after touch slop, so
+ * a tap on either never expands.
  */
 @Composable
 fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
@@ -83,6 +90,7 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                             .fillMaxWidth()
                             .height(76.dp)
                             .clickable(onClick = onOpenPlayer)
+                            .expandPlayerOnDrag(onOpenPlayer)
                             .padding(horizontal = 12.dp)
                     ) {
                         PodcastArtwork(

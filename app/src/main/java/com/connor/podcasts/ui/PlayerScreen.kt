@@ -110,6 +110,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
@@ -232,7 +233,24 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
     // show-notes pane are consumed by the scroll first, so swiping still
     // scrolls notes.
     val back = rememberUpdatedState(onBack)
-    val dragY = remember { Animatable(0f) }
+    // Birth from the mini bar's swipe-up expand: the bar owns the opening
+    // drag and writes its offset as a fraction of screen height into
+    // PlayerOpenDrag. The player must be born AT that offset — the entry
+    // slide-in is skipped for a drag birth (MainActivity) and the offset
+    // starts at the fraction — then mirrors the bar frame by frame until
+    // the bar's settle hands ownership back (PlayerOpenDragMirror).
+    val bornFromDrag = remember { PlayerOpenDrag.fraction.value != null }
+    val configScreenH = with(LocalDensity.current) {
+        LocalConfiguration.current.screenHeightDp.dp.toPx()
+    }
+    val dragY = remember {
+        Animatable(
+            (if (bornFromDrag) PlayerOpenDrag.fraction.value ?: 1f else 0f) * configScreenH
+        )
+    }
+    if (bornFromDrag) {
+        PlayerOpenDragMirror(dragY, onAborted = { back.value() })
+    }
     val scope = rememberCoroutineScope()
     var screenH by remember { mutableIntStateOf(0) }
     var dismissing by remember { mutableStateOf(false) }
