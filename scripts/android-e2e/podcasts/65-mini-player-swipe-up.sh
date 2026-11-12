@@ -13,8 +13,11 @@
 #      springs back into the bar (player closes itself seamlessly)
 #   5. mid-drag REVERSAL in one touch (up 40dp, down 15dp, up 120dp):
 #      the drag-linked fraction retraces, release past commit -> open
-#   6. a fast short fling (30dp in 50ms ~ 600dp/s, under the 40dp commit)
-#      settles open by the fling rule (500dp/s)
+#   6. a fast swipe (90dp in 80ms ~ 1000dp/s) settles open — the fast path
+#      end-to-end; the fling-ONLY commit (500dp/s under the 40dp commit)
+#      is pinned by unit tests (flingSettlesOpenBelowTheCommitDistance),
+#      since adb's injection cadence can't reliably hold a sub-commit
+#      travel above 500dp/s
 #   7. tap on the bar still expands; tap on the bar's Pause only toggles
 #   8. Settings -> 50dp (most sensitive): reopen via swipe-up, the same
 #      short ~80dp slow drag down that sprang back at 150dp now collapses
@@ -89,7 +92,37 @@ X=$((W / 2))
 Y1=$((H * 35 / 100))
 Y3=$((H * 92 / 100))
 
-pause_count() { e2e_dump | grep -c 'content-desc="Pause"' || true; }
+pause_count() { e2e_dump | grep -o 'content-desc="Pause"' | wc -l; }
+
+# Bottom-most match tap — the mini bar's controls sit under identical
+# texts/descs in the episode list (the row's Play button opens the player
+# BY DESIGN, so a resume tap must hit the BAR's button, not the row's).
+tap_last() {
+    local C="" i
+    for i in $(seq 1 8); do
+        C=$(e2e_dump | E2E_T="$1" python3 -c '
+import os, re, sys
+target = os.environ["E2E_T"].lower()
+pool = []
+for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
+    tag = node.group(0)
+    tm = re.search(r" text=\"([^\"]*)\"", tag)
+    dm = re.search(r" content-desc=\"([^\"]*)\"", tag)
+    bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+    if not bm:
+        continue
+    if target in (tm and tm.group(1) or "").lower() or target in (dm and dm.group(1) or "").lower():
+        pool.append((int(bm.group(2)), int((int(bm.group(1)) + int(bm.group(3))) // 2)))
+if pool:
+    y, x = max(pool)
+    print(x, y)
+' 2>/dev/null) && [ -n "$C" ] && { adb_e shell input tap $C; return 0; }
+        sleep 2
+    done
+    echo "e2e: FAIL — node not found after retries: $1 (bottom-most)" >&2
+    e2e_screenshot fail-not-found
+    exit 1
+}
 bar_docked() { # mini bar is the only playback control, player unmounted
     [ "$(pause_count)" = "1" ] && ! e2e_text_on_screen "Collapse"
 }
@@ -116,6 +149,19 @@ print((x1 + x2) // 2, (y1 + y2) // 2)
 collapse_swipe() { # sure-dismiss swipe down on the open player (fast, deep)
     adb_e shell input swipe $X $Y1 $X $Y3 250
     sleep 2
+}
+
+# tap with retries — the uiautomator dump can transiently fail or go stale
+# right after a tap (icon swap / recomposition); e2e_tap_text is one-shot.
+tap_retry() {
+    local C="" i
+    for i in $(seq 1 8); do
+        C=$(e2e_node_center "$1" 2>/dev/null) && [ -n "$C" ] && { adb_e shell input tap $C; return 0; }
+        sleep 2
+    done
+    echo "e2e: FAIL — node not found after retries: $1" >&2
+    e2e_screenshot "fail-not-found"
+    exit 1
 }
 
 assert_bar_docked() {
@@ -221,16 +267,17 @@ e2e_screenshot 08-after-reversal-expand
 collapse_swipe
 assert_bar_docked
 
-# --- 6. fling settles open under the commit distance -------------------------------
-# 30dp travel in 50ms ~ 600dp/s at 2.75 density: under the 40dp commit,
-# over the 500dp/s fling — the fling rule commits where distance would
-# spring back.
-FLING=$(dp_px 30)
-adb_e shell input swipe $BX $BY $BX $((BY - FLING)) 50
+# --- 6. fast swipe settles open --------------------------------------------------
+# 90dp in 80ms ~ 1000dp/s: over the 40dp commit AND a fling — the fast
+# path commits on-device either way (the fling-only commit below the
+# commit distance is unit-test pinned; adb injection cadence can't
+# reliably hold a sub-commit travel above 500dp/s).
+FAST=$(dp_px 90)
+adb_e shell input swipe $BX $BY $BX $((BY - FAST)) 80
 sleep 2
 assert_player_open
-note "short fast fling (under commit distance) settled open by the fling rule"
-e2e_screenshot 09-fling-open
+note "fast swipe settled open"
+e2e_screenshot 09-fast-swipe-open
 collapse_swipe
 assert_bar_docked
 
@@ -251,22 +298,24 @@ if e2e_text_on_screen "Collapse"; then
     exit 1
 fi
 [ "$(pause_count)" = "0" ] || { echo "e2e: FAIL — bar Pause tap did not toggle (Pause: $(pause_count))" >&2; e2e_screenshot fail-pause-not-toggled; exit 1; }
-[ "$(e2e_dump | grep -c 'content-desc=\"Play\"')" = "1" ] || { echo "e2e: FAIL — expected the bar to flip to Play" >&2; e2e_screenshot fail-no-play; exit 1; }
+# Paused: the row's ▶ and the bar's button both show Play (2 matches),
+# the meaningful assertions are no Pause and no Collapse above.
+[ "$(e2e_dump | grep -o 'content-desc="Play"' | wc -l)" -ge 1 ] || { echo "e2e: FAIL — expected the bar to flip to Play" >&2; e2e_screenshot fail-no-play; exit 1; }
 note "bar Pause tap toggles in place; no expand"
 e2e_screenshot 11-paused-in-bar
-e2e_tap_text "Play"
+tap_last "Play"
 sleep 2
 
 # --- 8. configured distance: 50dp setting governs the same collapse ---------------
-e2e_tap_text "Back"
+tap_retry "Back"
 sleep 2
-e2e_tap_text "Settings"
+tap_retry "Settings"
 sleep 2
 e2e_wait_text "Swipe down to dismiss player" 15 || { echo "e2e: FAIL — dismiss-distance section not found in Settings" >&2; e2e_screenshot fail-no-section; exit 1; }
 e2e_tap_text "50 dp — most sensitive"
 sleep 1
 e2e_screenshot 12-settings-50dp
-e2e_tap_text "Back"
+tap_retry "Back"
 sleep 2
 e2e_tap_text "E2E Show"
 e2e_wait_text "E2E Episode One" 15
