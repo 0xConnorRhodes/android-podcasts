@@ -100,42 +100,26 @@ fi
 note "default 150dp: short ~80dp drag springs back, player stays up"
 e2e_screenshot 02-short-drag-default-springs-back
 
-# --- 3. dismiss properly, go to Home -> Settings -----------------------------------
+# --- 3. dismiss properly, back to home, set 50dp in Settings -----------------------
 Y3=$((H * 90 / 100))
 adb_e shell input swipe $X $Y1 $X $Y3 250
 e2e_wait_text "E2E Show" 15
-# Home deterministically: CLEAR_TOP on the root activity clears the nav
-# stack to the podcasts home (a keyevent here exits the app entirely).
-adb_e shell am start -n "$PKG/com.connor.podcasts.MainActivity" -f 0x10800000
+sleep 2                            # let the dismiss slide finish
+e2e_tap_text "Back"                # podcast screen's own back arrow -> home
 sleep 2
-TAP=$(e2e_dump | python3 -c"
-import re, sys
-data = sys.stdin.read()
-for node in re.finditer(r'<node [^>]*>', data):
-    if 'content-desc=\"Settings\"' in node.group(0):
-        bm = re.search(r'bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"', node.group(0))
-        if bm:
-            print((int(bm.group(1)) + int(bm.group(3))) // 2, (int(bm.group(2)) + int(bm.group(4))) // 2)
-            break
-")
-[ -n "$TAP" ] || { echo "e2e: FAIL — Settings gear not found on home" >&2; e2e_screenshot fail-no-settings-gear; exit 1; }
-adb_e shell input keyevent 4          # podcast screen -> home
-sleep 2
-adb_e shell input tap $TAP
+e2e_tap_text "Settings"            # home top-bar gear (content-desc)
 sleep 2
 e2e_wait_text "Swipe down to dismiss player" 15 || { echo "e2e: FAIL — dismiss-distance section not found in Settings" >&2; e2e_screenshot fail-no-section; exit 1; }
-
-# --- 4. select 50dp (most sensitive) ------------------------------------------------
 e2e_tap_text "50 dp — most sensitive"
 sleep 1
 e2e_screenshot 03-settings-50dp-selected
 
-# --- 5. reopen the player from the mini bar, repeat the short drag ------------------
-adb_e shell input keyevent 4          # settings -> home
+# --- 4. reopen the player, repeat the short drag -> dismisses at 50dp ---------------
+e2e_tap_text "Back"                # settings -> home
 sleep 2
 e2e_tap_text "E2E Show"
 e2e_wait_text "E2E Episode One" 15
-e2e_tap_text "E2E Episode One"        # mini bar keeps the playing episode
+e2e_tap_text "Play"
 e2e_wait_text "Collapse" 15
 sleep 1
 adb_e shell input swipe $X $Y1 $X $Y2 600
