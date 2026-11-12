@@ -65,6 +65,10 @@ class PlayerConnection(
     private val _positionMs = MutableStateFlow(0L)
 
     private var currentKey: Pair<String, String>? = null // slug to guid
+    /** The episode the skip-last finish already fired for, so the ticker
+     *  cannot fire it twice (a fired episode that stays loaded because
+     *  the queue was empty must end naturally if Connor resumes it). */
+    private var skipLastFiredKey: Pair<String, String>? = null
     private var pendingPlay: Pair<Subscription, Episode>? = null
     private var ticker: Job? = null
     private var pushJob: Job? = null
@@ -103,6 +107,12 @@ class PlayerConnection(
                     }
 
                     override fun onPlaybackParametersChanged(params: PlaybackParameters) {
+                        // The global last-chosen speed is the source of
+                        // truth every load initializes from, so keep it
+                        // current no matter where the change came from
+                        // (player UI, media session, clip preview restore).
+                        (app.applicationContext as? App)?.settings
+                            ?.setPlaybackSpeed(params.speed)
                         saveCurrent(finished = false) { it.copy(speed = params.speed) }
                     }
 
@@ -151,7 +161,12 @@ class PlayerConnection(
             state == null || state.finished -> 0L
             else -> state.positionMs
         }
-        loadEpisode(c, sub, episode, startPositionMs ?: startMs, startPlayback = true)
+        // An explicit start (chapter tap, show-notes timestamp) is the
+        // position Connor asked for: the intro skip must not move it.
+        loadEpisode(
+            c, sub, episode, startPositionMs ?: startMs, startPlayback = true,
+            applySkipFirst = startPositionMs == null
+        )
     }
 
     // --- seek history -----------------------------------------------------
@@ -221,27 +236,46 @@ class PlayerConnection(
     }
 
     /** Shared load path for play + restore: build the MediaItem, seek to
-     *  [startMs], prepare; play only when [startPlayback]. */
+     *  [startMs], prepare; play only when [startPlayback].
+     *  [applySkipFirst] applies the podcast's skip-first setting to the
+     *  start position (SkipPolicy decides the edge cases). */
     private fun loadEpisode(
         c: MediaController,
         sub: Subscription,
         episode: Episode,
         startMs: Long,
-        startPlayback: Boolean
+        startPlayback: Boolean,
+        applySkipFirst: Boolean = true
     ) {
         val a = app.applicationContext as App
         val file = a.downloadManager.fileFor(sub, episode)
         val uri: Uri = file?.let { Uri.fromFile(it) }
             ?: Uri.parse(enclosureTransportUrl(episode.enclosureUrl))
         val state = a.episodes.get(sub.slug, episode.guid)
+        // Duration as known before the player reports its own: the saved
+        // state's, else the feed's declared episode duration.
+        val knownDurationMs = when {
+            state != null && state.durationMs > 0 -> state.durationMs
+            episode.durationSec != null && episode.durationSec > 0 ->
+                episode.durationSec * 1000L
+            else -> 0L
+        }
+        val effectiveStartMs = if (applySkipFirst) {
+            SkipPolicy.startPositionMs(
+                startMs, sub.skipFirstSec, sub.skipLastSec, knownDurationMs
+            )
+        } else {
+            startMs.coerceAtLeast(0)
+        }
         currentKey = sub.slug to episode.guid
+        skipLastFiredKey = null
         // From here until playback actually starts, the intended position is
         // what persists — never the controller's transient read (0 while the
         // item loads, stale on a failed prepare). This is the resume-position
         // bug fix: the restore's own playbackParameters set used to fire a
         // saveCurrent that wrote 0 over the stored position milliseconds
         // after restoring it.
-        positionTracker.onLoad(startMs)
+        positionTracker.onLoad(effectiveStartMs)
         guardedSaveLogged = false
 
         val item = MediaItem.Builder()
@@ -255,8 +289,14 @@ class PlayerConnection(
             )
             .build()
 
-        c.setMediaItem(item, startMs)
-        c.playbackParameters = PlaybackParameters(state?.speed ?: 1f)
+        c.setMediaItem(item, effectiveStartMs)
+        // Root fix for the speed reset: playback parameters initialize
+        // from the one global last-chosen speed, never from the incoming
+        // episode's own EpisodeState. That per-episode read was the bug:
+        // a fresh next episode's state still holds the 1f default, so
+        // every queue advance re-initialized the player at 1x no matter
+        // what speed the previous episode was playing at.
+        c.playbackParameters = PlaybackParameters(a.settings.playbackSpeed.value)
         c.prepare()
         if (startPlayback) c.play()
         publish()
@@ -293,6 +333,9 @@ class PlayerConnection(
     }
 
     fun setSpeed(speed: Float) {
+        // Persist first: this is the value the next item's load
+        // initializes from, whichever episode is playing when it is set.
+        (app.applicationContext as? App)?.settings?.setPlaybackSpeed(speed)
         _controller.value?.playbackParameters = PlaybackParameters(speed)
     }
 
@@ -344,6 +387,7 @@ class PlayerConnection(
         ticker = scope.launch {
             while (true) {
                 _positionMs.value = _controller.value?.currentPosition ?: 0
+                checkSkipLast()
                 delay(500)
             }
         }
@@ -365,6 +409,38 @@ class PlayerConnection(
         // Queue-strict advance: the Up Next queue replaces the old
         // next-unfinished-episode-in-feed-order behavior. Empty queue = stop.
         advanceToQueueHead()
+    }
+
+    /** Skip-last: while playing, reaching the point skipLastSec before
+     *  the true end counts as the end of the episode. Same finish path
+     *  as a natural end (mark finished, push, queue-strict advance);
+     *  with an empty queue playback pauses on the finished episode.
+     *  Playing-only: a paused seek into the outro must not advance. */
+    private fun checkSkipLast() {
+        val c = _controller.value ?: return
+        if (!c.isPlaying) return
+        val key = currentKey ?: return
+        if (skipLastFiredKey == key) return
+        val a = app.applicationContext as App
+        val sub = a.subs.bySlug(key.first) ?: return
+        if (sub.skipLastSec <= 0) return
+        val duration = c.duration
+        if (!SkipPolicy.shouldFinishAt(
+                c.currentPosition, sub.skipFirstSec, sub.skipLastSec, duration
+            )
+        ) return
+        skipLastFiredKey = key
+        Telemetry.event(
+            "skip_last_fired",
+            mapOf(
+                "positionMs" to c.currentPosition,
+                "durationMs" to duration,
+                "skipLastSec" to sub.skipLastSec
+            )
+        )
+        saveCurrent(finished = true)
+        pushCurrent(finished = true)
+        if (!advanceToQueueHead()) c.pause()
     }
 
     private fun saveCurrent(finished: Boolean, mutate: (com.connor.podcasts.data.EpisodeState) -> com.connor.podcasts.data.EpisodeState = { it }) {

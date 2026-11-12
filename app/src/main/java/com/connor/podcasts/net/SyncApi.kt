@@ -24,8 +24,8 @@ import java.util.concurrent.TimeUnit
  * Doc contracts (design doc _design/validate_doc_ids enforces the prefixes):
  *   _id  = "sub:" + urlencode(slug)
  *   body = {type:"sub", slug, title, feedUrl, source, autoDownload, gainDb?,
- *           filterText?/filterMode?/filterField?, addedAt, updatedAt, device,
- *           deleted?}
+ *           filterText?/filterMode?/filterField?, skipFirstSec?/skipLastSec?,
+ *           addedAt, updatedAt, device, deleted?}
  *   _id  = "ep:" + urlencode(slug + "\t" + guid)
  *   body = {type:"ep", slug, guid, positionMs, durationMs, speed, finished,
  *           device, updatedAt}
@@ -116,6 +116,8 @@ class SyncApi(
                     } else {
                         doc.remove("filterText"); doc.remove("filterMode"); doc.remove("filterField")
                     }
+                    if (sub.skipFirstSec > 0) doc.put("skipFirstSec", sub.skipFirstSec) else doc.remove("skipFirstSec")
+                    if (sub.skipLastSec > 0) doc.put("skipLastSec", sub.skipLastSec) else doc.remove("skipLastSec")
                     doc.put("addedAt", sub.addedAt)
                     doc.put("updatedAt", now)
                     doc.put("device", device)

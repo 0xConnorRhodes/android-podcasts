@@ -24,6 +24,14 @@ data class Subscription(
     val filterMode: String = "show",
     /** Where filterText must appear: "title", "notes" (show notes), "either". */
     val filterField: String = "title",
+    /** Seconds skipped automatically at the start of every new episode of
+     *  this podcast (intro skip). 0 = off. Syncs on the sub doc like
+     *  autoDownload/gainDb. See player/SkipPolicy. */
+    val skipFirstSec: Int = 0,
+    /** Seconds skipped automatically at the end of every episode of this
+     *  podcast (outro skip): playback finishes and advances this many
+     *  seconds before the true end. 0 = off. */
+    val skipLastSec: Int = 0,
     val addedAt: String = Instant.now().toString(),
     val updatedAt: String = Instant.now().toString(),
     /** Tombstone for cross-device unsubscribe sync. */
@@ -182,6 +190,8 @@ fun Subscription.toJson(): JSONObject = JSONObject().apply {
     if (filterText.isNotBlank()) {
         put("filterText", filterText); put("filterMode", filterMode); put("filterField", filterField)
     }
+    if (skipFirstSec > 0) put("skipFirstSec", skipFirstSec)
+    if (skipLastSec > 0) put("skipLastSec", skipLastSec)
     put("addedAt", addedAt); put("updatedAt", updatedAt); put("deleted", deleted)
 }
 
@@ -195,6 +205,8 @@ fun subFromJson(o: JSONObject): Subscription = Subscription(
     filterText = o.optString("filterText", ""),
     filterMode = o.optString("filterMode", "show"),
     filterField = o.optString("filterField", "title"),
+    skipFirstSec = o.optInt("skipFirstSec", 0).coerceAtLeast(0),
+    skipLastSec = o.optInt("skipLastSec", 0).coerceAtLeast(0),
     addedAt = o.optString("addedAt", ""),
     updatedAt = o.optString("updatedAt", ""),
     deleted = o.optBoolean("deleted", false)

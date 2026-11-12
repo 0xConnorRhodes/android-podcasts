@@ -59,6 +59,23 @@ class SettingsStore(context: Context) {
         prefs.edit { putInt(KEY_DISMISS_SWIPE_DP, distanceDp) }
     }
 
+    /** The one global playback speed: the speed Connor last chose, applied
+     *  at load time to every item (see PlayerConnection.loadEpisode).
+     *  Playback speed is a listener preference, not a per-episode
+     *  property: it used to be read from each episode's own EpisodeState
+     *  at load, so a fresh next episode in the queue (state speed still
+     *  the 1f default) reset the player to 1x on every advance. */
+    private val _playbackSpeed = MutableStateFlow(
+        prefs.getFloat(KEY_PLAYBACK_SPEED, 1f).takeIf { it > 0f } ?: 1f
+    )
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed
+
+    fun setPlaybackSpeed(speed: Float) {
+        if (speed <= 0f) return
+        _playbackSpeed.value = speed
+        prefs.edit { putFloat(KEY_PLAYBACK_SPEED, speed) }
+    }
+
     fun setDeviceName(name: String) {
         _deviceName.value = name.trim().ifEmpty { defaultDeviceName() }
         prefs.edit { putString(KEY_DEVICE, _deviceName.value) }
@@ -143,6 +160,7 @@ class SettingsStore(context: Context) {
         const val DEFAULT_DISMISS_SWIPE_DP = 150
 
         private const val KEY_DEVICE = "deviceName"
+        private const val KEY_PLAYBACK_SPEED = "playbackSpeed"
         private const val KEY_DISMISS_SWIPE_DP = "dismissSwipeDp"
         private const val KEY_GAIN = "defaultGainDb"
         private const val KEY_UNMETERED = "refreshUnmeteredOnly"

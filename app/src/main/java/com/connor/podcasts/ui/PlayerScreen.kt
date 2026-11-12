@@ -1235,7 +1235,8 @@ private fun ToolPillVisibility(visible: Boolean, content: @Composable () -> Unit
 }
 
 private fun speedNow(app: App): Float =
-    app.player.controller.value?.playbackParameters?.speed ?: 1f
+    app.player.controller.value?.playbackParameters?.speed
+        ?: app.settings.playbackSpeed.value
 
 /**
  * Variable playback speed slider that animates in and out with [expanded],
