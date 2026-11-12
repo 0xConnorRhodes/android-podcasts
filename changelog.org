@@ -1,4 +1,38 @@
-* v81 — background playback stops: own the audio-focus policy, resume only on focus gain, and record the stops that used to be invisible
+* v81 — reversing a player drag mid-touch no longer strands the player and the queue sheet
+<2026-11-11 Wed>
+
+Connor: on the full player, swipe partially down to start closing it,
+then swipe back up, all in one touch without lifting the finger. The
+player stayed stuck partway down the screen and the queue sheet sat
+partway over it; dismissing the sheet left the player still stuck, and
+only another down-then-up swipe recovered it.
+
+Root cause, in PlayerScreen's Scaffold vertical-drag detector: the
+gesture target was not actually latched. The comment said the first
+decisive move latches the target, but the code re-checked
+=dragAmount < 0= on every move while the latch was unset, so the
+reversal's first upward move flipped a collapse drag into a sheet drag
+mid-touch. From there the two offsets diverged: =dragY= kept its
+partial collapse offset (drag end settled only the sheet, and nothing
+else ever zeroes =dragY=), while =sheetY= rose from parked and settled
+into its own end state over the displaced player.
+
+Fix: the target is now latched by the first non-zero move for the
+whole touch (=sheetDrag= is a tri-state, set once). A reversal
+retraces the same target's offset back toward its start, clamped
+there, and release settles that one target, so any mid-drag reversal
+ends in a consistent state by construction.
+
+Regression guard: =scripts/android-e2e/podcasts/12-drag-reversal.sh=
+drives the exact gesture as one motionevent stream (down 350px, up
+550px, no lift) and asserts the player is back at its rest position
+with the sheet fully parked; it also covers the sheet-target
+reversals (up-then-down opens fully, down-then-up on the open sheet
+keeps it fully open) and re-checks swipe-up open, swipe-down dismiss,
+and swipe-down collapse afterwards. Reproduced on the AVD before the
+fix (player stranded, sheet partway over it, episode list visible
+above the displaced player); passes after.
+* v82 — background playback stops: own the audio-focus policy, resume only on focus gain, and record the stops that used to be invisible
 <2026-11-11 Wed>
 
 Connor, listening in the background on the foldable (v80),
