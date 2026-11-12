@@ -104,7 +104,9 @@ e2e_screenshot 02-short-drag-default-springs-back
 Y3=$((H * 90 / 100))
 adb_e shell input swipe $X $Y1 $X $Y3 250
 e2e_wait_text "E2E Show" 15
-TAP=$(e2e_dump | python3 -c "
+adb_e shell input keyevent 4          # podcast screen -> home
+sleep 2
+TAP=$(e2e_dump | python3 -c"
 import re, sys
 data = sys.stdin.read()
 for node in re.finditer(r'<node [^>]*>', data):
