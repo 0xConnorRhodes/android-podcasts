@@ -254,13 +254,13 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
-        val player = mediaSession?.player
+        val sessionPlayer = mediaSession?.player
         com.connor.podcasts.telemetry.Telemetry.event(
             "service_lifecycle",
             mapOf(
                 "event" to "destroy",
-                "playWhenReady" to (player?.playWhenReady ?: false),
-                "mediaItemCount" to (player?.mediaItemCount ?: 0)
+                "playWhenReady" to (sessionPlayer?.playWhenReady ?: false),
+                "mediaItemCount" to (sessionPlayer?.mediaItemCount ?: 0)
             )
         )
         playbackFocus?.stop()
