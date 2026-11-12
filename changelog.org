@@ -1,5 +1,5 @@
-* v81 — configurable swipe-down dismiss distance (50/100/150/200dp)
-<2026-11-11 Tue>
+* v83 — configurable swipe-down dismiss distance (50/100/150/200dp)
+<2026-11-11 Wed>
 
 The player's swipe-down dismiss commit distance is configurable:
 Settings gains a "Swipe down to dismiss player" section with 50/100/
@@ -18,7 +18,146 @@ pins default and persistence; new e2e 60-dismiss-sensitivity.sh shows
 a short ~80dp drag that springs back at the 150dp default dismissing
 at 50dp, with the Settings screen captured.
 
-* v80 — unreleased intermediate (superseded by v81; see v79 for the release-guard story)
+* v81 — reversing a player drag mid-touch no longer strands the player and the queue sheet
+<2026-11-11 Wed>
+
+Connor: on the full player, swipe partially down to start closing it,
+then swipe back up, all in one touch without lifting the finger. The
+player stayed stuck partway down the screen and the queue sheet sat
+partway over it; dismissing the sheet left the player still stuck, and
+only another down-then-up swipe recovered it.
+
+Root cause, in PlayerScreen's Scaffold vertical-drag detector: the
+gesture target was not actually latched. The comment said the first
+decisive move latches the target, but the code re-checked
+=dragAmount < 0= on every move while the latch was unset, so the
+reversal's first upward move flipped a collapse drag into a sheet drag
+mid-touch. From there the two offsets diverged: =dragY= kept its
+partial collapse offset (drag end settled only the sheet, and nothing
+else ever zeroes =dragY=), while =sheetY= rose from parked and settled
+into its own end state over the displaced player.
+
+Fix: the target is now latched by the first non-zero move for the
+whole touch (=sheetDrag= is a tri-state, set once). A reversal
+retraces the same target's offset back toward its start, clamped
+there, and release settles that one target, so any mid-drag reversal
+ends in a consistent state by construction.
+
+Regression guard: =scripts/android-e2e/podcasts/12-drag-reversal.sh=
+drives the exact gesture as one motionevent stream (down 350px, up
+550px, no lift) and asserts the player is back at its rest position
+with the sheet fully parked; it also covers the sheet-target
+reversals (up-then-down opens fully, down-then-up on the open sheet
+keeps it fully open) and re-checks swipe-up open, swipe-down dismiss,
+and swipe-down collapse afterwards. Reproduced on the AVD before the
+fix (player stranded, sheet partway over it, episode list visible
+above the displaced player); passes after.
+* v82 — background playback stops: own the audio-focus policy, resume only on focus gain, and record the stops that used to be invisible
+<2026-11-11 Wed>
+
+Connor, listening in the background on the foldable (v80),
+twice had playback simply stop with nothing else playing. Telemetry
+(podcasts-telemetry) proved two different mechanisms:
+
+Stop 1 (20:50:50 CST): play_when_ready went false with reason
+AUDIO_FOCUS_LOSS and playback_focus recorded otherActive=1, meaning a
+permanent focus loss from a requester that was not playing any audio
+(a second playing app would have added a playback configuration).
+No error, no crash. Media3's built-in focus handling abandons focus
+on a permanent loss, so the app could never learn when the silent
+holder let go; playback stayed stopped, the process died sometime
+after, and the next session 15 minutes later restored the episode at
+the loss position (+14 ms). Movie Player was in use on the phone from
+20:53 to 21:06, consistent with a media app grabbing focus on
+open/prepare minutes before it played anything audible.
+
+Stop 2 (about 21:19:20 CST): no event at all. Sync pushes fire every
+5 s while isPlaying; the rollup at 21:19:09 was full (count=13), then
+only 2 pushes arrived in the 52 s before Connor's pause press at
+21:20:01, with playWhenReady still true and the position frozen. A
+transient-focus suppression (or a buffering stall) has exactly that
+shape, and the old telemetry, which recorded only playWhenReady
+changes and player errors, could not distinguish them or even show
+the stop happened. His pause/play toggle at 21:20:01/21:20:48
+restored clean playback. Ruled out by the data: player error (none),
+crash/ANR (none), process death (same session continued), network
+failure (CouchDB pushes at about 180 ms average 10 s before), audio
+route change (none in the system route log at either stop).
+
+Fix, in PlaybackService + the new PlaybackFocusController: the player
+no longer lets Media3 handle audio focus (handleAudioFocus=false).
+The app holds its own AudioFocusRequest and keeps the listener
+registered across a focus-loss pause. A loss (permanent, transient,
+or can-duck; the content type is SPEECH, which pauses when ducked)
+pauses and arms a resume. The only resume trigger is the system's
+own AUDIOFOCUS_GAIN callback, gated on the loss being at most
+30 minutes old and on the active playback configuration count not
+having grown past what it was when the loss hit. (The raw count
+includes this app's own player, which stays in the list while
+paused, and the public API cannot tell configurations apart by
+owner, so a count of 0 is never the right test. The first on-device
+run proved it: the gain after a phone call was held with
+otherActive=1, our own configuration, and playback stayed paused.
+Comparing against the loss-time count asks the right question: is
+anybody playing now who was not already there when we stopped?) A user pause, a headphone unplug, or the end of the
+episode cancels the resume and abandons focus.
+
+This is not the v74 guard that Connor had removed in v75: that one
+re-requested focus on a 1.5 s timer whenever no playback
+configuration was active, and dictation is not a playback
+configuration, so it pressed play mid-dictation. This controller has
+no timer and never re-requests focus, so it cannot start playback
+while another app still holds focus. Dictation holds transient focus
+for its whole session, so its gain arrives only when dictation ends.
+
+Telemetry completed so the next stop names itself: PlaybackTelemetry
+now records playback_activity (isPlaying changes with playback state
+and suppression reason), playback_state, and playback_suppression;
+the focus controller records every playback_focus decision
+(paused_focus_loss, paused_transient_loss, resumed_focus_gain,
+held_focus_gain, play_delayed_waiting_gain, play_request_failed);
+PlaybackService records service_lifecycle (create, destroy,
+task_removed), so a process death after a pause is visible directly.
+
+Tests: PlaybackFocusTest (12 unit tests, including "no resume without
+a gain callback, however long passes"). Full write-up in
+$home_repo/apps/android/learnings/background-playback-stops-on-focus-loss.md.
+
+* v80 — show notes no longer render under the player header icons, unfolded or folded
+<2026-11-11 Wed>
+
+Connor's screenshot (the foldable, unfolded, show notes open): the
+description's first line ran edge to edge underneath the player header
+row. The Collapse chevron covered its first words and the Clip /
+Previous-positions icons covered its last word. Root cause: the header
+Row was a direct sibling inside BoxWithConstraints (a Box), so it
+floated over the pane/controls layout and reserved no layout space;
+the show-notes pane starts at the top of its slot, so its text began
+under the icons. Cover art never showed it because the art is a
+centered square below the header, but the scrollable notes text fills
+the pane from the top.
+
+Fix, in PlayerScreen: the header row and the pane/controls layout now
+live in a Column, the header in flow reserving its real height in both
+the stacked and side-by-side layouts, in both fold postures. No
+hardcoded inset: the space reserved is exactly the header row's own
+height.
+
+Same screenshot, second defect: the episode title was capped at a
+fixed 190dp beside the chapter chip, a width sized for the narrow
+folded phone. On the wide unfolded window the title squeezed into a
+narrow multi-line column crowding the "Welcome to The Launch!" chip
+while most of the row sat empty. Both caps are now fractions of the
+row's actual width (title up to 58%, chip up to 38% plus the gap), so
+the pair cannot collide in either posture and the title takes one line
+when the window is wide.
+
+Regression guard: scripts/android-e2e/podcasts/60-shownotes-header.sh
+(fold AVD; a fixture episode mirroring the screenshot asserts the notes
+text starts below the header row, intersects neither header icon, and
+the title and chip do not intersect, across 3 fold/unfold cycles, with
+screenshots of both states and a scrolled notes view).
+
 
 * v79 — canonical rebuild from merged main; release guard added after v78 shipped a stale tree
 <2026-11-11 Wed>
