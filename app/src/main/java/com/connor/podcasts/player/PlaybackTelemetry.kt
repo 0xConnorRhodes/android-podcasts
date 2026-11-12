@@ -9,23 +9,36 @@ import com.connor.podcasts.telemetry.Telemetry
 /**
  * Playback telemetry: records why playback starts and stops.
  *
- * v74 shipped a guard on top of this listener that auto-resumed playback
- * after an audio-focus loss, on the theory that other apps were stealing
- * focus without playing anything. That cause was never proven (telemetry
- * recorded no focus event, no player error, no crash), and the resume
- * itself restarted playback over dictation in other apps, so v75 removed
- * every form of it: the delayed resume, the resume when other audio
- * stops, and the focus re-request bookkeeping. When another app takes
- * audio focus and playback pauses, it stays paused until the user
- * presses play — media3's own handling, untouched.
+ * History: v74 shipped a guard on top of this listener that auto-resumed
+ * playback 1.5 s after an audio-focus loss, on the unproven theory that
+ * other apps were stealing focus without playing anything; the resume
+ * restarted playback over dictation in other apps, so v75 removed it and
+ * kept only this telemetry. On 2026-11-11 telemetry finally recorded the
+ * proof for one stop (a permanent AUDIO_FOCUS_LOSS from a requester that
+ * was not playing anything) and, by its silence, indicted itself for a
+ * second stop that left no event at all. Focus policy now lives in
+ * [PlaybackFocusController] (gain-triggered resume only, no timers, no
+ * re-requests). This class stays passive: it never calls play or pause.
  *
- * What survives from v74 is the telemetry, kept so background stops stay
- * diagnosable:
+ * Events:
  *  - `play_when_ready`: every play/pause change with its reason
  *    (USER_REQUEST, AUDIO_FOCUS_LOSS, AUDIO_BECOMING_NOISY, ...).
  *  - `playback_focus`: a focus-loss pause (decision=paused_focus_loss),
  *    with the position and how many audio players are active elsewhere.
+ *    (Focus pauses driven by [PlaybackFocusController] emit their own
+ *    richer `playback_focus` decisions from that class; this one covers
+ *    a playWhenReady-level AUDIO_FOCUS_LOSS reason, kept for continuity
+ *    with the v74/v75 records.)
  *  - `playback_error`: decoder/source failures.
+ *  - `playback_activity`: every isPlaying change, with playWhenReady,
+ *    playback state, and suppression reason. This is the event whose
+ *    absence hid the 2026-11-11 second stop: a player can sit at
+ *    isPlaying=false with playWhenReady=true (transient-focus
+ *    suppression, buffering) without any play_when_ready event.
+ *  - `playback_state`: every playback-state change (IDLE / BUFFERING /
+ *    READY / ENDED), so a buffering stall is distinguishable from a
+ *    suppression (READY + suppression reason) next time.
+ *  - `playback_suppression`: every suppression-reason change.
  */
 class PlaybackTelemetry(
     context: Context,
@@ -58,6 +71,43 @@ class PlaybackTelemetry(
             }
         }
 
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            onEvent(
+                "playback_activity",
+                mapOf(
+                    "isPlaying" to isPlaying,
+                    "playWhenReady" to player.playWhenReady,
+                    "state" to playbackStateName(player.playbackState),
+                    "suppression" to suppressionReasonName(player.playbackSuppressionReason),
+                    "positionMs" to player.currentPosition
+                )
+            )
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            onEvent(
+                "playback_state",
+                mapOf(
+                    "state" to playbackStateName(playbackState),
+                    "playWhenReady" to player.playWhenReady,
+                    "isPlaying" to player.isPlaying,
+                    "positionMs" to player.currentPosition
+                )
+            )
+        }
+
+        override fun onPlaybackSuppressionReasonChanged(reason: Int) {
+            onEvent(
+                "playback_suppression",
+                mapOf(
+                    "suppression" to suppressionReasonName(reason),
+                    "playWhenReady" to player.playWhenReady,
+                    "isPlaying" to player.isPlaying,
+                    "positionMs" to player.currentPosition
+                )
+            )
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             onEvent(
                 "playback_error",
@@ -76,6 +126,25 @@ class PlaybackTelemetry(
 
     fun stop() {
         player.removeListener(listener)
+    }
+
+    private fun playbackStateName(state: Int): String = when (state) {
+        Player.STATE_IDLE -> "IDLE"
+        Player.STATE_BUFFERING -> "BUFFERING"
+        Player.STATE_READY -> "READY"
+        Player.STATE_ENDED -> "ENDED"
+        else -> "UNKNOWN($state)"
+    }
+
+    private fun suppressionReasonName(reason: Int): String = when (reason) {
+        Player.PLAYBACK_SUPPRESSION_REASON_NONE -> "NONE"
+        Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS ->
+            "TRANSIENT_AUDIO_FOCUS_LOSS"
+        Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_OUTPUT ->
+            "UNSUITABLE_AUDIO_OUTPUT"
+        Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_ROUTE ->
+            "UNSUITABLE_AUDIO_ROUTE"
+        else -> "UNKNOWN($reason)"
     }
 
     private fun playWhenReadyReason(reason: Int): String = when (reason) {
