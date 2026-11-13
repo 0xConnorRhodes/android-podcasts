@@ -1,31 +1,3 @@
-* v86 — Wear OS media controls' forward/back arrows skip ±30 seconds
-<2026-11-13 Fri>
-
-On the Wear OS playback controls, the arrows left and right of
-play/pause were dead: they dispatch the media session's skip-to-next /
-skip-to-previous, and a single-episode ExoPlayer timeline advertises
-neither command, so nothing was enabled or dispatched. PlaybackService
-now hands the session a WearSkipPlayer (a ForwardingPlayer over the
-ExoPlayer) that advertises COMMAND_SEEK_TO_NEXT/PREVIOUS and their
-_MEDIA_ITEM variants — that's what becomes ACTION_SKIP_TO_NEXT/PREVIOUS
-in the compat PlaybackState Wear reads — and maps all four seek methods
-to PlayerConnection.skip(±30), the same ±30 s skip the in-app buttons
-use (position tracking and persistence included; the compat stub also
-refuses to dispatch unless the command reports available, so the
-advertising half is load-bearing). Episode navigation is untouched: the
-in-app Next-episode button and the end-of-episode queue advance go
-through PlayerConnection directly. A session_skip telemetry event
-marks watch-initiated skips.
-
-Tests: WearSkipPlayerTest pins the advertising against a delegate that
-lacks the commands (Robolectric — plain-JVM stubs silently no-op
-Player.Commands' SparseBooleanArray) and the ±30 mapping of every seek
-dispatch path. New e2e 75-wear-skip asserts the advertised actions via
-dumpsys media_session and drives real media-key next/previous dispatches
-(cmd media_session dispatch next|previous — the compat route a Wear
-tap takes) through strict ±30 s position jumps in folded and unfolded
-postures, with screenshots.
-
 * v85 — per-podcast skip intro/outro, and playback speed no longer resets to 1x
 <2026-11-12 Thu>
 
