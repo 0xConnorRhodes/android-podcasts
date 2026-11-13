@@ -28,6 +28,10 @@ CLIP_SAVE_MAX_S="${CLIP_SAVE_MAX_S:-15}"
 adb_e shell settings put global podcasts_disable_sync 1
 adb_e shell wm size reset || true
 adb_e shell wm density reset || true
+# Smaller density so the whole clip card (incl. the Save row) fits on the
+# portrait player without scrolling — vertical swipes on the player are
+# claimed by the swipe-up-to-queue gesture, so the column can't be scrolled.
+adb_e shell wm density 360
 
 FIXTURE_DIR="$(mktemp -d)"
 note "generating tone fixtures in $FIXTURE_DIR"
@@ -217,15 +221,7 @@ open_clip_selection() {
     adb_e shell input tap $(e2e_node_center_nth "Use current position" 2)
     sleep 1
     e2e_assert_text "Length:"
-    # The Preview/Save row sits below the fold on the portrait player; swipe
-    # the controls column up until Save is in the dump.
-    local i
-    for i in 1 2 3; do
-        if e2e_text_on_screen "Save"; then break; fi
-        adb_e shell input swipe 540 1900 540 1300 300
-        sleep 1
-    done
-    e2e_assert_text "Save"
+    e2e_assert_text "Save"    # whole card must fit (scenario runs at density 360)
 }
 
 # Save via the dialog, timed, then verify the output file: duration ~= the
@@ -318,4 +314,5 @@ read -r S E <<< "$(clip_times)"
 timed_save_and_verify "E2E Stream Episode" "$S" "$E"
 
 adb_e shell input keyevent 4
+adb_e shell wm density reset || true
 note "all clip-save legs passed"
