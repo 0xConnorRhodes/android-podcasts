@@ -42,7 +42,7 @@ ffmpeg -v error -y -filter_complex "$FILTER" -map "[out]" \
 ffmpeg -v error -y -filter_complex "$FILTER" -map "[out]" \
     -ar 44100 -ac 1 -c:a aac -b:a 96k "$FIXTURE_DIR/e2e.m4a"
 
-cat > "$FIXTURE_DIR/feed.xml" <<'XML'
+cat > "$FIXTURE_DIR/feed.xml" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
 <channel>
@@ -51,28 +51,32 @@ cat > "$FIXTURE_DIR/feed.xml" <<'XML'
     <title>E2E MP3 Episode</title>
     <guid>e2e-mp3-1</guid>
     <itunes:duration>580</itunes:duration>
-    <enclosure url="http://127.0.0.1:8123/e2e.mp3" type="audio/mpeg" length="9200000"/>
+    <enclosure url="http://127.0.0.1:$PORT/e2e.mp3" type="audio/mpeg" length="9200000"/>
   </item>
   <item>
     <title>E2E AAC Episode</title>
     <guid>e2e-aac-1</guid>
     <itunes:duration>580</itunes:duration>
-    <enclosure url="http://127.0.0.1:8123/e2e.m4a" type="audio/mp4" length="7000000"/>
+    <enclosure url="http://127.0.0.1:$PORT/e2e.m4a" type="audio/mp4" length="7000000"/>
   </item>
   <item>
     <title>E2E Stream Episode</title>
     <guid>e2e-mp3-2</guid>
     <itunes:duration>580</itunes:duration>
-    <enclosure url="http://127.0.0.1:8123/e2e.mp3" type="audio/mpeg" length="9200000"/>
+    <enclosure url="http://127.0.0.1:$PORT/e2e.mp3" type="audio/mpeg" length="9200000"/>
   </item>
 </channel>
 </rss>
 XML
 
-python3 -m http.server 8123 --directory "$FIXTURE_DIR" >/dev/null 2>&1 &
+# Per-run port: another session's scenario may hold 8123.
+PORT=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$FIXTURE_DIR" >/dev/null 2>&1 &
 HTTPD_PID=$!
 trap 'kill $HTTPD_PID 2>/dev/null || true' EXIT
-adb_e reverse tcp:8123 tcp:8123
+sleep 1
+curl -sf "http://127.0.0.1:$PORT/feed.xml" >/dev/null || { echo "e2e: FAIL — fixture httpd did not start" >&2; exit 1; }
+adb_e reverse "tcp:$PORT" "tcp:$PORT"
 
 adb_e shell mkdir -p /sdcard/Clips
 adb_e shell rm -f /sdcard/Clips/'E2E'* 2>/dev/null || true
@@ -95,9 +99,9 @@ e2e_wait_text "Paste an RSS feed URL" 15
 # URL actually landed, clear and retype if not.
 typed=0
 for i in 1 2 3 4 5; do
-    adb_e shell "input text 'http://127.0.0.1:8123/feed.xml'"
+    adb_e shell "input text 'http://127.0.0.1:$PORT/feed.xml'"
     sleep 1
-    if e2e_dump | grep -q "8123/feed.xml"; then typed=1; break; fi
+    if e2e_dump | grep -q "$PORT/feed.xml"; then typed=1; break; fi
     adb_e shell input keyevent 123   # MOVE_END
     for k in $(seq 1 32); do adb_e shell input keyevent 67; done  # backspace
 done
