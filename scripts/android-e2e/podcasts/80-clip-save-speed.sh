@@ -1,0 +1,298 @@
+#!/usr/bin/env bash
+# podcasts: clip save speed + output correctness (stream-copy fast path).
+#
+# Regression for the clip exporter: saving used to run the whole clip through
+# a Media3 Transformer decode+re-encode, so an 8-minute clip took 30-60 s
+# (63.1 s on device, see telemetry 2026-11-13). The fast path stream-copies
+# encoded samples (MP3 frame copy, AAC extractor->muxer) and must finish in
+# seconds, independent of clip length.
+#
+# Three legs, each measures wall time from tapping Save to the "Clip saved"
+# snackbar and verifies the output file:
+#   A. MP3 episode, downloaded, ~8 min clip  (fast path: MP3 frame copy)
+#   B. AAC/m4a episode, downloaded, ~8 min   (fast path: extractor->muxer)
+#   C. MP3 episode, streamed, ~2 min clip    (fast path: ranged HTTP copy)
+# Verification per leg: ffprobe duration ~= the clip sheet's displayed
+# End-Start, ffmpeg decodes without errors, and the tone at the clip head
+# matches the tone in the source at the displayed Start (fixtures are
+# 10 s tone segments, freq = 200 + 10*segmentIdx Hz).
+#
+# Env: CLIP_SAVE_MAX_S — upper bound for each save in s (default 15).
+# Set it high when measuring the old transcode path (e.g. 1200).
+. "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+
+note() { echo "scenario: $*" >&2; }
+
+PKG="${E2E_PKG:?}"
+CLIP_SAVE_MAX_S="${CLIP_SAVE_MAX_S:-15}"
+adb_e shell settings put global podcasts_disable_sync 1
+adb_e shell wm size reset || true
+adb_e shell wm density reset || true
+
+FIXTURE_DIR="$(mktemp -d)"
+note "generating tone fixtures in $FIXTURE_DIR"
+FILTER="$(python3 - <<'EOF'
+segs = [f"sine=frequency={200 + 10 * k}:duration=10[s{k}]" for k in range(58)]
+chain = "".join(f"[s{k}]" for k in range(58))
+print(";".join(segs) + ";" + chain + "concat=n=58:v=0:a=1[out]")
+EOF
+)"
+ffmpeg -v error -y -filter_complex "$FILTER" -map "[out]" \
+    -ar 44100 -ac 1 -c:a libmp3lame -b:a 128k "$FIXTURE_DIR/e2e.mp3"
+ffmpeg -v error -y -filter_complex "$FILTER" -map "[out]" \
+    -ar 44100 -ac 1 -c:a aac -b:a 96k "$FIXTURE_DIR/e2e.m4a"
+
+cat > "$FIXTURE_DIR/feed.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+<channel>
+  <title>E2E Speed</title>
+  <item>
+    <title>E2E MP3 Episode</title>
+    <guid>e2e-mp3-1</guid>
+    <itunes:duration>580</itunes:duration>
+    <enclosure url="http://127.0.0.1:8123/e2e.mp3" type="audio/mpeg" length="9200000"/>
+  </item>
+  <item>
+    <title>E2E AAC Episode</title>
+    <guid>e2e-aac-1</guid>
+    <itunes:duration>580</itunes:duration>
+    <enclosure url="http://127.0.0.1:8123/e2e.m4a" type="audio/mp4" length="7000000"/>
+  </item>
+  <item>
+    <title>E2E Stream Episode</title>
+    <guid>e2e-mp3-2</guid>
+    <itunes:duration>580</itunes:duration>
+    <enclosure url="http://127.0.0.1:8123/e2e.mp3" type="audio/mpeg" length="9200000"/>
+  </item>
+</channel>
+</rss>
+XML
+
+python3 -m http.server 8123 --directory "$FIXTURE_DIR" >/dev/null 2>&1 &
+HTTPD_PID=$!
+trap 'kill $HTTPD_PID 2>/dev/null || true' EXIT
+adb_e reverse tcp:8123 tcp:8123
+
+adb_e shell mkdir -p /sdcard/Clips
+adb_e shell rm -f /sdcard/Clips/'E2E'* 2>/dev/null || true
+adb_e shell pm clear "$PKG" >/dev/null
+adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+# Pre-seed the clip save folder (SAF tree uri for /sdcard/Clips) so the save
+# dialog goes straight to Save without driving the system folder picker.
+adb_e shell run-as "$PKG" sh -c "mkdir -p shared_prefs && cat > shared_prefs/settings.xml" <<'XML'
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="clipFolderUri">content://com.android.externalstorage.documents/tree/primary%3AClips/document/primary%3AClips</string>
+</map>
+XML
+
+e2e_launch "$PKG/.MainActivity"
+e2e_wait_text "No subscriptions yet" 30
+e2e_tap_text "Add feed"
+e2e_wait_text "Paste an RSS feed URL" 15
+adb_e shell "input text 'http://127.0.0.1:8123/feed.xml'"
+e2e_tap_text "Subscribe"
+e2e_wait_text "E2E Speed" 30
+
+# Tap the center of the Nth node whose text/content-desc contains TARGET.
+e2e_node_center_nth() { # TARGET N
+    e2e_dump | E2E_TARGET="$1" E2E_N="$2" python3 -c '
+import os, re, sys
+xml = sys.stdin.read()
+target, nth = os.environ["E2E_TARGET"], int(os.environ["E2E_N"])
+seen = 0
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    texts = re.findall(r"(?:text|content-desc)=\"([^\"]*)\"", tag)
+    if not any(target in t for t in texts):
+        continue
+    seen += 1
+    if seen < nth:
+        continue
+    bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+    if not bm:
+        continue
+    x1, y1, x2, y2 = map(int, bm.groups())
+    print((x1 + x2) // 2, (y1 + y2) // 2)
+    sys.exit(0)
+sys.exit(f"node not found: {target} #{nth}")
+'
+}
+
+# Parse the clip sheet's displayed Start/End (m:ss) from the dump: the time
+# text on the same row as the Start / End labels.
+clip_times() { # -> "startSec endSec"
+    e2e_dump | python3 -c '
+import re, sys
+xml = sys.stdin.read()
+nodes = []
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    tm = re.search(r" text=\"([^\"]*)\"", tag)
+    bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+    if tm and bm:
+        nodes.append((tm.group(1), bm.groups()))
+def row_time(label):
+    ly = None
+    for t, (x1, y1, x2, y2) in nodes:
+        if t == label:
+            ly = (int(y1) + int(y2)) // 2
+    if ly is None:
+        return None
+    for t, (x1, y1, x2, y2) in nodes:
+        cy = (int(y1) + int(y2)) // 2
+        if abs(cy - ly) <= 50 and re.fullmatch(r"\d+:\d\d", t):
+            m, s = t.split(":")
+            return int(m) * 60 + int(s)
+    return None
+start, end = row_time("Start"), row_time("End")
+if start is None or end is None:
+    sys.exit(f"clip times not found on sheet (start={start} end={end})")
+print(start, end)
+'
+}
+
+# Tap the seekbar at FRAC (0..1) of its track, wait for the seek to land.
+seek_frac() { # FRAC
+    local bounds x1 y1 x2 y2
+    bounds=$(e2e_dump | python3 -c '
+import re, sys
+for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
+    if "android.widget.SeekBar" in node.group(0):
+        bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node.group(0))
+        if bm:
+            print(" ".join(bm.groups())); sys.exit(0)
+sys.exit("no SeekBar on screen")
+')
+    [ -n "$bounds" ] || { echo "e2e: seek bar not found" >&2; exit 1; }
+    read -r x1 y1 x2 y2 <<< "$bounds"
+    adb_e shell input tap "$((x1 + (x2 - x1) * $1 / 100))" "$(((y1 + y2) / 2))"
+    sleep 2
+}
+
+# Player for one episode (paused), clip sheet open with Start/End set from
+# seekbar taps. Streams: EPI_TITLE, START_FRAC, END_FRAC.
+open_clip_selection() {
+    e2e_tap_text "$EPI_TITLE"
+    e2e_wait_text "$EPI_TITLE" 10   # episode sheet is up
+    if [ "${DO_DOWNLOAD:-0}" = 1 ]; then
+        e2e_tap_text "Download"
+        e2e_wait_text "Downloaded" 120
+        note "download finished"
+    fi
+    local n
+    for n in 1 2 3; do
+        local center
+        center=$(e2e_node_center_nth "Play" "$n" 2>/dev/null || true)
+        [ -n "$center" ] && adb_e shell input tap $center
+        if e2e_wait_text "Collapse" 15; then break; fi
+        [ "$n" = 3 ] && { echo "e2e: FAIL — could not start playback" >&2; exit 1; }
+    done
+    sleep 2
+    e2e_tap_text "Pause"
+    e2e_wait_text "Play" 10
+    seek_frac "$START_FRAC"
+    e2e_tap_text "Clip"
+    e2e_wait_text "Use current position" 15
+    e2e_tap_text "Use current position"     # start row
+    sleep 1
+    seek_frac "$END_FRAC"
+    e2e_node_center_nth "Use current position" 2 >/dev/null || {
+        echo "e2e: FAIL — second Use-current-position row not found" >&2; exit 1; }
+    adb_e shell input tap $(e2e_node_center_nth "Use current position" 2)
+    sleep 1
+    e2e_assert_text "Length:"
+}
+
+# Save via the dialog, timed, then verify the output file: duration ~= the
+# displayed End-Start, decodes cleanly, and the tone at the clip head equals
+# the fixture's tone at the displayed Start. Args: FILE_PREFIX START_SEC END_SEC.
+timed_save_and_verify() { # FILE_PREFIX START_SEC END_SEC
+    local prefix="$1" startSec="$2" expectLen=$(( $3 - $2 )) t0 t1 elapsed out
+    e2e_tap_text "Save"                       # sheet Save -> dialog
+    e2e_wait_text "File name" 15
+    e2e_node_center_nth "Save" 2 >/dev/null || {
+        echo "e2e: FAIL — dialog Save button not found" >&2; exit 1; }
+    adb_e shell input tap $(e2e_node_center_nth "Save" 2)
+    t0=$(date +%s)
+    e2e_wait_text "Clip saved" 1200
+    t1=$(date +%s)
+    elapsed=$((t1 - t0))
+    note "save took ${elapsed}s (clip from ${prefix})"
+    if [ "$elapsed" -gt "$CLIP_SAVE_MAX_S" ]; then
+        echo "e2e: FAIL — save took ${elapsed}s > ${CLIP_SAVE_MAX_S}s ($prefix)" >&2
+        exit 1
+    fi
+
+    sleep 2   # SAF write settle
+    out=$(adb_e shell "ls /sdcard/Clips/" | tr -d '\r' | grep -F "$prefix" | head -1)
+    [ -n "$out" ] || { echo "e2e: FAIL — no output file for $prefix in /sdcard/Clips" >&2; exit 1; }
+    local local_file="$FIXTURE_DIR/out_${prefix// /_}"
+    adb_e pull "/sdcard/Clips/$out" "$local_file" >/dev/null
+
+    local dur
+    dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$local_file")
+    note "output $out: ffprobe duration=${dur}s expected~${expectLen}s size=$(stat -c%s "$local_file")"
+    python3 - "$dur" "$expectLen" <<'EOF'
+import sys
+dur, expect = float(sys.argv[1]), int(sys.argv[2])
+if abs(dur - expect) > 2.0:
+    sys.exit(f"e2e: FAIL — output duration {dur:.1f}s vs expected ~{expect}s")
+EOF
+
+    # Decode check: no ffmpeg errors in the first 30 s.
+    ffmpeg -v error -t 30 -i "$local_file" -f null - 2> "$FIXTURE_DIR/decode_err.txt"
+    [ -s "$FIXTURE_DIR/decode_err.txt" ] && {
+        echo "e2e: FAIL — decode errors: $(cat "$FIXTURE_DIR/decode_err.txt")" >&2; exit 1; }
+
+    # Start-point check: dominant tone at the clip head must equal the
+    # fixture's tone at the displayed Start (10 s segments, 200+10k Hz).
+    ffmpeg -v error -y -i "$local_file" -t 2 "$FIXTURE_DIR/head.wav"
+    ffmpeg -v error -y -ss "$startSec" -i "$FIXTURE_DIR/e2e.mp3" -t 2 "$FIXTURE_DIR/ref.wav"
+    python3 - "$FIXTURE_DIR" "$startSec" <<'EOF'
+import sys, wave, struct
+def dominant_hz(path):
+    w = wave.open(path, "rb")
+    n = w.getnframes(); sr = w.getframerate()
+    data = struct.unpack(f"<{n}h", w.readframes(n))
+    lo, hi = n // 4, 3 * n // 4          # skip decoder ramp-in/out
+    crossings = sum(1 for i in range(lo, hi - 1) if data[i] < 0 <= data[i + 1])
+    seconds = (hi - lo) / sr
+    return crossings / seconds             # one rising edge per cycle
+head, ref, start = (dominant_hz(f"{sys.argv[1]}/head.wav"),
+                    dominant_hz(f"{sys.argv[1]}/ref.wav"),
+                    int(sys.argv[2]))
+expect = 200 + 10 * (start // 10)
+for name, hz in (("clip head", head), ("reference", ref)):
+    if abs(hz - expect) > 12:
+        sys.exit(f"e2e: FAIL — {name} tone {hz:.0f}Hz, expected {expect}Hz (start={start}s)")
+print(f"scenario: start-point tone ok — head {head:.0f}Hz == ref {ref:.0f}Hz == expected {expect}Hz", file=sys.stderr)
+EOF
+
+    adb_e shell rm -f "/sdcard/Clips/$out"
+    note "leg $prefix OK — save ${elapsed}s"
+}
+
+# --- Leg A: MP3 episode, downloaded, ~8 min clip -----------------------------
+EPI_TITLE="E2E MP3 Episode" DO_DOWNLOAD=1 START_FRAC=10 END_FRAC=93 open_clip_selection
+read -r S E <<< "$(clip_times)"
+timed_save_and_verify "E2E MP3 Episode" "$S" "$E"
+
+# Back out to the feed list for the next leg.
+adb_e shell input keyevent 4; sleep 1
+
+# --- Leg B: AAC episode, downloaded, ~8 min clip -----------------------------
+EPI_TITLE="E2E AAC Episode" DO_DOWNLOAD=1 START_FRAC=10 END_FRAC=93 open_clip_selection
+read -r S E <<< "$(clip_times)"
+timed_save_and_verify "E2E AAC Episode" "$S" "$E"
+
+adb_e shell input keyevent 4; sleep 1
+
+# --- Leg C: MP3 episode, streamed (never downloaded), ~2 min clip ------------
+EPI_TITLE="E2E Stream Episode" DO_DOWNLOAD=0 START_FRAC=50 END_FRAC=70 open_clip_selection
+read -r S E <<< "$(clip_times)"
+timed_save_and_verify "E2E Stream Episode" "$S" "$E"
+
+adb_e shell input keyevent 4
+note "all clip-save legs passed"

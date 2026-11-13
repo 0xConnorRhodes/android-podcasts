@@ -170,24 +170,7 @@ class PlaybackService : MediaSessionService() {
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        // Wear OS media controls dispatch skip-to-next/previous; a single-
-        // item timeline advertises neither action, so the forward/back arrows
-        // were dead. WearSkipPlayer advertises both and maps them to the
-        // app's existing ±30 s skip (PlayerConnection.skip — position
-        // tracking + persistence included). Episode navigation stays
-        // app-side: the in-app Next-episode button and the end-of-episode
-        // auto-advance go through PlayerConnection directly.
-        mediaSession = MediaSession.Builder(
-            this,
-            WearSkipPlayer(player) { deltaSec ->
-                com.connor.podcasts.telemetry.Telemetry.event(
-                    "session_skip",
-                    mapOf("deltaSec" to deltaSec)
-                )
-                (applicationContext as? com.connor.podcasts.App)
-                    ?.player?.skip(deltaSec)
-            }
-        )
+        mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(pendingIntent)
             .build()
 
