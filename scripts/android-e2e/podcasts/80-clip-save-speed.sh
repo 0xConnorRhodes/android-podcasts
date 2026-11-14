@@ -105,7 +105,7 @@ adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null ||
 SETTINGS_B64=$(printf '%s' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"clipFolderUri\">content://com.android.externalstorage.documents/tree/primary%3AClips/document/primary%3AClips</string></map>" | base64 -w0)
 seeded=0
 for i in 1 2 3; do
-    adb_e shell "run-as $PKG sh -c 'echo $SETTINGS_B64 | base64 -d > shared_prefs/settings.xml'" >/dev/null
+    adb_e shell "run-as $PKG sh -c 'mkdir -p shared_prefs && echo $SETTINGS_B64 | base64 -d > shared_prefs/settings.xml'" >/dev/null
     sleep 1
     if adb_e shell "run-as $PKG cat shared_prefs/settings.xml" 2>/dev/null | grep -q clipFolderUri; then
         seeded=1; break
