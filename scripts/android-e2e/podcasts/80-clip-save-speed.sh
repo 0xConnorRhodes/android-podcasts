@@ -235,7 +235,10 @@ open_clip_selection() {
         echo "e2e: FAIL — second Use-current-position row not found" >&2; exit 1; }
     adb_e shell input tap $(e2e_node_center_nth "Use current position" 2)
     sleep 1
-    e2e_assert_text "Length:"
+    e2e_assert_text "Length:" || {
+        e2e_dump > "$E2E_OUT/clip-length-fail.xml" || true
+        false
+    }
     e2e_assert_text "Save"    # whole card must fit (scenario runs at density 360)
 }
 
