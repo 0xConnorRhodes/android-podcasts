@@ -25,6 +25,14 @@ note() { echo "scenario: $*" >&2; }
 
 PKG="${E2E_PKG:?}"
 CLIP_SAVE_MAX_S="${CLIP_SAVE_MAX_S:-15}"
+# Boot-race guard: with several agent sessions running e2e on the same host,
+# another runner can grab our serial between boot and install. Verify the
+# emulator under ANDROID_SERIAL is really our AVD before touching anything.
+AVD_HERE=$(adb_e emu avd name 2>/dev/null | head -1 | tr -d '\r')
+[[ "$AVD_HERE" == *clip0f01* ]] || {
+    echo "e2e: FAIL — emulator is AVD '$AVD_HERE', not forge-test-podcasts-clip0f01 (boot race)" >&2
+    exit 1
+}
 adb_e shell settings put global podcasts_disable_sync 1
 adb_e shell wm size reset || true
 adb_e shell wm density reset || true
