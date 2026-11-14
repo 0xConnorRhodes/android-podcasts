@@ -261,6 +261,15 @@ pick_clip_folder_if_needed() {
         e2e_assert_text "USE THIS FOLDER"
     fi
     e2e_tap_text "USE THIS FOLDER"
+    # API 35 asks for confirmation: "Allow Podcasts to access files in Clips?"
+    if e2e_wait_text "access files in" 15; then
+        if e2e_text_on_screen "Allow"; then e2e_tap_text "Allow"
+        elif e2e_text_on_screen "ALLOW"; then e2e_tap_text "ALLOW"
+        else
+            e2e_dump > "$E2E_OUT/picker-allow-missing.xml" || true
+            e2e_assert_text "Allow"
+        fi
+    fi
     sleep 2
     e2e_wait_text "File name" 15
 }
