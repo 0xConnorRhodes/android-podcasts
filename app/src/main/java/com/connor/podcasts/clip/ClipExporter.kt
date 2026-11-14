@@ -9,24 +9,43 @@ import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import com.connor.podcasts.net.podcastsHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.time.Duration.Companion.seconds
 
+/** What one clip save did, for telemetry and snackbars. */
+data class ClipExportResult(
+    val uri: Uri,
+    val path: String,        // "stream-copy-mp3" | "stream-copy-aac" | "transcode"
+    val mime: String,        // "audio/mpeg" | "audio/mp4"
+    val durationMs: Long,    // wall time of the export step
+    val outputBytes: Long
+)
+
 /**
  * Exports the audio between [startMs] and [endMs] of [sourceUri] as a new
- * .m4a file named [fileName] inside [folderUri] (a SAF tree uri) and returns
- * the uri of the created document. Same Transformer pipeline as the
+ * file named [fileName] inside [folderUri] (a SAF tree uri) and returns the
+ * uri of the created document.
+ *
+ * Fast path first: stream-copy the encoded audio (MP3 frame copy, AAC
+ * extractor-to-muxer sample copy — see [StreamCopy]), which runs at I/O
+ * speed and keeps codec/bitrate/sample rate/channels exactly. Sources the
+ * fast path cannot handle fall back to the same Transformer pipeline as the
  * audiobook player's clip export: video is dropped, audio is re-encoded to
  * AAC in an mp4 container regardless of the source format.
  */
-class ClipExporter(private val context: Context) {
+class ClipExporter(
+    private val context: Context,
+    private val client: OkHttpClient = podcastsHttpClient()
+) {
 
     suspend fun export(
         sourceUri: Uri,
@@ -34,23 +53,49 @@ class ClipExporter(private val context: Context) {
         endMs: Long,
         folderUri: Uri,
         fileName: String
-    ): Uri {
+    ): ClipExportResult = withContext(Dispatchers.IO) {
+        val started = System.currentTimeMillis()
         val cacheFile = File(context.cacheDir, "clip_export_${System.currentTimeMillis()}.m4a")
         try {
-            // IO-class failures (2000-2008: transient read errors, e.g. a
-            // streaming source dropping mid-export) are retried once; codec
-            // and muxer errors are permanent and a retry would only burn time.
-            try {
-                transform(sourceUri, startMs, endMs, cacheFile)
-            } catch (e: ExportException) {
-                if (e.errorCode !in IO_ERROR_CODES) throw e
+            var path: String
+            var mime: String
+            var bytes: Long
+            // Stream-copy fast path. Any failure (unsupported format,
+            // transient I/O, muxer quirk) falls through to the transcode.
+            val fast = try {
+                StreamCopy.export(context, sourceUri, client, startMs, endMs, cacheFile)
+            } catch (e: Exception) {
                 cacheFile.delete()
-                delay(1.seconds)
-                transform(sourceUri, startMs, endMs, cacheFile)
+                null
             }
-            return withContext(Dispatchers.IO) {
-                copyIntoFolder(cacheFile, folderUri, fileName)
+            if (fast != null) {
+                path = fast.kind
+                mime = fast.mime
+                bytes = fast.outputBytes
+            } else {
+                // IO-class failures (2000-2008: transient read errors, e.g. a
+                // streaming source dropping mid-export) are retried once; codec
+                // and muxer errors are permanent and a retry would only burn time.
+                try {
+                    transform(sourceUri, startMs, endMs, cacheFile)
+                } catch (e: ExportException) {
+                    if (e.errorCode !in IO_ERROR_CODES) throw e
+                    cacheFile.delete()
+                    delay(1.seconds)
+                    transform(sourceUri, startMs, endMs, cacheFile)
+                }
+                path = "transcode"
+                mime = "audio/mp4"
+                bytes = cacheFile.length()
             }
+            val uri = copyIntoFolder(cacheFile, folderUri, fileName, mime)
+            ClipExportResult(
+                uri = uri,
+                path = path,
+                mime = mime,
+                durationMs = System.currentTimeMillis() - started,
+                outputBytes = bytes
+            )
         } finally {
             cacheFile.delete()
         }
@@ -89,16 +134,22 @@ class ClipExporter(private val context: Context) {
         }
     }
 
-    private fun copyIntoFolder(cacheFile: File, folderUri: Uri, fileName: String): Uri {
+    private fun copyIntoFolder(
+        cacheFile: File,
+        folderUri: Uri,
+        fileName: String,
+        mime: String
+    ): Uri {
         val treeDocumentUri = DocumentsContract.buildDocumentUriUsingTree(
             folderUri,
             DocumentsContract.getTreeDocumentId(folderUri)
         )
-        val name = if (fileName.endsWith(FILE_EXTENSION)) fileName else fileName + FILE_EXTENSION
+        val suffix = if (mime == "audio/mpeg") ".mp3" else ".m4a"
+        val name = if (fileName.endsWith(suffix)) fileName else fileName + suffix
         val documentUri = DocumentsContract.createDocument(
             context.contentResolver,
             treeDocumentUri,
-            MIME_TYPE,
+            mime,
             name
         ) ?: throw IOException("Could not create document in $folderUri")
         context.contentResolver.openOutputStream(documentUri, "w")?.use { output ->
@@ -113,9 +164,6 @@ class ClipExporter(private val context: Context) {
     }
 
     private companion object {
-        const val FILE_EXTENSION = ".m4a"
-        const val MIME_TYPE = "audio/mp4"
-
         /** Transformer ExportException codes 2000-2008: the I/O error family. */
         val IO_ERROR_CODES = 2000..2008
     }
