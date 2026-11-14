@@ -244,19 +244,22 @@ open_clip_selection() {
     e2e_assert_text "Save"    # whole card must fit (scenario runs at density 360)
 }
 
-# Drive the system folder picker when the dialog has no folder yet: through
-# DocumentsUI into /sdcard/Clips, "USE THIS FOLDER". The app then holds a
-# real persisted SAF grant (it takes it itself in onPickFolder).
+# Drive the system folder picker when the dialog has no folder yet. On the
+# API 35 emulator image OPEN_DOCUMENT_TREE opens straight at the device root
+# with a "USE THIS FOLDER" button: navigate into Clips, confirm. The app
+# then holds a real persisted SAF grant (it takes it in onPickFolder).
 pick_clip_folder_if_needed() {
     if ! e2e_text_on_screen "Choose folder…"; then return 0; fi  # folder already selected
     e2e_tap_text "Choose folder…"
-    e2e_wait_text "Show roots" 25 || true
-    if e2e_text_on_screen "Show roots"; then e2e_tap_text "Show roots"; fi
-    e2e_wait_text "Internal storage" 25
-    e2e_tap_text "Internal storage"
-    e2e_wait_text "Clips" 25
-    e2e_tap_text "Clips"
-    e2e_wait_text "USE THIS FOLDER" 25
+    if ! e2e_wait_text "Clips" 25; then
+        e2e_dump > "$E2E_OUT/picker-clips-missing.xml" || true
+        e2e_assert_text "Clips"
+    fi
+    e2e_tap_text "Clips"                       # navigate into the folder
+    if ! e2e_wait_text "USE THIS FOLDER" 25; then
+        e2e_dump > "$E2E_OUT/picker-use-missing.xml" || true
+        e2e_assert_text "USE THIS FOLDER"
+    fi
     e2e_tap_text "USE THIS FOLDER"
     sleep 2
     e2e_wait_text "File name" 15
