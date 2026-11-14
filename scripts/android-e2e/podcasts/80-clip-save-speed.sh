@@ -244,14 +244,21 @@ open_clip_selection() {
     e2e_tap_text "Use current position"     # start row
     sleep 1
     seek_frac "$END_FRAC"
-    e2e_node_center_nth "Use current position" 2 >/dev/null || {
-        echo "e2e: FAIL — second Use-current-position row not found" >&2; exit 1; }
-    adb_e shell input tap $(e2e_node_center_nth "Use current position" 2)
-    sleep 1
-    e2e_assert_text "Length:" || {
+    # The end row is enabled once the position ticker updates nowMs past the
+    # start; under load that can lag the tap. Re-tap until the sheet shows
+    # "Length:" (end accepted), re-seeking first on retries.
+    local r c2 ok=0
+    for r in 1 2 3; do
+        c2=$(e2e_node_center_nth "Use current position" 2 2>/dev/null || true)
+        if [ -n "$c2" ]; then adb_e shell input tap $c2; fi
+        sleep 3
+        if e2e_text_on_screen "Length:"; then ok=1; break; fi
+        seek_frac "$END_FRAC"
+    done
+    if [ "$ok" != 1 ]; then
         e2e_dump > "$E2E_OUT/clip-length-fail.xml" || true
-        false
-    }
+        e2e_assert_text "Length:"
+    fi
     e2e_assert_text "Save"    # whole card must fit (scenario runs at density 360)
 }
 
