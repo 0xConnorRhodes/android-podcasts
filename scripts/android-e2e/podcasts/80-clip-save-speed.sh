@@ -261,13 +261,15 @@ pick_clip_folder_if_needed() {
         e2e_assert_text "USE THIS FOLDER"
     fi
     e2e_tap_text "USE THIS FOLDER"
-    # API 35 asks for confirmation: "Allow Podcasts to access files in Clips?"
+    # API 35 asks for confirmation: "Allow Podcasts to access files in
+    # Clips?" with CANCEL / ALLOW buttons. Tap ALLOW by its uppercase text:
+    # the sentence-case 'Allow' also substring-matches the dialog title.
     if e2e_wait_text "access files in" 15; then
-        if e2e_text_on_screen "Allow"; then e2e_tap_text "Allow"
-        elif e2e_text_on_screen "ALLOW"; then e2e_tap_text "ALLOW"
+        if e2e_text_on_screen "ALLOW"; then e2e_tap_text "ALLOW"
+        elif e2e_text_on_screen "Allow"; then e2e_tap_text "Allow"
         else
             e2e_dump > "$E2E_OUT/picker-allow-missing.xml" || true
-            e2e_assert_text "Allow"
+            e2e_assert_text "ALLOW"
         fi
     fi
     sleep 2
