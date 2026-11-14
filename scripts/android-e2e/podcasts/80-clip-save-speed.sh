@@ -23,7 +23,9 @@
 
 note() { echo "scenario: $*" >&2; }
 
-# Silent deaths under set -e cost hours; report the exact line.
+# Silent deaths under set -e cost hours; report the exact line. -E makes the
+# ERR trap fire inside functions, where every scenario helper runs.
+set -E
 trap 'echo "e2e: script died at line $LINENO (rc=$?)" >&2' ERR
 
 PKG="${E2E_PKG:?}"
