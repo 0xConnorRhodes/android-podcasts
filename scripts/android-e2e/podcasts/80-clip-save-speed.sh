@@ -98,20 +98,12 @@ adb_e shell mkdir -p /sdcard/Clips
 adb_e shell "rm -f /sdcard/Clips/E2E*" || true
 adb_e shell pm clear "$PKG" >/dev/null
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
-# Pre-seed the clip save folder (SAF tree uri for /sdcard/Clips) so the save
-# dialog goes straight to Save without driving the system folder picker.
-# Inline base64 (no stdin forwarding over adb — that quietly delivered
-# nothing once under load) + verify, or the dialog's Save stays disabled.
-SETTINGS_B64=$(printf '%s' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"clipFolderUri\">content://com.android.externalstorage.documents/tree/primary%3AClips/document/primary%3AClips</string></map>" | base64 -w0)
-seeded=0
-for i in 1 2 3; do
-    adb_e shell "run-as $PKG sh -c 'mkdir -p shared_prefs && echo $SETTINGS_B64 | base64 -d > shared_prefs/settings.xml'" >/dev/null
-    sleep 1
-    if adb_e shell "run-as $PKG cat shared_prefs/settings.xml" 2>/dev/null | grep -q clipFolderUri; then
-        seeded=1; break
-    fi
-done
-[ "$seeded" = 1 ] || { echo "e2e: FAIL — could not seed clip folder setting" >&2; exit 1; }
+# The clip folder is NOT seeded via shared_prefs: a hand-written tree uri has
+# no persisted SAF grant, and createDocument dies with a Permission Denial
+# (seen in telemetry: "Permission Denial: opening provider
+# com.android.externalstorage.ExternalStorageProvider"). Instead the first
+# save drives the real folder picker (pick_clip_folder_if_needed), exactly
+# like a user: the app takes the persistable grant and saves the uri itself.
 
 e2e_launch "$PKG/.MainActivity"
 # Under concurrent-emulator host load SystemUI can ANR right after boot;
@@ -252,6 +244,24 @@ open_clip_selection() {
     e2e_assert_text "Save"    # whole card must fit (scenario runs at density 360)
 }
 
+# Drive the system folder picker when the dialog has no folder yet: through
+# DocumentsUI into /sdcard/Clips, "USE THIS FOLDER". The app then holds a
+# real persisted SAF grant (it takes it itself in onPickFolder).
+pick_clip_folder_if_needed() {
+    if ! e2e_text_on_screen "Choose folder…"; then return 0; fi  # folder already selected
+    e2e_tap_text "Choose folder…"
+    e2e_wait_text "Show roots" 25 || true
+    if e2e_text_on_screen "Show roots"; then e2e_tap_text "Show roots"; fi
+    e2e_wait_text "Internal storage" 25
+    e2e_tap_text "Internal storage"
+    e2e_wait_text "Clips" 25
+    e2e_tap_text "Clips"
+    e2e_wait_text "USE THIS FOLDER" 25
+    e2e_tap_text "USE THIS FOLDER"
+    sleep 2
+    e2e_wait_text "File name" 15
+}
+
 # Save via the dialog, timed, then verify the output file: duration ~= the
 # displayed End-Start, decodes cleanly, and the tone at the clip head equals
 # the fixture's tone at the displayed Start. Args: FILE_PREFIX START_SEC END_SEC.
@@ -259,6 +269,7 @@ timed_save_and_verify() { # FILE_PREFIX START_SEC END_SEC
     local prefix="$1" startSec="$2" expectLen=$(( $3 - $2 )) t0 t1 elapsed out
     e2e_tap_text "Save"                       # sheet Save -> dialog
     e2e_wait_text "File name" 15
+    pick_clip_folder_if_needed
     e2e_node_center_nth "Save" 2 >/dev/null || {
         echo "e2e: FAIL — dialog Save button not found" >&2; exit 1; }
     adb_e shell input tap $(e2e_node_center_nth "Save" 2)
