@@ -86,8 +86,12 @@ XML
 python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$FIXTURE_DIR" >/dev/null 2>&1 &
 HTTPD_PID=$!
 trap 'kill $HTTPD_PID 2>/dev/null || true' EXIT
-sleep 1
-curl -sf "http://127.0.0.1:$PORT/feed.xml" >/dev/null || { echo "e2e: FAIL — fixture httpd did not start" >&2; exit 1; }
+httpd_ok=0
+for i in $(seq 1 20); do
+    if curl -sf "http://127.0.0.1:$PORT/feed.xml" >/dev/null; then httpd_ok=1; break; fi
+    sleep 0.5
+done
+[ "$httpd_ok" = 1 ] || { echo "e2e: FAIL — fixture httpd did not start" >&2; exit 1; }
 adb_e reverse "tcp:$PORT" "tcp:$PORT"
 
 adb_e shell mkdir -p /sdcard/Clips
