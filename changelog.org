@@ -1,3 +1,50 @@
+* v87 — clip saves without transcoding: stream-copy fast path
+<2026-11-14 Sat>
+
+Saving a clip used to run the whole selection through Media3
+Transformer: full decode to PCM, AAC re-encode, at roughly 8x slower
+than realtime — the 8-minute Desk Power Users clip that started this
+took 63 seconds to save on the phone (telemetry 2026-11-13). The cut
+itself needs no transcoding: the encoded frames between the two cut
+points are copied verbatim, so saving is I/O-bound and takes seconds
+regardless of clip length.
+
+Two fast paths, chosen by sniffing the source. MP3 enclosures (most
+podcasts) are cut by direct frame copy into a plain .mp3: local files
+get an exact frame-counted walk, remote enclosures jump by byte range
+and resync (CBR-exact; VBR is about as exact as the framework
+extractor seeks the old path relied on). The source ID3v2 tag and
+ID3v1 tail pass through, so cover art survives — the transcode path
+dropped it. AAC sources in an mp4-family container (or ADTS) copy
+sample-by-sample through MediaExtractor into a MediaMuxer MP4, the
+same .m4a as before, with codec config, bitrate, sample rate and
+channels untouched. Everything else (OGG/Opus, FLAC, WAV) falls back
+to the old Transformer transcode unchanged, and any fast-path failure
+falls back too (logged under the ClipExport tag). MP3 clips are now
+named .mp3 rather than .m4a; location, naming pattern and the save
+dialog are unchanged.
+
+Both paths share ClipCuts: cuts snap to the nearest audio frame
+boundary (start to the nearest frame start; the end frame survives
+only when most of it falls inside the window), and timestamps rebase
+so the clip starts at 0. Frames are the smallest cuttable unit, so
+snap error is at most half a frame — about 26 ms for MP3, 23 ms for
+AAC.
+
+E2E (AVD, 80-clip-save-speed): an 8m29s MP3 clip from a downloaded
+episode saves in 3.1 s (duration 508.97 s vs 509 s requested, head
+tone matches the source at the cut point); a 2-minute streamed MP3
+clip saves in 1.1 s; a 9-minute AAC clip goes through the
+extractor-muxer path in 25.6 s on the software emulator (per-sample
+JNI overhead; expect low single digits on the phone). Compared to the
+63 s device transcode, that is roughly 20x faster for the same shape
+of clip.
+
+Tests: ClipCutsTest pins snap rules, selection and rebasing; Mp3Test
+pins header/ID3 parsing and both clip paths over synthetic streams
+(exact cuts, snap-back, straddling frames, long tags, estimated jumps
+on CBR, garbage input).
+
 * v85 — per-podcast skip intro/outro, and playback speed no longer resets to 1x
 <2026-11-12 Thu>
 
