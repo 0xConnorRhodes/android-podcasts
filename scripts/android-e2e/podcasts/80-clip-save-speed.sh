@@ -96,12 +96,18 @@ adb_e shell pm clear "$PKG" >/dev/null
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
 # Pre-seed the clip save folder (SAF tree uri for /sdcard/Clips) so the save
 # dialog goes straight to Save without driving the system folder picker.
-adb_e shell "run-as $PKG sh -c 'mkdir -p shared_prefs && cat > shared_prefs/settings.xml'" <<'XML'
-<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<map>
-    <string name="clipFolderUri">content://com.android.externalstorage.documents/tree/primary%3AClips/document/primary%3AClips</string>
-</map>
-XML
+# Inline base64 (no stdin forwarding over adb — that quietly delivered
+# nothing once under load) + verify, or the dialog's Save stays disabled.
+SETTINGS_B64=$(printf '%s' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"clipFolderUri\">content://com.android.externalstorage.documents/tree/primary%3AClips/document/primary%3AClips</string></map>" | base64 -w0)
+seeded=0
+for i in 1 2 3; do
+    adb_e shell "run-as $PKG sh -c 'echo $SETTINGS_B64 | base64 -d > shared_prefs/settings.xml'" >/dev/null
+    sleep 1
+    if adb_e shell "run-as $PKG cat shared_prefs/settings.xml" 2>/dev/null | grep -q clipFolderUri; then
+        seeded=1; break
+    fi
+done
+[ "$seeded" = 1 ] || { echo "e2e: FAIL — could not seed clip folder setting" >&2; exit 1; }
 
 e2e_launch "$PKG/.MainActivity"
 # Under concurrent-emulator host load SystemUI can ANR right after boot;
@@ -253,9 +259,18 @@ timed_save_and_verify() { # FILE_PREFIX START_SEC END_SEC
         echo "e2e: FAIL — dialog Save button not found" >&2; exit 1; }
     adb_e shell input tap $(e2e_node_center_nth "Save" 2)
     t0=$(date +%s)
-    e2e_wait_text "Clip saved" 1200
+    local result=""
+    for i in $(seq 1 600); do
+        if e2e_text_on_screen "Clip saved"; then result=ok; break; fi
+        if e2e_text_on_screen "Could not save clip"; then result=fail; break; fi
+        sleep 1
+    done
     t1=$(date +%s)
     elapsed=$((t1 - t0))
+    [ "$result" = ok ] || {
+        echo "e2e: FAIL — save failed/timed out ($result) after ${elapsed}s ($prefix)" >&2
+        exit 1
+    }
     note "save took ${elapsed}s (clip from ${prefix})"
     if [ "$elapsed" -gt "$CLIP_SAVE_MAX_S" ]; then
         echo "e2e: FAIL — save took ${elapsed}s > ${CLIP_SAVE_MAX_S}s ($prefix)" >&2
