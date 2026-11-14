@@ -304,7 +304,7 @@ timed_save_and_verify() { # FILE_PREFIX START_SEC END_SEC
     t0=$(date +%s%N)
     local out=""
     for i in $(seq 1 240); do
-        out=$(adb_e shell "ls /sdcard/Clips/" 2>/dev/null | tr -d '\r' | grep -F "$prefix" | head -1)
+        out=$(adb_e shell "ls /sdcard/Clips/" 2>/dev/null | tr -d '\r' | { grep -F "$prefix" || true; } | head -1)
         if [ -n "$out" ]; then break; fi
         sleep 0.5
     done
@@ -322,7 +322,7 @@ timed_save_and_verify() { # FILE_PREFIX START_SEC END_SEC
     fi
 
     sleep 3   # SAF write settle
-    out=$(adb_e shell "ls /sdcard/Clips/" | tr -d '\r' | grep -F "$prefix" | head -1)
+    out=$(adb_e shell "ls /sdcard/Clips/" | tr -d '\r' | { grep -F "$prefix" || true; } | head -1)
     local local_file="$FIXTURE_DIR/out_${prefix// /_}"
     adb_e pull "/sdcard/Clips/$out" "$local_file" >/dev/null
 
