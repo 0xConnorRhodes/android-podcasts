@@ -287,28 +287,31 @@ timed_save_and_verify() { # FILE_PREFIX START_SEC END_SEC
     e2e_node_center_nth "Save" 2 >/dev/null || {
         echo "e2e: FAIL — dialog Save button not found" >&2; exit 1; }
     adb_e shell input tap $(e2e_node_center_nth "Save" 2)
-    t0=$(date +%s)
-    local result=""
-    for i in $(seq 1 600); do
-        if e2e_text_on_screen "Clip saved"; then result=ok; break; fi
-        if e2e_text_on_screen "Could not save clip"; then result=fail; break; fi
-        sleep 1
+    # Detect success by the output file, not the snackbar: on a fast save the
+    # snackbar is gone within seconds, which slow uiautomator polls can miss
+    # entirely (and one hung dump wedged a whole run). adb ls is cheap.
+    t0=$(date +%s%N)
+    local out=""
+    for i in $(seq 1 240); do
+        out=$(adb_e shell "ls /sdcard/Clips/" 2>/dev/null | tr -d '\r' | grep -F "$prefix" | head -1)
+        [ -n "$out" ] && break
+        sleep 0.5
     done
-    t1=$(date +%s)
-    elapsed=$((t1 - t0))
-    [ "$result" = ok ] || {
-        echo "e2e: FAIL — save failed/timed out ($result) after ${elapsed}s ($prefix)" >&2
+    t1=$(date +%s%N)
+    elapsed_ms=$(( (t1 - t0) / 1000000 ))
+    elapsed=$(( elapsed_ms / 1000 ))
+    [ -n "$out" ] || {
+        echo "e2e: FAIL — no output file for $prefix after ${elapsed}s (save failed or hung)" >&2
         exit 1
     }
-    note "save took ${elapsed}s (clip from ${prefix})"
-    if [ "$elapsed" -gt "$CLIP_SAVE_MAX_S" ]; then
-        echo "e2e: FAIL — save took ${elapsed}s > ${CLIP_SAVE_MAX_S}s ($prefix)" >&2
+    note "save took ${elapsed_ms}ms (clip from ${prefix})"
+    if [ "$elapsed_ms" -gt "$(( CLIP_SAVE_MAX_S * 1000 ))" ]; then
+        echo "e2e: FAIL — save took ${elapsed_ms}ms > ${CLIP_SAVE_MAX_S}s ($prefix)" >&2
         exit 1
     fi
 
-    sleep 2   # SAF write settle
-    out=$(adb_e shell "ls /sdcard/Clips/" | tr -d '\r' | grep -F "$prefix" | head -1)
-    [ -n "$out" ] || { echo "e2e: FAIL — no output file for $prefix in /sdcard/Clips" >&2; exit 1; }
+    sleep 3   # SAF write settle
+    [ -n "$out" ] && out=$(adb_e shell "ls /sdcard/Clips/" | tr -d '\r' | grep -F "$prefix" | head -1)
     local local_file="$FIXTURE_DIR/out_${prefix// /_}"
     adb_e pull "/sdcard/Clips/$out" "$local_file" >/dev/null
 
