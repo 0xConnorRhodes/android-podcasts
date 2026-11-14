@@ -227,7 +227,11 @@ open_clip_selection() {
         # script with no message
         if [ -n "$center" ]; then adb_e shell input tap $center; fi
         if e2e_wait_text "Collapse" 15; then break; fi
-        [ "$n" = 3 ] && { echo "e2e: FAIL — could not start playback" >&2; exit 1; }
+        # not [ = ] &&: the false branch would trip set -e and exit silently
+        if [ "$n" = 3 ]; then
+            echo "e2e: FAIL — could not start playback" >&2
+            exit 1
+        fi
     done
     sleep 2
     e2e_tap_text "Pause"
@@ -299,7 +303,7 @@ timed_save_and_verify() { # FILE_PREFIX START_SEC END_SEC
     local out=""
     for i in $(seq 1 240); do
         out=$(adb_e shell "ls /sdcard/Clips/" 2>/dev/null | tr -d '\r' | grep -F "$prefix" | head -1)
-        [ -n "$out" ] && break
+        if [ -n "$out" ]; then break; fi
         sleep 0.5
     done
     t1=$(date +%s%N)
@@ -316,7 +320,7 @@ timed_save_and_verify() { # FILE_PREFIX START_SEC END_SEC
     fi
 
     sleep 3   # SAF write settle
-    [ -n "$out" ] && out=$(adb_e shell "ls /sdcard/Clips/" | tr -d '\r' | grep -F "$prefix" | head -1)
+    out=$(adb_e shell "ls /sdcard/Clips/" | tr -d '\r' | grep -F "$prefix" | head -1)
     local local_file="$FIXTURE_DIR/out_${prefix// /_}"
     adb_e pull "/sdcard/Clips/$out" "$local_file" >/dev/null
 
@@ -332,8 +336,10 @@ EOF
 
     # Decode check: no ffmpeg errors in the first 30 s.
     ffmpeg -v error -t 30 -i "$local_file" -f null - 2> "$FIXTURE_DIR/decode_err.txt"
-    [ -s "$FIXTURE_DIR/decode_err.txt" ] && {
-        echo "e2e: FAIL — decode errors: $(cat "$FIXTURE_DIR/decode_err.txt")" >&2; exit 1; }
+    if [ -s "$FIXTURE_DIR/decode_err.txt" ]; then
+        echo "e2e: FAIL — decode errors: $(cat "$FIXTURE_DIR/decode_err.txt")" >&2
+        exit 1
+    fi
 
     # Start-point check: dominant tone at the clip head must equal the
     # fixture's tone at the displayed Start (10 s segments, 200+10k Hz).
