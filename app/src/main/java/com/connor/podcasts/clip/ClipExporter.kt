@@ -65,6 +65,11 @@ class ClipExporter(
             val fast = try {
                 StreamCopy.export(context, sourceUri, client, startMs, endMs, cacheFile)
             } catch (e: Exception) {
+                android.util.Log.w(
+                    "ClipExport",
+                    "stream-copy fast path failed, falling back to transcode",
+                    e
+                )
                 cacheFile.delete()
                 null
             }

@@ -375,6 +375,7 @@ print(f"scenario: start-point tone ok — head {head:.0f}Hz == ref {ref:.0f}Hz =
 EOF
 
     adb_e shell rm -f "/sdcard/Clips/$out"
+    adb_e logcat -d -s ClipExport > "$E2E_OUT/clipexport-$prefix.log" 2>&1 || true
     note "leg $prefix OK — save ${elapsed}s"
 }
 
