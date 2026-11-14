@@ -220,7 +220,9 @@ open_clip_selection() {
     for n in 1 2 3; do
         local center
         center=$(e2e_node_center_nth "Play" "$n" 2>/dev/null || true)
-        [ -n "$center" ] && adb_e shell input tap $center
+        # not [ -n ] && cmd: an empty center would trip set -e and kill the
+        # script with no message
+        if [ -n "$center" ]; then adb_e shell input tap $center; fi
         if e2e_wait_text "Collapse" 15; then break; fi
         [ "$n" = 3 ] && { echo "e2e: FAIL — could not start playback" >&2; exit 1; }
     done
