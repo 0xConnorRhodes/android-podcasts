@@ -104,6 +104,13 @@ adb_e shell "run-as $PKG sh -c 'mkdir -p shared_prefs && cat > shared_prefs/sett
 XML
 
 e2e_launch "$PKG/.MainActivity"
+# Under concurrent-emulator host load SystemUI can ANR right after boot;
+# dismiss the dialog so the first dump can proceed.
+if e2e_text_on_screen "System UI isn't responding" 2>/dev/null; then
+    note "SystemUI ANR dialog up — tapping Wait"
+    e2e_tap_text "Wait" || true
+    sleep 2
+fi
 e2e_wait_text "No subscriptions yet" 30
 e2e_tap_text "Add feed"
 e2e_wait_text "Paste an RSS feed URL" 15
