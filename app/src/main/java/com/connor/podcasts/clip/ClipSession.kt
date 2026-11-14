@@ -243,20 +243,30 @@ class ClipSession(
                 "slug" to state.slug,
                 "guid" to state.guid,
                 "startMs" to startMs,
-                "endMs" to endMs
+                "endMs" to endMs,
+                "source" to (sourceUri.scheme ?: "unknown")
             )
         )
         scope.launch {
             _clipState.value = _clipState.value?.copy(saving = true)
             val effect = try {
-                exporter.export(
+                val result = exporter.export(
                     sourceUri = sourceUri,
                     startMs = startMs,
                     endMs = endMs,
                     folderUri = folderUri,
                     fileName = fileName.trim()
                 )
-                Telemetry.event("clip_export_saved", mapOf("slug" to state.slug))
+                Telemetry.event(
+                    "clip_export_saved",
+                    mapOf(
+                        "slug" to state.slug,
+                        "path" to result.path,
+                        "mime" to result.mime,
+                        "durationMs" to result.durationMs,
+                        "bytes" to result.outputBytes
+                    )
+                )
                 ClipViewEffect.Saved
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
