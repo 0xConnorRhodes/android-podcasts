@@ -23,6 +23,9 @@
 
 note() { echo "scenario: $*" >&2; }
 
+# Silent deaths under set -e cost hours; report the exact line.
+trap 'echo "e2e: script died at line $LINENO (rc=$?)" >&2' ERR
+
 PKG="${E2E_PKG:?}"
 CLIP_SAVE_MAX_S="${CLIP_SAVE_MAX_S:-15}"
 # Boot-race guard: with several agent sessions running e2e on the same host,
