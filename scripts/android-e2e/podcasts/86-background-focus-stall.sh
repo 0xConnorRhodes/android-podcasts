@@ -116,31 +116,35 @@ e2e_launch "$PKG/.MainActivity"
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
 e2e_wait_text "No subscriptions yet" 30
 
-e2e_tap_text "Add feed"
-e2e_wait_text "Paste an RSS feed URL" 15
-adb_e shell "input text 'http://127.0.0.1:$PORT/'"
-sleep 1
-adb_e shell "input text 'feed.xml'"
-sleep 1
-# The fold AVD's IME occasionally drops the last typed character; repair
-# the tail until the full URL is in the field before subscribing.
-for _ in 1 2 3; do
-    url=$(e2e_dump | grep -o 'text="http[^"]*"' | head -1 | sed 's/text="//; s/"//')
-    case "$url" in
-        *feed.xml) break ;;
-        *feed.xm) adb_e shell "input text 'l'" ; sleep 1 ;;
-        *feed.x) adb_e shell "input text 'ml'" ; sleep 1 ;;
-        *) adb_e shell "input text 'feed.xml'" ; sleep 1 ;;
-    esac
+# The fold AVD's IME occasionally drops the last typed character; instead
+# of micro-repairing the field, retry the whole add (Subscribe validates:
+# the episode list only appears on a successful fetch).
+add_feed_ok=0
+for attempt in 1 2 3; do
+    if [ "$attempt" -gt 1 ]; then
+        if e2e_text_on_screen "Cancel"; then
+            e2e_tap_text "Cancel"
+            sleep 1
+        fi
+    fi
+    e2e_tap_text "Add feed"
+    e2e_wait_text "Paste an RSS feed URL" 15 || continue
+    adb_e shell "input text 'http://127.0.0.1:$PORT/'"
+    sleep 1
+    adb_e shell "input text 'feed.xml'"
+    sleep 1
+    SUB_XY=$(e2e_node_center "Subscribe") || continue
+    adb_e shell input tap $SUB_XY
+    if e2e_wait_text "Focus Episode" 25; then
+        add_feed_ok=1
+        break
+    fi
 done
-e2e_text_on_screen "127.0.0.1:$PORT/feed.xml" || {
-    echo "e2e: FAIL - fixture URL did not land in the field" >&2
+[ "$add_feed_ok" = 1 ] || {
+    echo "e2e: FAIL - fixture feed could not be added in 3 attempts" >&2
     exit 1
 }
-SUB_XY=$(e2e_node_center "Subscribe")
-adb_e shell input tap $SUB_XY
-e2e_wait_text "Focus Episode" 30
-note "fixture feed added"
+note "fixture feed added (attempt $attempt)"
 
 # play from the row's play icon, then background + screen off
 PLAY_X=$(e2e_node_center "Play" | cut -d" " -f1)
