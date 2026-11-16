@@ -213,18 +213,11 @@ adb_e shell input keyevent 224      # WAKEUP
 adb_e shell wm dismiss-keyguard >/dev/null 2>&1 || true
 sleep 2
 adb_e shell am start -n "$PKG/.MainActivity" >/dev/null
-sleep 3
-if e2e_text_on_screen "Focus Episode" || e2e_text_on_screen "Collapse"; then
+if e2e_wait_text "Focus Episode" 25 || e2e_text_on_screen "Collapse"; then
     note "foreground: app UI up with the episode"
 else
-    # the screen may have relocked to the launcher; retry once
-    sleep 2
-    if e2e_text_on_screen "Focus Episode" || e2e_text_on_screen "Collapse"; then
-        note "foreground: app UI up with the episode"
-    else
-        echo "e2e: FAIL - foreground: app UI not visible" >&2
-        exit 1
-    fi
+    echo "e2e: FAIL - foreground: app UI not visible" >&2
+    exit 1
 fi
 e2e_screenshot 99-foreground-after || true
 
