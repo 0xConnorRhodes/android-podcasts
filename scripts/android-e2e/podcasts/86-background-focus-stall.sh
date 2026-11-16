@@ -118,7 +118,25 @@ e2e_wait_text "No subscriptions yet" 30
 
 e2e_tap_text "Add feed"
 e2e_wait_text "Paste an RSS feed URL" 15
-adb_e shell "input text 'http://127.0.0.1:$PORT/feed.xml'"
+adb_e shell "input text 'http://127.0.0.1:$PORT/'"
+sleep 1
+adb_e shell "input text 'feed.xml'"
+sleep 1
+# The fold AVD's IME occasionally drops the last typed character; repair
+# the tail until the full URL is in the field before subscribing.
+for _ in 1 2 3; do
+    url=$(e2e_dump | grep -o 'text="http[^"]*"' | head -1 | sed 's/text="//; s/"//')
+    case "$url" in
+        *feed.xml) break ;;
+        *feed.xm) adb_e shell "input text 'l'" ; sleep 1 ;;
+        *feed.x) adb_e shell "input text 'ml'" ; sleep 1 ;;
+        *) adb_e shell "input text 'feed.xml'" ; sleep 1 ;;
+    esac
+done
+e2e_text_on_screen "127.0.0.1:$PORT/feed.xml" || {
+    echo "e2e: FAIL - fixture URL did not land in the field" >&2
+    exit 1
+}
 SUB_Y=$(e2e_node_center "Subscribe" | cut -d" " -f2)
 adb_e shell input tap 782 "$SUB_Y"
 e2e_wait_text "Focus Episode" 30
