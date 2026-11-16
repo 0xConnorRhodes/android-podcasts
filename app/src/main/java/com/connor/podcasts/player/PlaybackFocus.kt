@@ -39,12 +39,11 @@ import com.connor.podcasts.telemetry.Telemetry
  * pressed play again mid-dictation and talked over it; Connor had it
  * removed in v75, correctly. This controller:
  *
- *  - never re-requests focus and never uses a timer. The ONLY resume
- *    trigger is the system's own AUDIOFOCUS_GAIN callback, which Android
- *    delivers to a still-registered listener when the focus holder
- *    abandons focus. While any other app still holds focus, no gain
- *    arrives and nothing resumes — talking over dictation or another
- *    player is impossible by construction.
+ *  - resumes on the system's own AUDIOFOCUS_GAIN callback, delivered to
+ *    a still-registered listener when the focus holder abandons focus.
+ *    While any other app still holds focus, no gain arrives and nothing
+ *    resumes. This is the primary trigger, and it carried every short
+ *    claim on 2026-11-16 (135 ms to 119 s, all self-resumed).
  *  - keeps the focus listener registered after a permanent loss (media3
  *    abandons; we do not) so that gain can arrive at all.
  *  - resumes after a focus pause only when, at gain time, the number
@@ -65,14 +64,37 @@ import com.connor.podcasts.telemetry.Telemetry
  *    SPEECH, which pauses when ducked) the way media3 did: pause, then
  *    resume on gain. Dictation holds transient focus for its whole
  *    session, so its gain arrives only when dictation ends.
+ *  - 2026-11-16 addition, telemetry-driven: ALSO recover from focus
+ *    claims that hold focus silently and never abandon it. That morning
+ *    Connor's phone recorded a stop shaped exactly like the others
+ *    (paused_transient_loss, otherActive=1 — nobody else audible) that
+ *    then sat silent for 76.7 s — no gain callback, no noisy event, no
+ *    state change — until he foregrounded the app and pressed play. The
+ *    gain-only design has no answer to a holder that never lets go.
+ *    After a 60 s hold with a second quiet re-check 20 s later, the
+ *    controller re-requests focus — which is safe in a way the v74
+ *    timer was not, because each check must first prove the hold is
+ *    SILENT (no active playback configuration beyond our own baseline)
+ *    and MIC-FREE (activeRecordingConfigurations empty — the gate the
+ *    v74 guard lacked: dictation holds transient focus, is not a
+ *    playback configuration, and would have been talked over). An
+ *    audible holder (ringing call, another player) blocks the watchdog
+ *    outright, and a request that comes back DELAYED (holder grabbed
+ *    focus between our checks) keeps us paused until the system delivers
+ *    the gain — the watchdog can never fight an actual sound.
  *
- * Every transition is emitted as telemetry (`playback_focus`), and
- * PlaybackTelemetry now also records isPlaying / playback state /
+ * Every transition is emitted as telemetry (`playback_focus`, including
+ * which loss type arrived: transient / can_duck / permanent), and
+ * PlaybackTelemetry also records isPlaying / playback state /
  * suppression changes, so the next background stop names itself.
  */
 class PlaybackFocusController(
     private val player: Player,
     private val gateway: FocusGateway,
+    private val alarm: StallAlarm = object : StallAlarm {
+        override fun schedule(delayMs: Long) = Unit
+        override fun cancel() = Unit
+    },
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val onEvent: (String, Map<String, Any?>) -> Unit = Telemetry::event
 ) {
@@ -92,14 +114,45 @@ class PlaybackFocusController(
          * "nobody else is playing".
          */
         fun otherActiveCount(): Int
+
+        /**
+         * AudioManager.getActiveRecordingConfigurations().size right
+         * now — anyone's mic, anonymized. The stall watchdog refuses
+         * to re-request focus while any recording is up: dictation
+         * holds AUDIOFOCUS_GAIN_TRANSIENT, is not a playback
+         * configuration, and the v74 guard talked over it precisely
+         * because it had no mic signal to check.
+         */
+        fun micActiveCount(): Int
+    }
+
+    /** The stall watchdog's clock, implemented by PlaybackService with a
+     *  Handler; tests queue checks manually. Only one check is ever
+     *  pending: schedule() replaces, cancel() clears. */
+    interface StallAlarm {
+        fun schedule(delayMs: Long)
+
+        fun cancel()
     }
 
     private var resumeOnGain = false
     private var lossAtMs = 0L
 
+    /** What kind of loss armed the current resume — telemetry only
+     *  ("transient" / "can_duck" / "permanent"). The 2026-11-16 stop
+     *  could not say which claim type held it; record it from now on. */
+    private var lossType: String? = null
+
     /** Raw active-configuration count captured when the current
      *  resume was armed; the gain-time count must not exceed it. */
     private var baselineActiveCount = -1
+
+    /** Stall watchdog: 0 = first check pending, 1 = quiet first check
+     *  done, re-check pending. -1 = watchdog idle (no checks armed). */
+    private var stallChecks = -1
+
+    /** One blocked-watchdog event per arm, not per re-check. */
+    private var stallBlockedEmitted = false
 
     /**
      * The playWhenReady value our own last internal play()/pause() will
@@ -140,17 +193,154 @@ class PlaybackFocusController(
         player.removeListener(listener)
         resumeOnGain = false
         baselineActiveCount = -1
+        stallChecks = -1
+        alarm.cancel()
         gateway.abandon()
     }
 
     /** Forwarded from the platform OnAudioFocusChangeListener. */
     fun onAudioFocusChange(focusChange: Int) {
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS -> onFocusLoss(transient = false)
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> onFocusLoss(transient = true)
+            AudioManager.AUDIOFOCUS_LOSS -> onFocusLoss(LOSS_PERMANENT)
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> onFocusLoss(LOSS_TRANSIENT)
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> onFocusLoss(LOSS_CAN_DUCK)
             AudioManager.AUDIOFOCUS_GAIN -> onFocusGain()
             else -> Unit
+        }
+    }
+
+    /** Called by the stall alarm (see [StallArm]); the service owns the
+     *  clock, this owns the policy. */
+    fun onStallCheck() {
+        if (!resumeOnGain) {
+            stallChecks = -1
+            alarm.cancel()
+            return // user play/pause took over after the alarm was set
+        }
+        val ageMs = nowMs() - lossAtMs
+        if (ageMs < STALL_RESUME_MS) {
+            // Misfire before the hold is even old: reschedule the
+            // remainder instead of shortening the silence proof.
+            alarm.schedule(STALL_RESUME_MS - ageMs)
+            return
+        }
+        if (ageMs > RESUME_WINDOW_MS) {
+            // Past the deliberate-interruption window: the same cap the
+            // gain path applies. Stay paused, stop probing.
+            stallChecks = -1
+            alarm.cancel()
+            return
+        }
+        val mic = gateway.micActiveCount()
+        val other = gateway.otherActiveCount()
+        val baseline = baselineActiveCount
+        if (mic > 0 || (baseline >= 0 && other > baseline)) {
+            if (mic > 0) {
+                // A mic is up (dictation, a call). It may legitimately
+                // end and deliver the gain itself; re-check later.
+                stallChecks = 0
+                alarm.schedule(STALL_RECHECK_MS)
+                if (!stallBlockedEmitted) {
+                    stallBlockedEmitted = true
+                    onEvent(
+                        "playback_focus",
+                        mapOf(
+                            "decision" to "held_focus_stall_blocked",
+                            "reason" to "mic",
+                            "positionMs" to player.currentPosition,
+                            "otherActive" to other,
+                            "lossType" to lossType,
+                            "lossAgeMs" to ageMs
+                        )
+                    )
+                }
+            } else {
+                // An audible player appeared since the loss: the gain
+                // path owns this pause (their abandon delivers the
+                // gain). Watchdog done — never fight actual audio.
+                stallChecks = -1
+                alarm.cancel()
+                if (!stallBlockedEmitted) {
+                    stallBlockedEmitted = true
+                    onEvent(
+                        "playback_focus",
+                        mapOf(
+                            "decision" to "held_focus_stall_blocked",
+                            "reason" to "active",
+                            "positionMs" to player.currentPosition,
+                            "otherActive" to other,
+                            "baselineCount" to baseline,
+                            "lossType" to lossType,
+                            "lossAgeMs" to ageMs
+                        )
+                    )
+                }
+            }
+            return
+        }
+        if (stallChecks == 0) {
+            // First quiet check: the hold could be a ringtone's between-
+            // rings silence (a couple of seconds at a time). A second
+            // quiet check STALL_RECHECK_MS later cannot land inside one;
+            // a continuous silent hold passes both.
+            stallChecks = 1
+            alarm.schedule(STALL_RECHECK_MS)
+            return
+        }
+        // Two consecutive quiet checks on a hold older than
+        // [STALL_RESUME_MS]: silent, mic-free — nobody is making sound
+        // and nobody is listening for it. Take the focus back.
+        when (gateway.requestGain()) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+                resumeOnGain = false
+                baselineActiveCount = -1
+                stallChecks = -1
+                alarm.cancel()
+                internalPlay()
+                onEvent(
+                    "playback_focus",
+                    mapOf(
+                        "decision" to "resumed_focus_stall",
+                        "positionMs" to player.currentPosition,
+                        "otherActive" to gateway.otherActiveCount(),
+                        "baselineCount" to baseline,
+                        "lossType" to lossType,
+                        "lossAgeMs" to ageMs
+                    )
+                )
+            }
+            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
+                // A permanent holder grabbed focus between the checks.
+                // Same handling as a delayed user play: stay paused and
+                // wait for their abandon (their gain resumes us).
+                lossAtMs = nowMs()
+                baselineActiveCount = gateway.otherActiveCount()
+                stallChecks = 0
+                alarm.schedule(STALL_RESUME_MS)
+                onEvent(
+                    "playback_focus",
+                    mapOf(
+                        "decision" to "stall_play_delayed",
+                        "positionMs" to player.currentPosition,
+                        "otherActive" to gateway.otherActiveCount(),
+                        "lossType" to lossType
+                    )
+                )
+            }
+            else -> {
+                stallChecks = -1
+                alarm.cancel()
+                onEvent(
+                    "playback_focus",
+                    mapOf(
+                        "decision" to "held_focus_stall_failed",
+                        "positionMs" to player.currentPosition,
+                        "otherActive" to gateway.otherActiveCount(),
+                        "lossType" to lossType,
+                        "lossAgeMs" to ageMs
+                    )
+                )
+            }
         }
     }
 
@@ -158,6 +348,8 @@ class PlaybackFocusController(
         // A deliberate play press always wins over a pending resume.
         resumeOnGain = false
         baselineActiveCount = -1
+        stallChecks = -1
+        alarm.cancel()
         when (gateway.requestGain()) {
             AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
                 // Someone else holds focus right now; Android will deliver
@@ -194,26 +386,37 @@ class PlaybackFocusController(
     private fun onUserStop() {
         resumeOnGain = false
         baselineActiveCount = -1
+        stallChecks = -1
+        alarm.cancel()
         gateway.abandon()
     }
 
-    private fun onFocusLoss(transient: Boolean) {
+    private fun onFocusLoss(type: String) {
         if (!player.playWhenReady) {
             // Already paused (by the user, or by an earlier loss). A loss
             // arriving now must not arm a resume the user didn't ask for.
             return
         }
         resumeOnGain = true
+        lossType = type
         lossAtMs = nowMs()
         val otherActive = gateway.otherActiveCount()
         baselineActiveCount = otherActive
         internalPause()
+        // Arm the stall watchdog (see onStallCheck): if this holder never
+        // abandons, silence + a mic-free check at [STALL_RESUME_MS] lets
+        // us take the focus back instead of sitting dead until Connor
+        // foregrounds the app (the 2026-11-16 07:52:41 stop).
+        stallChecks = 0
+        stallBlockedEmitted = false
+        alarm.schedule(STALL_RESUME_MS)
         onEvent(
             "playback_focus",
             mapOf(
-                "decision" to if (transient) "paused_transient_loss" else "paused_focus_loss",
+                "decision" to if (type == LOSS_PERMANENT) "paused_focus_loss" else "paused_transient_loss",
                 "positionMs" to player.currentPosition,
-                "otherActive" to otherActive
+                "otherActive" to otherActive,
+                "lossType" to type
             )
         )
     }
@@ -221,6 +424,8 @@ class PlaybackFocusController(
     private fun onFocusGain() {
         if (!resumeOnGain) return
         resumeOnGain = false
+        stallChecks = -1
+        alarm.cancel()
         val baseline = baselineActiveCount
         baselineActiveCount = -1
         val ageMs = nowMs() - lossAtMs
@@ -238,6 +443,7 @@ class PlaybackFocusController(
                     "positionMs" to player.currentPosition,
                     "otherActive" to otherActive,
                     "baselineCount" to baseline,
+                    "lossType" to lossType,
                     "lossAgeMs" to ageMs
                 )
             )
@@ -249,6 +455,7 @@ class PlaybackFocusController(
                     "positionMs" to player.currentPosition,
                     "otherActive" to otherActive,
                     "baselineCount" to baseline,
+                    "lossType" to lossType,
                     "lossAgeMs" to ageMs
                 )
             )
@@ -272,6 +479,21 @@ class PlaybackFocusController(
          *  interruption: playback stays paused until the user presses
          *  play, so a podcast never starts up unprompted hours later. */
         const val RESUME_WINDOW_MS = 30 * 60 * 1000L
+
+        /** Silence a focus hold this long before the watchdog considers
+         *  taking the focus back. Connor's stuck stop was 76.7 s; a
+         *  60 s hold that is silent and mic-free is dead focus, and the
+         *  double-check below rules out ringtone off-cycles. */
+        const val STALL_RESUME_MS = 60_000L
+
+        /** Between the two quiet stall checks (see onStallCheck); longer
+         *  than any ringtone's between-rings gap. */
+        const val STALL_RECHECK_MS = 20_000L
+
+        const val LOSS_PERMANENT = "permanent"
+        const val LOSS_TRANSIENT = "transient"
+        const val LOSS_CAN_DUCK = "can_duck"
+
         private const val INTERNAL_MARKER_TTL_MS = 5_000L
     }
 }

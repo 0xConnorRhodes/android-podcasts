@@ -94,6 +94,23 @@ class PlaybackService : MediaSessionService() {
         android.media.AudioManager.OnAudioFocusChangeListener { change ->
             playbackFocus?.onAudioFocusChange(change)
         }
+
+    /** The stall watchdog's clock (see PlaybackFocusController.StallAlarm
+     *  and onStallCheck). One pending check at a time; the main looper —
+     *  the service is alive for as long as the session is. */
+    private val stallHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val stallCheck = Runnable { playbackFocus?.onStallCheck() }
+    private val stallAlarm = object : PlaybackFocusController.StallAlarm {
+        override fun schedule(delayMs: Long) {
+            stallHandler.removeCallbacks(stallCheck)
+            stallHandler.postDelayed(stallCheck, delayMs)
+        }
+
+        override fun cancel() {
+            stallHandler.removeCallbacks(stallCheck)
+        }
+    }
+
     private val scope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate
     )
@@ -160,8 +177,11 @@ class PlaybackService : MediaSessionService() {
 
             override fun otherActiveCount(): Int =
                 audioManager.activePlaybackConfigurations.size
+
+            override fun micActiveCount(): Int =
+                audioManager.activeRecordingConfigurations.size
         }
-        playbackFocus = PlaybackFocusController(player, gateway).also { it.start() }
+        playbackFocus = PlaybackFocusController(player, gateway, stallAlarm).also { it.start() }
 
         val sessionActivity = Intent(this, MainActivity::class.java)
             .apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP }
