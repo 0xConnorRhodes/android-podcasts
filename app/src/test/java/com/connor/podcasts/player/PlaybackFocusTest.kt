@@ -378,6 +378,10 @@ class PlaybackFocusTest {
         c.onStallCheck()
         assertTrue(fake.playWhenReady)
         assertEquals(2, gateway.requestCalls)
+        // The regain abandoned the still-active v82 request first —
+        // re-requesting an active AudioFocusRequest returns FAILED
+        // (the first AVD run of the watchdog failed exactly this way).
+        assertEquals(1, gateway.abandonCalls)
         assertEquals(
             listOf("paused_transient_loss", "resumed_focus_stall"),
             events.decisions()
@@ -475,6 +479,13 @@ class PlaybackFocusTest {
         assertFalse(fake.playWhenReady)
         assertEquals(2, gateway.requestCalls)
         assertEquals("stall_play_delayed", events.decisions().last())
+
+        // Watchdog done: a stray check must not re-request (the delayed
+        // request is already queued; a second regain would abandon it).
+        now += PlaybackFocusController.STALL_RESUME_MS
+        c.onStallCheck()
+        assertEquals(2, gateway.requestCalls)
+        assertEquals(1, gateway.abandonCalls) // the one regain abandon
 
         // The permanent holder abandons: gain resumes as usual.
         gateway.requestResult = AudioManager.AUDIOFOCUS_REQUEST_GRANTED

@@ -106,6 +106,22 @@ class PlaybackFocusController(
         fun abandon()
 
         /**
+         * Take focus back after a loss we did not abandon. The v82
+         * request is STILL ACTIVE in the stack during a focus pause
+         * (keeping the listener registered is the whole point), and
+         * requestAudioFocus on an already-active request returns
+         * FAILED (found on the AVD, 2026-11-16: the stall watchdog's
+         * first re-request failed exactly this way). Abandon first,
+         * then request: our listener re-enters the stack and the
+         * normal ranking applies — GRANTED over a silent transient
+         * holder, DELAYED behind a permanent one.
+         */
+        fun regain(): Int {
+            abandon()
+            return requestGain()
+        }
+
+        /**
          * AudioManager.getActivePlaybackConfigurations().size right
          * now. This is the RAW count: it includes this app's own
          * player (a paused player's configuration stays in the list),
@@ -217,6 +233,7 @@ class PlaybackFocusController(
             alarm.cancel()
             return // user play/pause took over after the alarm was set
         }
+        if (stallChecks < 0) return // no watchdog running (stale fire)
         val ageMs = nowMs() - lossAtMs
         if (ageMs < STALL_RESUME_MS) {
             // Misfire before the hold is even old: reschedule the
@@ -290,7 +307,7 @@ class PlaybackFocusController(
         // Two consecutive quiet checks on a hold older than
         // [STALL_RESUME_MS]: silent, mic-free — nobody is making sound
         // and nobody is listening for it. Take the focus back.
-        when (gateway.requestGain()) {
+        when (gateway.regain()) {
             AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
                 resumeOnGain = false
                 baselineActiveCount = -1
@@ -310,13 +327,14 @@ class PlaybackFocusController(
                 )
             }
             AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
-                // A permanent holder grabbed focus between the checks.
-                // Same handling as a delayed user play: stay paused and
-                // wait for their abandon (their gain resumes us).
+                // A permanent holder grabbed focus between the checks
+                // (the regain came back DELAYED). The watchdog's job is
+                // done: the system will deliver AUDIOFOCUS_GAIN when
+                // that holder abandons, and the gain path resumes us.
                 lossAtMs = nowMs()
                 baselineActiveCount = gateway.otherActiveCount()
-                stallChecks = 0
-                alarm.schedule(STALL_RESUME_MS)
+                stallChecks = -1
+                alarm.cancel()
                 onEvent(
                     "playback_focus",
                     mapOf(
