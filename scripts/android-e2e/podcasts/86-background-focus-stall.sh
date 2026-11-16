@@ -57,12 +57,12 @@ BT="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)"
 PLAT="$SDK/platforms/android-35/android.jar"
 PROBE_SRC="$(dirname "${BASH_SOURCE[0]}")/focusprobe-src"
 WORK="$(mktemp -d)"
-mkdir -p "$WORK/out/classes"
+mkdir -p "$WORK/out/classes" "$WORK/gen"
 "$BT/aapt2" compile --dir "$PROBE_SRC/res" -o "$WORK/res.zip" >/dev/null
 "$BT/aapt2" link -o "$WORK/base.apk" -I "$PLAT" \
     --manifest "$PROBE_SRC/AndroidManifest.xml" "$WORK/res.zip" \
-    --auto-add-overlay >/dev/null 2>&1
-find "$PROBE_SRC/java" -name '*.java' > "$WORK/sources.txt"
+    --java "$WORK/gen" --auto-add-overlay
+find "$PROBE_SRC/java" "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
 javac --release 11 -cp "$PLAT" -d "$WORK/out/classes" @"$WORK/sources.txt" >/dev/null
 "$BT/d8" --release --min-api 26 --lib "$PLAT" --output "$WORK/out/" \
     $(find "$WORK/out/classes" -name '*.class') >/dev/null
