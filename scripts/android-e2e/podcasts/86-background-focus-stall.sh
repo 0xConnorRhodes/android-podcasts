@@ -186,6 +186,10 @@ wait_state "PAUSED(2)" 12 "leg B: paused by silent focus claim"
 still_state "PAUSED(2)" $STALL_ASSERT_PAUSED_STILL_AT "leg B: no early resume"
 wait_state "PLAYING(3)" $STALL_RESUME_BY "leg B: stall watchdog resumed without interaction"
 note "leg B took $((SECONDS - T0))s from probe to resume"
+# Clear the leak so leg C's claim reaches us from a clean stack (a second
+# transient above a leaked one never propagates down to our GAIN entry).
+probe --es mode release
+sleep 2
 
 # --- LEG C: audible holder (tone looping — must never talk over it) ---------
 probe --es mode hold --ez audible true

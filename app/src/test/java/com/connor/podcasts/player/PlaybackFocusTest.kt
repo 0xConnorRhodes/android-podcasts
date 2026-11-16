@@ -353,6 +353,10 @@ class PlaybackFocusTest {
         playing(fake)
         gateway.otherActive = 1 // just our own config, as on the phone
         c.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        // Once paused, our own configuration drops OUT of the active
+        // list on this platform (observed AVD + Pixel, 2026-11-16), so
+        // stall-time counts read "audible others" directly.
+        gateway.otherActive = 0
         return c
     }
 
@@ -390,7 +394,7 @@ class PlaybackFocusTest {
         val resume = events.recorded.last().second
         assertEquals("transient", resume["lossType"])
         assertEquals(80_000L, resume["lossAgeMs"])
-        assertEquals(1, resume["baselineCount"])
+        assertEquals(0, resume["otherActive"])
     }
 
     @Test
@@ -399,7 +403,7 @@ class PlaybackFocusTest {
         val alarm = FakeAlarm()
         val c = stalledBySilentHold(fake, gateway, events, alarm)
 
-        gateway.otherActive = 2 // a ringing call / player appeared
+        gateway.otherActive = 1 // a ringing call / player is audible now
         now += PlaybackFocusController.STALL_RESUME_MS
         c.onStallCheck()
         assertFalse(fake.playWhenReady)
@@ -457,8 +461,8 @@ class PlaybackFocusTest {
         now += PlaybackFocusController.STALL_RESUME_MS
         c.onStallCheck()
         // …but audible by check 2: the quiet window caught a between-rings
-        // dip. No request, watchdog cancelled.
-        gateway.otherActive = 3
+        // dip. No resume, watchdog cancelled.
+        gateway.otherActive = 1
         now += PlaybackFocusController.STALL_RECHECK_MS
         c.onStallCheck()
         assertFalse(fake.playWhenReady)
