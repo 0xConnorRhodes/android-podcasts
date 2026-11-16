@@ -106,22 +106,6 @@ class PlaybackFocusController(
         fun abandon()
 
         /**
-         * Take focus back after a loss we did not abandon. The v82
-         * request is STILL ACTIVE in the stack during a focus pause
-         * (keeping the listener registered is the whole point), and
-         * requestAudioFocus on an already-active request returns
-         * FAILED (found on the AVD, 2026-11-16: the stall watchdog's
-         * first re-request failed exactly this way). Abandon first,
-         * then request: our listener re-enters the stack and the
-         * normal ranking applies — GRANTED over a silent transient
-         * holder, DELAYED behind a permanent one.
-         */
-        fun regain(): Int {
-            abandon()
-            return requestGain()
-        }
-
-        /**
          * AudioManager.getActivePlaybackConfigurations().size right
          * now. This is the RAW count: it includes this app's own
          * player (a paused player's configuration stays in the list),
@@ -307,7 +291,7 @@ class PlaybackFocusController(
         // Two consecutive quiet checks on a hold older than
         // [STALL_RESUME_MS]: silent, mic-free — nobody is making sound
         // and nobody is listening for it. Take the focus back.
-        when (gateway.regain()) {
+        when (regain()) {
             AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
                 resumeOnGain = false
                 baselineActiveCount = -1
@@ -484,6 +468,20 @@ class PlaybackFocusController(
         internalPending = false
         internalPendingAtMs = nowMs()
         player.pause()
+    }
+
+    /** Take focus back after a loss we did not abandon. The v82 request
+     *  is STILL ACTIVE in the stack during a focus pause (keeping the
+     *  listener registered is the whole point), and requestAudioFocus on
+     *  an already-active AudioFocusRequest returns FAILED (found on the
+     *  AVD, 2026-11-16: the watchdog's first re-request failed exactly
+     *  that way, then crashed as a default interface method — keep this
+     *  a plain function). Abandon first, then request: the listener
+     *  re-enters the stack and normal ranking applies — GRANTED over a
+     *  silent transient holder, DELAYED behind a permanent one. */
+    private fun regain(): Int {
+        gateway.abandon()
+        return gateway.requestGain()
     }
 
     private fun internalPlay() {
