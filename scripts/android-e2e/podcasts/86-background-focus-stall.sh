@@ -212,7 +212,9 @@ wait_state "PLAYING(3)" 25 "leg D: resumed after dictation replica released"
 adb_e shell input keyevent 224      # WAKEUP
 adb_e shell wm dismiss-keyguard >/dev/null 2>&1 || true
 sleep 2
-adb_e shell am start -n "$PKG/.MainActivity" >/dev/null 2>&1 || true
+# monkey-LAUNCHER: an am start on a backgrounded task can land behind the
+# launcher after a long screen-off pause; the launcher intent surfaces it.
+adb_e shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
 if e2e_wait_text "Focus Episode" 25 || e2e_text_on_screen "Collapse"; then
     note "foreground: app UI up with the episode"
 else
