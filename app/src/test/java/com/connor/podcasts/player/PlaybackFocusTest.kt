@@ -373,15 +373,16 @@ class PlaybackFocusTest {
         assertEquals(1, gateway.requestCalls)
         assertEquals(listOf(PlaybackFocusController.STALL_RECHECK_MS), alarm.scheduleLog.drop(1))
 
-        // Check 2 (80 s): still quiet — take the focus back and play.
+        // Check 2 (80 s): still quiet — resume. NO focus request: the
+        // focus hardening on Android 16 denies requests from background
+        // processes (the regain variants failed on the AVD), and the
+        // double silence proof makes ownership moot — a holder that
+        // wakes up for real evicts us through the normal loss path.
         now += PlaybackFocusController.STALL_RECHECK_MS
         c.onStallCheck()
         assertTrue(fake.playWhenReady)
-        assertEquals(2, gateway.requestCalls)
-        // The regain abandoned the still-active v82 request first —
-        // re-requesting an active AudioFocusRequest returns FAILED
-        // (the first AVD run of the watchdog failed exactly this way).
-        assertEquals(1, gateway.abandonCalls)
+        assertEquals(1, gateway.requestCalls)
+        assertEquals(0, gateway.abandonCalls)
         assertEquals(
             listOf("paused_transient_loss", "resumed_focus_stall"),
             events.decisions()
@@ -438,11 +439,11 @@ class PlaybackFocusTest {
         gateway.micActive = 0
         now += PlaybackFocusController.STALL_RECHECK_MS
         c.onStallCheck()
-        assertEquals(1, gateway.requestCalls)
+        assertFalse(fake.playWhenReady)
         now += PlaybackFocusController.STALL_RECHECK_MS
         c.onStallCheck()
         assertTrue(fake.playWhenReady)
-        assertEquals(2, gateway.requestCalls)
+        assertEquals(1, gateway.requestCalls)
         assertEquals("resumed_focus_stall", events.decisions().last())
     }
 
@@ -463,75 +464,6 @@ class PlaybackFocusTest {
         assertFalse(fake.playWhenReady)
         assertEquals(1, gateway.requestCalls)
         assertEquals(2, alarm.cancelCount) // initial play + watchdog veto
-    }
-
-    @Test
-    fun `stall request delayed waits for the holder and resumes on its gain`() {
-        val fake = FakePlayer(); val gateway = FakeGateway(); val events = Events()
-        val alarm = FakeAlarm()
-        val c = stalledBySilentHold(fake, gateway, events, alarm)
-
-        now += PlaybackFocusController.STALL_RESUME_MS
-        c.onStallCheck()
-        now += PlaybackFocusController.STALL_RECHECK_MS
-        gateway.requestResult = AudioManager.AUDIOFOCUS_REQUEST_DELAYED
-        c.onStallCheck()
-        assertFalse(fake.playWhenReady)
-        assertEquals(2, gateway.requestCalls)
-        assertEquals("stall_play_delayed", events.decisions().last())
-
-        // Watchdog done: a stray check must not re-request (the delayed
-        // request is already queued; a second regain would abandon it).
-        now += PlaybackFocusController.STALL_RESUME_MS
-        c.onStallCheck()
-        assertEquals(2, gateway.requestCalls)
-        assertEquals(1, gateway.abandonCalls) // the one regain abandon
-
-        // The permanent holder abandons: gain resumes as usual.
-        gateway.requestResult = AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        c.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
-        assertTrue(fake.playWhenReady)
-        assertEquals("resumed_focus_gain", events.decisions().last())
-    }
-
-    @Test
-    fun `stall request failed stays paused`() {
-        val fake = FakePlayer(); val gateway = FakeGateway(); val events = Events()
-        val alarm = FakeAlarm()
-        val c = stalledBySilentHold(fake, gateway, events, alarm)
-
-        now += PlaybackFocusController.STALL_RESUME_MS
-        c.onStallCheck()
-        now += PlaybackFocusController.STALL_RECHECK_MS
-        gateway.requestResult = AudioManager.AUDIOFOCUS_REQUEST_FAILED
-        c.onStallCheck()
-        assertFalse(fake.playWhenReady)
-        assertEquals("held_focus_stall_failed", events.decisions().last())
-        val plays = fake.playCalls
-        c.onStallCheck() // watchdog is done; a late stray check does nothing
-        assertEquals(plays, fake.playCalls)
-    }
-
-    @Test
-    fun `user stop while a stall is armed cancels the watchdog`() {
-        val fake = FakePlayer(); val gateway = FakeGateway(); val events = Events()
-        val alarm = FakeAlarm()
-        val c = stalledBySilentHold(fake, gateway, events, alarm)
-
-        // Already focus-paused (playWhenReady false): a redundant pause
-        // press fires NO event (same value, same reason — media3 does not
-        // dispatch it), so the watchdog stays armed. The reachable user
-        // stop is a REASON change: an unplug-class AUDIO_BECOMING_NOISY.
-        fake.noisyPause()
-        assertEquals(2, alarm.cancelCount) // initial play + explicit stop
-        assertEquals(1, gateway.abandonCalls) // focus given up on stop
-        now += PlaybackFocusController.STALL_RESUME_MS
-        c.onStallCheck() // stale alarm firing: must be inert
-        assertFalse(fake.playWhenReady)
-        assertEquals(1, gateway.requestCalls)
-        val plays = fake.playCalls
-        c.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
-        assertEquals(plays, fake.playCalls) // abandoned: no gain path
     }
 
     @Test

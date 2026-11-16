@@ -40,6 +40,11 @@ public class FocusHoldService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : "hold";
+        if ("experiment".equals(action)) {
+            startForeground();
+            runExperiment();
+            return START_STICKY;
+        }
         if ("release".equals(action)) {
             releaseAll();
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -135,6 +140,63 @@ public class FocusHoldService extends Service {
             Log.i(TAG, "focus abandoned");
             afr = null;
         }
+    }
+
+    /** Ground truth: what does it take to re-request focus while our
+     *  own request is still active in the stack below a transient
+     *  holder? Strategies: (1) request same request again; (2) abandon
+     *  + request immediately; (3) abandon + request + abandon + request;
+     *  (4) second AudioFocusRequest. The service first grabs focus via
+     *  the probe's own GAIN_TRANSIENT hold, so there is a real holder
+     *  above us... actually no: the probe IS the holder. To recreate
+     *  the podcasts situation we need our request BELOW another one:
+     *  strategy run takes a GAIN request (bottom), then a transient
+     *  one (top, like the leak), then tries each regain. */
+    private void runExperiment() {
+        AudioManager am = getSystemService(AudioManager.class);
+        AudioAttributes attrs = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build();
+        AudioFocusRequest main = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(attrs)
+            .setWillPauseWhenDucked(true)
+            .setAcceptsDelayedFocusGain(true)
+            .setOnAudioFocusChangeListener(listener)
+            .build();
+        Log.i(TAG, "main GAIN -> " + am.requestAudioFocus(main));
+
+        AudioFocusRequest leaker = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener(listener)
+            .build();
+        Log.i(TAG, "leaker GAIN_TRANSIENT -> " + am.requestAudioFocus(leaker));
+
+        // We are now below the leaker, exactly like a focus-paused player.
+        // (1) plain re-request of the same active request:
+        Log.i(TAG, "(1) re-request same active -> " + am.requestAudioFocus(main));
+
+        // (2) abandon + immediate request:
+        am.abandonAudioFocusRequest(main);
+        Log.i(TAG, "(2) abandon+request -> " + am.requestAudioFocus(main));
+
+        // (3) double abandon+request cycle:
+        am.abandonAudioFocusRequest(main);
+        int r3 = am.requestAudioFocus(main);
+        Log.i(TAG, "(3a) second abandon+request -> " + r3);
+
+        // (4) second request object:
+        AudioFocusRequest second = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(attrs)
+            .setAcceptsDelayedFocusGain(true)
+            .setOnAudioFocusChangeListener(listener)
+            .build();
+        Log.i(TAG, "(4) second request object -> " + am.requestAudioFocus(second));
+
+        am.abandonAudioFocusRequest(second);
+        am.abandonAudioFocusRequest(main);
+        am.abandonAudioFocusRequest(leaker);
+        Log.i(TAG, "experiment done");
     }
 
     private void stopTone() {
