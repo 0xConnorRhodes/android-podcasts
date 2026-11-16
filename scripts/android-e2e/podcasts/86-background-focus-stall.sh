@@ -162,9 +162,12 @@ still_state() { # STATE AFTER_S LABEL
     fi
     note "$label still $want after ${after}s"
 }
-probe() { # EXTRA…
+probe() { # ACTION [extras…] — the action MUST be explicit: without -a the
+    # service's null action defaults to "hold", so a bare release command
+    # would silently take focus again (seen on the runner, 2026-11-16).
+    local action="$1"; shift
     adb_e shell am start-foreground-service \
-        -n "$PROBE_PKG/.FocusHoldService" "$@" >/dev/null
+        -n "$PROBE_PKG/.FocusHoldService" -a "$action" "$@" >/dev/null
 }
 
 e2e_screenshot 01-playing-before || true
@@ -175,34 +178,34 @@ fi
 note "episode playing in background, screen off"
 
 # --- LEG A: short holder (abandons after 8 s) -------------------------------
-probe --es mode hold --el abandon_after_ms 8000
+probe hold --el abandon_after_ms 8000
 wait_state "PAUSED(2)" 12 "leg A: paused by transient focus claim"
 wait_state "PLAYING(3)" 25 "leg A: auto-resumed on the gain callback"
 
 # --- LEG B: silent leak (never abandons) — THE BUG --------------------------
 T0=$SECONDS
-probe --es mode hold
+probe hold
 wait_state "PAUSED(2)" 12 "leg B: paused by silent focus claim"
 still_state "PAUSED(2)" $STALL_ASSERT_PAUSED_STILL_AT "leg B: no early resume"
 wait_state "PLAYING(3)" $STALL_RESUME_BY "leg B: stall watchdog resumed without interaction"
 note "leg B took $((SECONDS - T0))s from probe to resume"
 # Clear the leak so leg C's claim reaches us from a clean stack (a second
 # transient above a leaked one never propagates down to our GAIN entry).
-probe --es mode release
+probe release
 sleep 2
 
 # --- LEG C: audible holder (tone looping — must never talk over it) ---------
-probe --es mode hold --ez audible true
+probe hold --ez audible true
 wait_state "PAUSED(2)" 12 "leg C: paused by audible holder"
 still_state "PAUSED(2)" $HOLD_ASSERT_STILL_PAUSED_AT "leg C: stayed paused while holder audible"
-probe --es mode release
+probe release
 wait_state "PLAYING(3)" 25 "leg C: resumed after audible holder released"
 
 # --- LEG D: mic holder (dictation replica — must never talk over it) --------
-probe --es mode hold --ez mic true
+probe hold --ez mic true
 wait_state "PAUSED(2)" 12 "leg D: paused by mic holder"
 still_state "PAUSED(2)" $HOLD_ASSERT_STILL_PAUSED_AT "leg D: stayed paused while mic up"
-probe --es mode release
+probe release
 wait_state "PLAYING(3)" 25 "leg D: resumed after dictation replica released"
 
 # --- foreground sanity: screen on, manual control still works ---------------
