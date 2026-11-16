@@ -72,16 +72,19 @@ import com.connor.podcasts.telemetry.Telemetry
  *    state change — until he foregrounded the app and pressed play. The
  *    gain-only design has no answer to a holder that never lets go.
  *    After a 60 s hold with a second quiet re-check 20 s later, the
- *    controller re-requests focus — which is safe in a way the v74
- *    timer was not, because each check must first prove the hold is
- *    SILENT (no active playback configuration beyond our own baseline)
- *    and MIC-FREE (activeRecordingConfigurations empty — the gate the
- *    v74 guard lacked: dictation holds transient focus, is not a
- *    playback configuration, and would have been talked over). An
- *    audible holder (ringing call, another player) blocks the watchdog
- *    outright, and a request that comes back DELAYED (holder grabbed
- *    focus between our checks) keeps us paused until the system delivers
- *    the gain — the watchdog can never fight an actual sound.
+ *    controller resumes — and the resume deliberately does NOT request
+ *    focus: Android 16's audio-focus hardening (AS.HardeningEnforcer)
+ *    denies requestAudioFocus from background processes outright (found
+ *    on the AVD: the regain failed with procState:10), and the two
+ *    quiet checks have already proven nobody is audible — no active
+ *    playback beyond our own baseline — and nobody is listening (no
+ *    active microphone recording; the gate the v74 guard lacked —
+ *    dictation holds transient focus, is not a playback configuration,
+ *    and would have been talked over). An audible holder (ringing
+ *    call, another player) blocks the watchdog outright. Playing
+ *    without owning focus is safe here: a holder that wakes up for
+ *    real must request focus, and that request evicts us through the
+ *    ordinary loss path.
  *
  * Every transition is emitted as telemetry (`playback_focus`, including
  * which loss type arrived: transient / can_duck / permanent), and
@@ -290,60 +293,30 @@ class PlaybackFocusController(
         }
         // Two consecutive quiet checks on a hold older than
         // [STALL_RESUME_MS]: silent, mic-free — nobody is making sound
-        // and nobody is listening for it. Take the focus back.
-        when (regain()) {
-            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
-                resumeOnGain = false
-                baselineActiveCount = -1
-                stallChecks = -1
-                alarm.cancel()
-                internalPlay()
-                onEvent(
-                    "playback_focus",
-                    mapOf(
-                        "decision" to "resumed_focus_stall",
-                        "positionMs" to player.currentPosition,
-                        "otherActive" to gateway.otherActiveCount(),
-                        "baselineCount" to baseline,
-                        "lossType" to lossType,
-                        "lossAgeMs" to ageMs
-                    )
-                )
-            }
-            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
-                // A permanent holder grabbed focus between the checks
-                // (the regain came back DELAYED). The watchdog's job is
-                // done: the system will deliver AUDIOFOCUS_GAIN when
-                // that holder abandons, and the gain path resumes us.
-                lossAtMs = nowMs()
-                baselineActiveCount = gateway.otherActiveCount()
-                stallChecks = -1
-                alarm.cancel()
-                onEvent(
-                    "playback_focus",
-                    mapOf(
-                        "decision" to "stall_play_delayed",
-                        "positionMs" to player.currentPosition,
-                        "otherActive" to gateway.otherActiveCount(),
-                        "lossType" to lossType
-                    )
-                )
-            }
-            else -> {
-                stallChecks = -1
-                alarm.cancel()
-                onEvent(
-                    "playback_focus",
-                    mapOf(
-                        "decision" to "held_focus_stall_failed",
-                        "positionMs" to player.currentPosition,
-                        "otherActive" to gateway.otherActiveCount(),
-                        "lossType" to lossType,
-                        "lossAgeMs" to ageMs
-                    )
-                )
-            }
-        }
+        // and nobody is listening for it. Resume WITHOUT requesting
+        // focus: Android 16's focus hardening denies requests from
+        // background processes (AS.HardeningEnforcer, procState:10 on
+        // the AVD — regain returned FAILED even after abandoning our
+        // own still-active request), and ownership does not matter
+        // when the silence proof just passed: a holder that wakes up
+        // for real requests focus and evicts us through the normal
+        // loss path.
+        resumeOnGain = false
+        baselineActiveCount = -1
+        stallChecks = -1
+        alarm.cancel()
+        internalPlay()
+        onEvent(
+            "playback_focus",
+            mapOf(
+                "decision" to "resumed_focus_stall",
+                "positionMs" to player.currentPosition,
+                "otherActive" to gateway.otherActiveCount(),
+                "baselineCount" to baseline,
+                "lossType" to lossType,
+                "lossAgeMs" to ageMs
+            )
+        )
     }
 
     private fun onUserPlay() {
@@ -468,20 +441,6 @@ class PlaybackFocusController(
         internalPending = false
         internalPendingAtMs = nowMs()
         player.pause()
-    }
-
-    /** Take focus back after a loss we did not abandon. The v82 request
-     *  is STILL ACTIVE in the stack during a focus pause (keeping the
-     *  listener registered is the whole point), and requestAudioFocus on
-     *  an already-active AudioFocusRequest returns FAILED (found on the
-     *  AVD, 2026-11-16: the watchdog's first re-request failed exactly
-     *  that way, then crashed as a default interface method — keep this
-     *  a plain function). Abandon first, then request: the listener
-     *  re-enters the stack and normal ranking applies — GRANTED over a
-     *  silent transient holder, DELAYED behind a permanent one. */
-    private fun regain(): Int {
-        gateway.abandon()
-        return gateway.requestGain()
     }
 
     private fun internalPlay() {
