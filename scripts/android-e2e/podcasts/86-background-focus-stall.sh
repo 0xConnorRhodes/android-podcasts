@@ -66,9 +66,9 @@ find "$PROBE_SRC/java" "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
 javac --release 11 -cp "$PLAT" -d "$WORK/out/classes" @"$WORK/sources.txt" >/dev/null
 "$BT/d8" --release --min-api 26 --lib "$PLAT" --output "$WORK/out/" \
     $(find "$WORK/out/classes" -name '*.class') >/dev/null
-cp "$WORK/base.apk" "$WORK/probe.apk"
-(cd "$WORK" && zip -q probe.apk classes.dex)
-"$BT/zipalign" -f 4 "$WORK/probe.apk" "$WORK/probe-aligned.apk" >/dev/null
+cp "$WORK/base.apk" "$WORK/out/probe.apk"
+(cd "$WORK/out" && zip -q probe.apk classes.dex)
+"$BT/zipalign" -f 4 "$WORK/out/probe.apk" "$WORK/probe-aligned.apk" >/dev/null
 KS="$HOME/.android/debug.keystore"
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -alias androiddebugkey \
     -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
