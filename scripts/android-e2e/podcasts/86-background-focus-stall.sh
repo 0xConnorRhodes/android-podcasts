@@ -137,8 +137,8 @@ e2e_text_on_screen "127.0.0.1:$PORT/feed.xml" || {
     echo "e2e: FAIL - fixture URL did not land in the field" >&2
     exit 1
 }
-SUB_Y=$(e2e_node_center "Subscribe" | cut -d" " -f2)
-adb_e shell input tap 782 "$SUB_Y"
+SUB_XY=$(e2e_node_center "Subscribe")
+adb_e shell input tap $SUB_XY
 e2e_wait_text "Focus Episode" 30
 note "fixture feed added"
 
