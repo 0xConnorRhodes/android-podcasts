@@ -209,9 +209,9 @@ probe release
 wait_state "PLAYING(3)" 25 "leg D: resumed after dictation replica released"
 
 # --- foreground sanity: screen on, manual control still works ---------------
-adb_e shell input keyevent 26       # screen on
+adb_e shell input keyevent 224      # WAKEUP
+adb_e shell wm dismiss-keyguard >/dev/null 2>&1 || true
 sleep 2
-adb_e shell input keyevent 26 && sleep 1 && adb_e shell input keyevent 26 || true
 adb_e shell am start -n "$PKG/.MainActivity" >/dev/null
 sleep 3
 if e2e_text_on_screen "Focus Episode" || e2e_text_on_screen "Collapse"; then
