@@ -237,8 +237,11 @@ class PlaybackFocusController(
         }
         val mic = gateway.micActiveCount()
         val other = gateway.otherActiveCount()
-        val baseline = baselineActiveCount
-        if (mic > 0 || (baseline >= 0 && other > baseline)) {
+        // While PAUSED our own player's configuration is NOT in the
+        // active list on this platform (AVD + Pixel, 2026-11-16: check
+        // time counts were 0 with our player paused), so any active
+        // configuration now is SOMEONE ELSE making sound.
+        if (mic > 0 || other > 0) {
             if (mic > 0) {
                 // A mic is up (dictation, a call). It may legitimately
                 // end and deliver the gain itself; re-check later.
@@ -273,7 +276,6 @@ class PlaybackFocusController(
                             "reason" to "active",
                             "positionMs" to player.currentPosition,
                             "otherActive" to other,
-                            "baselineCount" to baseline,
                             "lossType" to lossType,
                             "lossAgeMs" to ageMs
                         )
@@ -312,7 +314,6 @@ class PlaybackFocusController(
                 "decision" to "resumed_focus_stall",
                 "positionMs" to player.currentPosition,
                 "otherActive" to gateway.otherActiveCount(),
-                "baselineCount" to baseline,
                 "lossType" to lossType,
                 "lossAgeMs" to ageMs
             )
