@@ -1,3 +1,116 @@
+* v89 — custom audio-focus handling removed, media3-native restored
+<2026-11-16 Mon>
+
+Connor directed (2026-11-16) that the custom focus handling go away as
+a deliberate simplification: the v82 focus controller
+(=PlaybackFocus.kt=) and the v88 stall watchdog inside it are deleted,
+and playback focus is media3's own again — the player is built with
+===setAudioAttributes(attrs, /* handleAudioFocus = */ true)===, same
+USAGE_MEDIA + CONTENT_TYPE_SPEECH attributes, the pattern Music Player,
+Audiobook Player, and Movie Player already use. Connor will run the
+media3-native build and watch whether the background stops reoccur;
+custom focus handling returns only if the issue proves long-running in
+practice.
+
+Behavior now: a transient focus claim pauses and auto-resumes on the
+system's gain callback; a permanent claim pauses until play is pressed
+(media3 abandons focus on a permanent loss, so it can never learn when
+a silent holder lets go). Dictation and ringing calls still pause
+playback and nothing in the app presses play by itself — every
+eventual resume comes from the system or the user, so the v74
+talk-over-dictation failure stays impossible.
+
+Removed with the controller: the app's own AudioFocusRequest and
+OnAudioFocusChangeListener wiring in =PlaybackService=, the stall
+watchdog's Handler (StallAlarm seam), =PlaybackFocusTest.kt= (12 unit
+tests), the e2e probe app (=focusprobe-src=, which existed to simulate
+focus claims), and scenario =86-background-focus-stall.sh= (all four
+legs verified the custom handling). Kept: PlaybackTelemetry's passive
+recording (play_when_ready reasons, isPlaying/playback_state/
+suppression, playback_error, and its playWhenReady-level
+=playback_focus= paused_focus_loss record) — that is observation, not
+handling. New scenario =86-background-playback-smoke.sh= covers the
+media3-native contract: playback start, background + screen-off
+advance, and pause/resume across a transient focus event (incoming
+GSM call on the emulator), in both phone and fold postures.
+
+Full history of why all this existed (and why each earlier resume
+design failed) is in
+=$home_repo/apps/android/learnings/background-playback-stops-on-focus-loss.md=.
+
+* v88 — background playback recovers from silent focus thieves
+<2026-11-16 Mon>
+
+Connor's report (2026-11-16 ~07:44 CST, the foldable): while a
+podcast plays and the app is backgrounded, playback sometimes stops on
+its own and only resumes when the app is brought back to the foreground.
+This was the third round of this symptom (v74, v82, now) and this time
+the v82 telemetry named the stop precisely:
+
+07:52:41 CST, session 4b7657db: =playback_focus{decision:
+paused_transient_loss, otherActive: 1}= — a TRANSIENT audio-focus claim
+from outside the app while playing, nobody else audible (one active
+playback configuration, our own). Then 76.7 SECONDS of nothing: no gain
+callback, no AUDIO_BECOMING_NOISY, no playback_state or suppression
+change — the player sat paused and clean — until Connor foregrounded
+the app and pressed play (=play_when_ready= true USER_REQUEST with NO
+focus decision = the granted silent path). The v82 controller pauses on
+any focus loss and resumes ONLY on the system's AUDIOFOCUS_GAIN
+callback; a claimant that takes focus and never abandons it keeps
+playback dead indefinitely. The same morning, five other claims DID
+abandon (135 ms to 119 s holds) and each self-resumed — the gain path
+was healthy; the leak was the hole. The AVD replication reproduced the
+phone telemetry byte for byte (=paused_transient_loss otherActive=1=,
+stuck ≥90 s with zero active audio, =resumed_focus_gain= only when the
+holder finally let go, =lossAgeMs= 112567).
+
+Fix (PlaybackFocusController stall watchdog, no focus request involved):
+a focus-loss pause arms a watchdog at 60 s. A check fires only if the
+pause is still focus-caused (user play/pause cancels it), and must pass
+two QUIET checks 20 s apart — no active playback configuration beyond
+our own (while paused, our own config is not in
+=getActivePlaybackConfigurations= on this platform — observed counts of
+0) and no active microphone recording (dictation holds GAIN_TRANSIENT
+and is not a playback configuration; this is the gate the v74 guard
+lacked — it resumed over dictation and was removed in v75). With
+silence proven twice, the controller simply =player.play()=s
+(=resumed_focus_stall= telemetry). It deliberately does NOT re-request
+focus: Android 16's audio-focus hardening (=AS.HardeningEnforcer=)
+denies =requestAudioFocus= from background processes outright — the
+first regain attempt failed with procState:10 even after abandoning our
+own still-active request, and a probe experiment proved every
+request-style strategy hits the same wall (see
+=$home_repo/apps/android/learnings/audio-focus-hardening-background-focus-requests-denied.md=).
+Playing without owning focus is safe after the silence proof: a holder
+that wakes up for real must request focus, and that request evicts us
+through the ordinary loss path. Audible holders (ringing call, another
+player) veto the watchdog outright (=held_focus_stall_blocked=), so
+nothing ever talks over actual sound; a mic veto re-checks until the
+mic drops. Focus telemetry now also records WHICH loss type arrived
+(transient / can_duck / permanent) — today's stop could not say.
+
+Tests: PlaybackFocusTest stall suite (silent-hold resume, audible veto,
+mic veto + resume-after-dictation, double-check window against ringtone
+off-cycles, user play/stop cancel, gain cancel, early-fire reschedule,
+30-minute cap, lossType recording); new e2e
+=scripts/android-e2e/podcasts/86-background-focus-stall.sh= drives a
+checked-in probe app (focusprobe-src) through four legs in folded and
+unfolded postures, screen off: short holder → gain resume (v82 path),
+silent leak → stuck ≥55 s pre-fix / watchdog resume ≤95 s post-fix (the
+failing-before, passing-after replication), audible holder → pause and
+STAY paused while the tone plays, mic holder → pause and STAY paused
+while the mic is up.
+
+Known residual: media3 demotes the service from the foreground on a
+pause and its re-promotion at a background resume can throw
+=ForegroundServiceStartNotAllowedException= (caught by media3, logged;
+seen on the AVD at a gain-resume 8 s after backgrounding). Playback
+continues, but a resumed session without the foreground promotion is
+less protected from later process freezing than a continuously-playing
+one. The 10-minute pause foreground timeout
+(=DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS=) covers Connor's observed
+pause-to-resume gaps.
+
 * v87 — clip saves without transcoding: stream-copy fast path
 <2026-11-14 Sat>
 
