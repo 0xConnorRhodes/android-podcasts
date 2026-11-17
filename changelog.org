@@ -1,3 +1,43 @@
+* v89 — custom audio-focus handling removed, media3-native restored
+<2026-11-16 Mon>
+
+Connor directed (2026-11-16) that the custom focus handling go away as
+a deliberate simplification: the v82 focus controller
+(=PlaybackFocus.kt=) and the v88 stall watchdog inside it are deleted,
+and playback focus is media3's own again — the player is built with
+===setAudioAttributes(attrs, /* handleAudioFocus = */ true)===, same
+USAGE_MEDIA + CONTENT_TYPE_SPEECH attributes, the pattern Music Player,
+Audiobook Player, and Movie Player already use. Connor will run the
+media3-native build and watch whether the background stops reoccur;
+custom focus handling returns only if the issue proves long-running in
+practice.
+
+Behavior now: a transient focus claim pauses and auto-resumes on the
+system's gain callback; a permanent claim pauses until play is pressed
+(media3 abandons focus on a permanent loss, so it can never learn when
+a silent holder lets go). Dictation and ringing calls still pause
+playback and nothing in the app presses play by itself — every
+eventual resume comes from the system or the user, so the v74
+talk-over-dictation failure stays impossible.
+
+Removed with the controller: the app's own AudioFocusRequest and
+OnAudioFocusChangeListener wiring in =PlaybackService=, the stall
+watchdog's Handler (StallAlarm seam), =PlaybackFocusTest.kt= (12 unit
+tests), the e2e probe app (=focusprobe-src=, which existed to simulate
+focus claims), and scenario =86-background-focus-stall.sh= (all four
+legs verified the custom handling). Kept: PlaybackTelemetry's passive
+recording (play_when_ready reasons, isPlaying/playback_state/
+suppression, playback_error, and its playWhenReady-level
+=playback_focus= paused_focus_loss record) — that is observation, not
+handling. New scenario =86-background-playback-smoke.sh= covers the
+media3-native contract: playback start, background + screen-off
+advance, and pause/resume across a transient focus event (incoming
+GSM call on the emulator), in both phone and fold postures.
+
+Full history of why all this existed (and why each earlier resume
+design failed) is in
+=$home_repo/apps/android/learnings/background-playback-stops-on-focus-loss.md=.
+
 * v88 — background playback recovers from silent focus thieves
 <2026-11-16 Mon>
 
