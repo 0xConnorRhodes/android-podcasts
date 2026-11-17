@@ -88,12 +88,7 @@ class PlaybackService : MediaSessionService() {
     private var preamp: SessionPreamp? = null
     private var appliedGain = Float.NaN
     private var playbackTelemetry: PlaybackTelemetry? = null
-    private var playbackFocus: PlaybackFocusController? = null
-    private var focusRequest: android.media.AudioFocusRequest? = null
-    private val focusChangeListener =
-        android.media.AudioManager.OnAudioFocusChangeListener { change ->
-            playbackFocus?.onAudioFocusChange(change)
-        }
+
     private val scope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate
     )
@@ -111,15 +106,18 @@ class PlaybackService : MediaSessionService() {
                     // (same rationale as podcast_player v1).
                     .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
                     .build(),
-                // Focus is handled by PlaybackFocusController below, NOT
-                // by media3: media3 abandons focus on a permanent loss, so
-                // a silent focus grab (another app that takes focus
-                // without playing anything) stopped playback for good
-                // with no way to resume when the grabber let go
-                // (2026-11-11, see PlaybackFocus.kt). The controller
-                // keeps the listener registered and resumes only on the
-                // system's own AUDIOFOCUS_GAIN callback.
-                /* handleAudioFocus = */ false
+                // SPEECH is load-bearing here too: media3 only pauses
+                // instead of ducking on a can-duck focus steal when the
+                // content type is SPEECH; any other type fades to ~20%.
+                // Focus handling itself is media3's own (same pattern as
+                // Music / Audiobook / Movie Player). The custom focus
+                // controller (v82) and stall watchdog (v88) were removed
+                // in v89 as a deliberate simplification: transient focus
+                // claims pause and auto-resume on the system's gain, a
+                // permanent claim pauses until the user presses play.
+                // See $home_repo/apps/android/learnings/
+                // background-playback-stops-on-focus-loss.md.
+                /* handleAudioFocus = */ true
             )
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(30_000)
@@ -130,38 +128,6 @@ class PlaybackService : MediaSessionService() {
         // suppression changes — the events whose absence hid one of the
         // 2026-11-11 background stops entirely.
         playbackTelemetry = PlaybackTelemetry(this, player).also { it.start() }
-
-        // Audio focus (see PlaybackFocusController): our own request,
-        // kept registered across a focus-loss pause so the system's
-        // AUDIOFOCUS_GAIN can resume playback when a silent focus holder
-        // lets go. willPauseWhenDucked(true) matches the SPEECH content
-        // type: a can-duck steal pauses instead of fading speech to 20%.
-        val audioManager =
-            getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
-        val focusAttrs = android.media.AudioAttributes.Builder()
-            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
-        focusRequest = android.media.AudioFocusRequest
-            .Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(focusAttrs)
-            .setWillPauseWhenDucked(true)
-            .setAcceptsDelayedFocusGain(true)
-            .setOnAudioFocusChangeListener(focusChangeListener)
-            .build()
-        val gateway = object : PlaybackFocusController.FocusGateway {
-            override fun requestGain(): Int =
-                focusRequest?.let { audioManager.requestAudioFocus(it) }
-                    ?: android.media.AudioManager.AUDIOFOCUS_REQUEST_FAILED
-
-            override fun abandon() {
-                focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-            }
-
-            override fun otherActiveCount(): Int =
-                audioManager.activePlaybackConfigurations.size
-        }
-        playbackFocus = PlaybackFocusController(player, gateway).also { it.start() }
 
         val sessionActivity = Intent(this, MainActivity::class.java)
             .apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP }
@@ -280,9 +246,6 @@ class PlaybackService : MediaSessionService() {
                 "mediaItemCount" to (sessionPlayer?.mediaItemCount ?: 0)
             )
         )
-        playbackFocus?.stop()
-        playbackFocus = null
-        focusRequest = null
         playbackTelemetry?.stop()
         playbackTelemetry = null
         scope.cancel()
