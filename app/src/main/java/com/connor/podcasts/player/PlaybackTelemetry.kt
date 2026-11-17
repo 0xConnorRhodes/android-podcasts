@@ -16,23 +16,19 @@ import com.connor.podcasts.telemetry.Telemetry
  * kept only this telemetry. On 2026-11-11 telemetry finally recorded the
  * proof for one stop (a permanent AUDIO_FOCUS_LOSS from a requester that
  * was not playing anything) and, by its silence, indicted itself for a
- * second stop that left no event at all. v82 answered with a custom
- * focus controller (gain-only resume) and v88 added a stall watchdog to
- * it; on 2026-11-16 Connor directed removing both as a deliberate
- * simplification, and v89 restored media3's own focus handling
- * (handleAudioFocus = true), matching Music Player, Audiobook Player,
- * and Movie Player — see
- * $home_repo/apps/android/learnings/background-playback-stops-on-focus-loss.md.
- * This class stays passive: it never calls play or pause.
+ * second stop that left no event at all. Focus policy now lives in
+ * [PlaybackFocusController] (gain-triggered resume only, no timers, no
+ * re-requests). This class stays passive: it never calls play or pause.
  *
  * Events:
  *  - `play_when_ready`: every play/pause change with its reason
  *    (USER_REQUEST, AUDIO_FOCUS_LOSS, AUDIO_BECOMING_NOISY, ...).
  *  - `playback_focus`: a focus-loss pause (decision=paused_focus_loss),
  *    with the position and how many audio players are active elsewhere.
- *    Covers the playWhenReady-level AUDIO_FOCUS_LOSS reason — with the
- *    v82/v88 controller gone, this is the only playback_focus emitter,
- *    kept for continuity with the v74–v88 records.
+ *    (Focus pauses driven by [PlaybackFocusController] emit their own
+ *    richer `playback_focus` decisions from that class; this one covers
+ *    a playWhenReady-level AUDIO_FOCUS_LOSS reason, kept for continuity
+ *    with the v74/v75 records.)
  *  - `playback_error`: decoder/source failures.
  *  - `playback_activity`: every isPlaying change, with playWhenReady,
  *    playback state, and suppression reason. This is the event whose
