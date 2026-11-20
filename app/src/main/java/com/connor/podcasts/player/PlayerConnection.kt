@@ -3,6 +3,7 @@ package com.connor.podcasts.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
@@ -21,6 +22,7 @@ import com.connor.podcasts.data.Subscription
 import com.connor.podcasts.data.enclosureTransportUrl
 import com.connor.podcasts.data.decideRestore
 import com.connor.podcasts.data.effectiveGainDb
+import com.connor.podcasts.sync.BeforePlayReconciler
 import com.connor.podcasts.sync.SyncEngine
 import com.connor.podcasts.telemetry.Telemetry
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +33,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+
+import kotlin.math.abs
 
 /** What's loaded in the player, for now-playing UI. */
 data class NowPlaying(
@@ -98,6 +104,23 @@ class PlayerConnection(
      */
     private val positionTracker = PlaybackPositionTracker()
     private var guardedSaveLogged = false
+
+    /** Remote reconcile for the loaded episode (before-play jump source). */
+    private val reconciler by lazy {
+        BeforePlayReconciler((app.applicationContext as App).episodes, ::fetchEpDocForReconcile)
+    }
+
+    /** Wall-clock (monotonic) time of the last remote reconcile for the
+     *  loaded episode. Set at load: the load→play hop needs no reconcile
+     *  (the app-open/foreground pull just ran); a resume after hours
+     *  paused re-checks the server. Same throttle as the Audiobooks app. */
+    private var lastReconciledElapsedMs = 0L
+
+    /** The loaded episode's position as another device wrote it, when this
+     *  session's playhead got there via a remote adopt/jump — the history
+     *  dropdown shows it as a labeled entry so the jump is visible (and
+     *  undoable). Cleared on every fresh load. */
+    private var syncedRemotePosition: Pair<Long, String>? = null
 
     fun connect() {
         if (_controller.value != null) return
@@ -193,6 +216,9 @@ class PlayerConnection(
         // app updates, days of inactivity). Written on every playback start,
         // including queue auto-advance (that goes through here too).
         a.lastPlayed.set(sub.slug, episode.guid)
+        // playReplacesCurrent can no-op (empty queue, replaying the loaded
+        // episode) — the pointer write above is the change to publish.
+        a.playerSync.onLocalChange()
 
         val c = _controller.value ?: run {
             pendingPlay = sub to episode
@@ -216,11 +242,19 @@ class PlayerConnection(
 
     /** Previous positions of the currently-playing episode, newest first,
      *  for the player screen's "previous positions" dropdown (same behavior
-     *  as the audiobook player's history menu). */
+     *  as the audiobook player's history menu). When the loaded episode's
+     *  playhead came from another device (a remote adopt/jump), the synced
+     *  position is appended as a labeled entry — unless a local entry
+     *  already sits within dedupe distance of it. */
     fun seekHistoryEntries(): List<SeekHistoryEntry> {
         val key = currentKey ?: return emptyList()
         val a = app.applicationContext as App
-        return a.seekHistory.entries(key.first, key.second)
+        val local = a.seekHistory.entries(key.first, key.second)
+        val synced = syncedRemotePosition ?: return local
+        val (positionMs, device) = synced
+        if (positionMs <= 0) return local
+        if (local.any { abs(it.positionMs - positionMs) < SEEK_HISTORY_DEDUP_MS }) return local
+        return local + SeekHistoryEntry(positionMs, source = device.ifBlank { "another device" })
     }
 
     /** Jump back to a previous position: the current position is snapshotted
@@ -242,6 +276,91 @@ class PlayerConnection(
         if (pos <= 0) return
         val a = app.applicationContext as App
         a.seekHistory.add(key.first, key.second, SeekHistoryEntry(pos))
+    }
+
+    // --- remote reconcile (the web player / other devices) ----------------
+
+    /** Called on every play/resume (PlaybackService sees the session-side
+     *  playWhenReady flip, so notification/wear/UI all funnel here).
+     *  Audiobooks' reconcileBeforeResume mechanics with Connor's deliberate
+     *  difference — NO prompt: when the server has a genuinely newer write
+     *  at a further position for the loaded episode, the player auto-jumps
+     *  there (pre-jump position snapshotted into the seek history). Never
+     *  blocks: playback resumes from the local position at once; the check
+     *  runs in the background, capped at 2 s. Skipped within 5 s of the
+     *  last reconcile (right after a load, when a pull just ran). */
+    fun reconcileBeforeResume() {
+        val key = currentKey ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (now < lastReconciledElapsedMs + RECONCILE_MIN_INTERVAL_MS) return
+        // Set eagerly so overlapping resumes or a hung pull don't stack.
+        lastReconciledElapsedMs = now
+        scope.launch {
+            val jump = try {
+                withTimeout(REMOTE_PULL_TIMEOUT_MS) { reconciler.reconcile(key.first, key.second) }
+            } catch (e: Exception) {
+                null // offline/slow server: local position is already playing
+            } ?: return@launch
+            if (currentKey != key) return@launch // episode changed mid-check
+            recordCurrentPositionForHistory()
+            seekTo(jump.positionMs, recordHistory = false)
+            syncedRemotePosition = jump.positionMs to jump.device
+            Telemetry.event(
+                "before_play_jump",
+                mapOf(
+                    "positionMs" to jump.positionMs,
+                    "device" to jump.device
+                )
+            )
+        }
+    }
+
+    private suspend fun fetchEpDocForReconcile(slug: String, guid: String): JSONObject? =
+        sync.fetchEpDoc(slug, guid)
+
+    /** The shared `player:state` doc was adopted (the web player or another
+     *  device moved the pointer/speed). Restore the remote current episode
+     *  paused — only when nothing is playing and something else is loaded
+     *  (a fresh process restore picks it up through LastPlayedStore's
+     *  normal path instead). A remote speed applies to the live player. */
+    fun onRemoteStateAdopted(state: com.connor.podcasts.sync.PlayerState) {
+        val remote = state.current ?: return
+        val a = app.applicationContext as App
+        val c = _controller.value
+        if (c != null) {
+            // Live speed adopt, whatever else happens below.
+            c.playbackParameters = PlaybackParameters(a.settings.playbackSpeed.value)
+        }
+        if (c == null || c.isPlaying) return // fresh process: normal restore path; audible playback: never yank
+        if (currentKey == (remote.slug to remote.guid)) return // already on it
+        val sub = a.subs.bySlug(remote.slug) ?: return
+        val episode = a.feeds.get(remote.slug)?.episodes?.firstOrNull { it.guid == remote.guid }
+            ?: return
+        val decision = decideRestore(sub, episode, a.episodes.get(remote.slug, remote.guid))
+        when (decision) {
+            RestoreDecision.RESTORE_PAUSED -> {
+                loadEpisode(
+                    c, sub, episode,
+                    a.episodes.get(remote.slug, remote.guid)?.positionMs ?: 0L,
+                    startPlayback = false
+                )
+                // loadEpisode cleared it; set AFTER the load so it survives.
+                val restoredPos = a.episodes.get(remote.slug, remote.guid)?.positionMs ?: 0L
+                if (restoredPos > 0) {
+                    syncedRemotePosition = restoredPos to state.device.ifBlank { "another device" }
+                }
+                Telemetry.event(
+                    "remote_current_restore",
+                    mapOf(
+                        "slug" to remote.slug,
+                        "device" to state.device,
+                        "decision" to decision.name
+                    )
+                )
+            }
+            RestoreDecision.SKIP_FINISHED -> Unit
+            RestoreDecision.UNRESTORABLE_CLEAR -> Unit
+        }
     }
 
     /** Bring back the last-played episode after process death. Paused — the
@@ -312,6 +431,7 @@ class PlayerConnection(
         }
         currentKey = sub.slug to episode.guid
         skipLastFiredKey = null
+        syncedRemotePosition = null
         // From here until playback actually starts, the intended position is
         // what persists — never the controller's transient read (0 while the
         // item loads, stale on a failed prepare). This is the resume-position
@@ -320,6 +440,7 @@ class PlayerConnection(
         // after restoring it.
         positionTracker.onLoad(effectiveStartMs)
         guardedSaveLogged = false
+        lastReconciledElapsedMs = SystemClock.elapsedRealtime()
 
         val item = MediaItem.Builder()
             .setMediaId("${sub.slug}\t${episode.guid}")
@@ -551,5 +672,11 @@ class PlayerConnection(
 
     companion object {
         private const val TAG = "PlayerConnection"
+
+        /** Audiobooks' numbers, kept: a hung pull never blocks longer than
+         *  this, and repeats are throttled to one per interval. */
+        private const val REMOTE_PULL_TIMEOUT_MS = 2_000L
+        private const val RECONCILE_MIN_INTERVAL_MS = 5_000L
+        private const val SEEK_HISTORY_DEDUP_MS = 1_000L
     }
 }

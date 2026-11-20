@@ -33,7 +33,6 @@ class SeekHistoryStore(context: Context) {
             }
         }.getOrDefault(emptyList())
     }
-
     fun add(slug: String, guid: String, entry: SeekHistoryEntry) {
         if (entry.positionMs <= 0) return
         val current = entries(slug, guid)
@@ -58,5 +57,8 @@ class SeekHistoryStore(context: Context) {
     }
 }
 
-/** A previously-played position in the current episode, in ms. */
-data class SeekHistoryEntry(val positionMs: Long)
+/** A previously-played position in the current episode, in ms. [source]
+ *  labels where it came from when it was not a local seek snapshot — the
+ *  synced position another device wrote (labeled by device name in the
+ *  history dropdown). */
+data class SeekHistoryEntry(val positionMs: Long, val source: String? = null)

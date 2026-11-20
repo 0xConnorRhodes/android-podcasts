@@ -2,6 +2,8 @@ package com.connor.podcasts.data
 
 import android.content.Context
 import androidx.core.content.edit
+import com.connor.podcasts.sync.ViewState
+import com.connor.podcasts.sync.filterFromCanonical
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -59,6 +61,11 @@ class SettingsStore(context: Context) {
         prefs.edit { putInt(KEY_DISMISS_SWIPE_DP, distanceDp) }
     }
 
+    /** Called by the player-state-synced setters (speed, New-inbox
+     *  exclusions, per-podcast filter/sort). App wires this to
+     *  PlayerStateSync so the shared `player:state` doc republishes. */
+    var onPlayerStateChanged: (() -> Unit)? = null
+
     /** The one global playback speed: the speed Connor last chose, applied
      *  at load time to every item (see PlayerConnection.loadEpisode).
      *  Playback speed is a listener preference, not a per-episode
@@ -74,6 +81,7 @@ class SettingsStore(context: Context) {
         if (speed <= 0f) return
         _playbackSpeed.value = speed
         prefs.edit { putFloat(KEY_PLAYBACK_SPEED, speed) }
+        onPlayerStateChanged?.invoke()
     }
 
     fun setDeviceName(name: String) {
@@ -82,27 +90,76 @@ class SettingsStore(context: Context) {
     }
 
     /** Per-podcast episode list filter (all/unplayed/played/downloaded).
-     *  Local-only, not synced. Defaults to unplayed so a podcast opens on
-     *  what's left to hear; an explicit pick is remembered per podcast. */
+     *  Synced in `player:state` viewState (same canonical strings).
+     *  Defaults to unplayed so a podcast opens on what's left to hear; an
+     *  explicit pick is remembered per podcast. */
     fun episodeFilter(slug: String): String =
         prefs.getString("filter_$slug", null) ?: "unplayed"
 
+    /** Slugs with an explicitly chosen filter, slug -> mode. */
+    fun explicitFilters(): Map<String, String> =
+        prefs.all.mapNotNull { (k, v) ->
+            if (k.startsWith("filter_")) k.removePrefix("filter_") to (v as? String ?: "")
+            else null
+        }.toMap().filterValues { it.isNotBlank() }
+
     fun setEpisodeFilter(slug: String, mode: String) {
         prefs.edit { putString("filter_$slug", mode) }
+        onPlayerStateChanged?.invoke()
     }
 
     /** Per-podcast episode list sort order ("newest"/"oldest"), from the
-     *  podcast screen's filter menu. Local-only, not synced. Null = never
-     *  chosen: the feed's own document order, the historical default. */
+     *  podcast screen's filter menu. Synced in `player:state` viewState as
+     *  "newest"/"oldest"/"feed" (null = feed order, translated at the sync
+     *  boundary). Null = never chosen: the feed's own document order, the
+     *  historical default. */
     fun episodeSort(slug: String): String? =
         prefs.getString("sort_$slug", null)?.takeIf { it == "newest" || it == "oldest" }
 
-    fun setEpisodeSort(slug: String, order: String) {
-        prefs.edit { putString("sort_$slug", order) }
+    /** Slugs with an explicitly chosen sort, slug -> order. */
+    fun explicitSorts(): Map<String, String> =
+        prefs.all.mapNotNull { (k, v) ->
+            if (k.startsWith("sort_")) k.removePrefix("sort_") to (v as? String ?: "")
+            else null
+        }.toMap().filterValues { it == "newest" || it == "oldest" }
+
+    /** Null order clears the pick (back to feed order) — the "feed" value
+     *  arriving from a `player:state` pull lands here. */
+    fun setEpisodeSort(slug: String, order: String?) {
+        prefs.edit {
+            if (order == null) remove("sort_$slug") else putString("sort_$slug", order)
+        }
+        onPlayerStateChanged?.invoke()
     }
 
-    /** Podcasts hidden from the New-episodes inbox. Local-only, not synced,
-     *  same shelf as the per-podcast sort order. A StateFlow (not a getter)
+    /** Replace the whole per-podcast view state from a `player:state` pull:
+     *  write every slug's filter/sort, clear local picks the shared doc no
+     *  longer has (whole-doc last-writer-wins). Canonical "feed" sort
+     *  clears the local key; unknown filter values fall back to default. */
+    fun setViewStateAll(viewState: Map<String, ViewState>) {
+        val keepFilters = mutableSetOf<String>()
+        val keepSorts = mutableSetOf<String>()
+        for ((slug, vs) in viewState) {
+            prefs.edit { putString("filter_$slug", filterFromCanonical(vs.filter)) }
+            keepFilters += slug
+            if (vs.sort == com.connor.podcasts.sync.VIEW_SORT_FEED) {
+                prefs.edit { remove("sort_$slug") }
+            } else {
+                prefs.edit { putString("sort_$slug", vs.sort) }
+                keepSorts += slug
+            }
+        }
+        for (slug in explicitFilters().keys) {
+            if (slug !in keepFilters) prefs.edit { remove("filter_$slug") }
+        }
+        for (slug in explicitSorts().keys) {
+            if (slug !in keepSorts) prefs.edit { remove("sort_$slug") }
+        }
+        onPlayerStateChanged?.invoke()
+    }
+
+    /** Podcasts hidden from the New-episodes inbox. Synced in
+     *  `player:state` so the web inbox hides exactly the same podcasts. A StateFlow (not a getter)
      *  because the inbox rebuild re-keys on it: un-excluding must re-insert
      *  the podcast's episodes without reopening the screen. Cleared when the
      *  podcast is unsubscribed so a resubscribe starts un-excluded. */
@@ -118,6 +175,15 @@ class SettingsStore(context: Context) {
         if (excluded) next += slug else next -= slug
         _newExcluded.value = next.toSet()
         prefs.edit { putStringSet(KEY_NEW_EXCLUDED, _newExcluded.value) }
+        onPlayerStateChanged?.invoke()
+    }
+
+    /** Replace the whole exclusion set from a `player:state` pull
+     *  (whole-doc last-writer-wins). */
+    fun setNewExcludedAll(slugs: Set<String>) {
+        _newExcluded.value = slugs
+        prefs.edit { putStringSet(KEY_NEW_EXCLUDED, slugs) }
+        onPlayerStateChanged?.invoke()
     }
 
     fun setDefaultGainDb(gain: Float) {

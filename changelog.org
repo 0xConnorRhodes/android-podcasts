@@ -1,3 +1,64 @@
+* v91 — player state syncs with the new web player (pods.example.com)
+<2026-11-21 Sat>
+
+A web player is being built against the same CouchDB database
+(=podcasts-sync=); this version makes the Android app publish and
+consume the one new shared doc the two players coordinate through:
+=_id= "player:state" (=sync/PlayerStateDoc.kt= holds the contract:
+queue, current pointer, one global speed, New-inbox exclusions, and
+per-podcast view filter/sort — positions stay in the =ep:= docs). The
+=\_design/validate_doc_ids= validator was amended (via the CouchDB API,
+the db is not provisioned from the repo) to also allow the =player:=
+prefix; sub:/ep: clients (the desktop client, mpv desktop-sync) are untouched.
+
+What syncs now, and how:
+
+- Queue (QueueStore), the current-episode pointer (LastPlayedStore),
+  speed (SettingsStore.playbackSpeed), New-inbox exclusions, and
+  per-podcast filter/sort publish through a debounced whole-doc push on
+  every local change (750 ms; queue drags land as one push). One doc,
+  last writer wins by =updatedAt=.
+- Pulls run on app open (as before), pull-to-refresh, RefreshWorker,
+  AND now on every foreground (MainActivity.onResume →
+  =App.onForeground=, the Audiobooks MediaScanTrigger pattern).
+- Adoption guard = the ep-doc reconcile discipline: a remote doc wins
+  only when its updatedAt beats both the recorded lastSync (set after
+  every successful push AND pull — own pushes never read as "newer
+  remote") and the last local write. Timestamps compare as parsed
+  Instants, so offset-spelled writes ("+01:00") from the web order
+  correctly.
+- Bootstrap: a device that has never written nor pulled player state
+  (fresh meta) PUBLISHES its existing state instead of adopting a
+  shared doc — otherwise a seed/web-written doc appearing would wipe
+  the queue this device already had.
+- Resume: on every play/resume (PlaybackService sees the session-side
+  playWhenReady flip, so notification/wear/UI all funnel there), a
+  background pull capped at 2 s and throttled to one per 5 s checks
+  the server (Audiobooks' reconcileBeforeResume numbers). The
+  deliberate difference Connor chose: NO prompt — when another device
+  has a genuinely newer write at a further position, the app
+  auto-jumps, snapshotting the local position into the seek history
+  first so the jump is undoable. Local-further still wins on the play
+  path, and the ep pull guard now also enforces
+  further-position-wins: a newer-but-behind remote doc cannot rewind a
+  further local position.
+- History dropdown: when the loaded episode's playhead came from
+  another device (auto-jump or a remote-current restore), the synced
+  position appears as an extra entry labeled "from <device>"; tapping
+  jumps with the usual pre-jump snapshot. History lists themselves do
+  not sync.
+
+Media3 playback and focus handling untouched (v89 rule). Episode pushes
+keep their cadence (pause, 5 s tick, end with finished=true); the
+per-episode speed field still rides ep docs as before. Unit tests:
+=PlayerStateSyncTest= (serialization, canonical viewState translation,
+guard, bootstrap, adoption echo suppression, before-play reconcile)
+and two further-position-wins cases in =SyncEngineTest=. The e2e
+harness cannot exercise the sync layer (prod CouchDB credentials are
+baked into the APK; every sync-enabled open re-PUTs adopted subs, so a
+"read-only" sync leg is impossible — see the kill-switch learning);
+the existing scenarios cover the local surfaces, incl. both postures.
+
 * v90 — Play on a new episode keeps the loaded episode in the queue
 <2026-11-20 Fri>
 

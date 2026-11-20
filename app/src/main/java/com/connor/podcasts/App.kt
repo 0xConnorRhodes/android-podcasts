@@ -48,6 +48,8 @@ class App : Application() {
         private set
     lateinit var sync: SyncEngine
         private set
+    lateinit var playerSync: com.connor.podcasts.sync.PlayerStateSync
+        private set
     lateinit var downloadManager: DownloadManager
         private set
     lateinit var player: PlayerConnection
@@ -86,15 +88,32 @@ class App : Application() {
         val e2eNoSync = runCatching {
             android.provider.Settings.Global.getString(contentResolver, "podcasts_disable_sync")
         }.getOrNull() == "1"
+        val api = SyncApi(client)
         sync = SyncEngine(
-            api = SyncApi(client),
+            api = api,
             subs = subs,
             episodes = episodes,
             online = { network.online.value && !e2eNoSync },
             deviceName = { settings.deviceName.value }
         )
+        playerSync = com.connor.podcasts.sync.PlayerStateSync(
+            context = this,
+            api = api,
+            queue = queue,
+            lastPlayed = lastPlayed,
+            settings = settings,
+            online = { network.online.value && !e2eNoSync },
+            deviceName = { settings.deviceName.value },
+            scope = applicationScope
+        )
+        sync.playerSync = playerSync
+        // Local queue/settings mutations republish the shared player:state
+        // doc (PlayerStateSync suppresses the echo while it adopts remote).
+        queue.onChanged = { playerSync.onLocalChange() }
+        settings.onPlayerStateChanged = { playerSync.onLocalChange() }
         downloadManager = DownloadManager(this, client, downloads, fetcher)
         player = PlayerConnection(this, sync)
+        playerSync.player = player
         player.connect()
         chapters = com.connor.podcasts.player.ChaptersStore(
             client = client,
@@ -121,6 +140,18 @@ class App : Application() {
             sync.pull()
             sync.flushSubs()
             sync.flushOutdated()
+            playerSync.pushIfDirty()
+        }
+    }
+
+    /** App came to the foreground: pull (so a web-player listen or another
+     *  device's queue/speed changes land without waiting for the next
+     *  open), then flush anything local written while backgrounded. Same
+     *  scan-time-pull role MediaScanTrigger plays in the Audiobooks app. */
+    fun onForeground() {
+        applicationScope.launch {
+            sync.pull()
+            playerSync.pushIfDirty()
         }
     }
 

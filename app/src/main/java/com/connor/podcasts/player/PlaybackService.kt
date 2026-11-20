@@ -166,6 +166,18 @@ class PlaybackService : MediaSessionService() {
                 attach(audioSessionId)
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // Every resume — UI, notification, wear — funnels through
+                // the session player. Before audio continues, check the
+                // server once (throttled, background, capped): another
+                // device may have listened further; the app auto-jumps to
+                // the further position (no prompt, Connor's call).
+                if (playWhenReady) {
+                    (applicationContext as? com.connor.podcasts.App)
+                        ?.player?.reconcileBeforeResume()
+                }
+            }
+
             override fun onEvents(
                 player: androidx.media3.common.Player,
                 events: androidx.media3.common.Player.Events
