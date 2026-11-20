@@ -28,14 +28,24 @@ no-change no-write) and =OutgoingQueueItemTest= (keep decision incl.
 finished exclusion). E2E: new =90-play-keeps-current.sh= (baseline empty
 queue, keep after a play press, non-empty-queue keep with duplicate
 counts, resume position ≥7 s after two Next presses, replay no-op,
-status-bar-legible screenshots in both postures). =70-skip-and-speed=
-now waits out Skip Second's last seconds before the speed section (its
-loaded-but-unfinished episode would otherwise be queued and hijack the
-Next-episode leg); =35-remember-last= leg 4 asserts the new reality —
-Short One still restores nothing, while Remember Me is the restored
-last-played because keep-current + auto-advance legitimately resumed it.
-Also promoted =e2e_node_center_nth= into lib.sh (two scenarios carried
-private copies).
+status-bar-legible screenshots in both postures); full suite green on
+both the phone and fold AVDs. =70-skip-and-speed= now waits out Skip
+Second's last seconds before the speed section (its loaded-but-unfinished
+episode would otherwise be queued and hijack the Next-episode leg);
+=35-remember-last= leg 4 asserts the new reality — Short One still
+restores nothing, while Remember Me is the restored last-played because
+keep-current + auto-advance legitimately resumed it. E2e infra fixed in
+the same pass: posture-adaptive player-swipe primitives in lib.sh (the
+phone-fixed y=2250 sheet swipes miss the unfolded fold's bottom edge,
+which had made 10-queue / 12-drag-reversal / 90 unrunnable on the fold
+AVD), =e2e_subscribe_feed_url= (verify + retype when pooled-AVD IMEs drop
+typed characters), =e2e_node_center_nth= promoted from two scenario
+private copies, and 80-clip's boot-race guard taught the pooled AVDs
+(+30 s save budget: the fold renderer runs the legit AAC stream-copy leg
+at ~15.5 s against the phone-calibrated 15). Learnings:
+=play-keeps-current-queue-semantics.md= (the exclusion rules and the
+restore interplay) + an update to
+=e2e-scroll-helpers-break-on-unfolded-fold.md=.
 
 * v89 — custom audio-focus handling removed, media3-native restored
 <2026-11-16 Mon>
