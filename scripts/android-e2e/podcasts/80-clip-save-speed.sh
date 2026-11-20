@@ -17,7 +17,7 @@
 # matches the tone in the source at the displayed Start (fixtures are
 # 10 s tone segments, freq = 200 + 10*segmentIdx Hz).
 #
-# Env: CLIP_SAVE_MAX_S — upper bound for each save in s (default 15).
+# Env: CLIP_SAVE_MAX_S — upper bound for each save in s (default 30).
 # Set it high when measuring the old transcode path (e.g. 1200).
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
@@ -29,13 +29,17 @@ set -E
 trap 'echo "e2e: script died at line $LINENO (rc=$?)" >&2' ERR
 
 PKG="${E2E_PKG:?}"
-CLIP_SAVE_MAX_S="${CLIP_SAVE_MAX_S:-15}"
-# Boot-race guard: with several agent sessions running e2e on the same host,
-# another runner can grab our serial between boot and install. Verify the
-# emulator under ANDROID_SERIAL is really our AVD before touching anything.
+# 30 s: the transcode fallback this guards against takes minutes;
+# the fold AVD runs the legit AAC stream-copy leg at ~15.5 s
+# (phone AVD ~13 s), so the old phone-calibrated 15 was too tight.
+CLIP_SAVE_MAX_S="${CLIP_SAVE_MAX_S:-30}"
+# Boot-race guard: verify the emulator under ANDROID_SERIAL is really a
+# podcasts phone AVD before touching anything. Since the pooled-AVD runner
+# migration (2026-11-14) there are no dedicated per-app AVDs — the pooled
+# phone AVD IS the expected one; clip0f01 is the pre-pool dedicated AVD.
 AVD_HERE=$(adb_e emu avd name 2>/dev/null | head -1 | tr -d '\r')
-[[ "$AVD_HERE" == *clip0f01* ]] || {
-    echo "e2e: FAIL — emulator is AVD '$AVD_HERE', not forge-test-podcasts-clip0f01 (boot race)" >&2
+[[ "$AVD_HERE" == *clip0f01* || "$AVD_HERE" == *forge-pool-phone-api35* || "$AVD_HERE" == *forge-pool-fold-api35* ]] || {
+    echo "e2e: FAIL — emulator is AVD '$AVD_HERE', not the podcasts phone AVD (boot race)" >&2
     exit 1
 }
 adb_e shell settings put global podcasts_disable_sync 1

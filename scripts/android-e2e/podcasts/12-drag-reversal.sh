@@ -198,7 +198,7 @@ note "swipe down dismisses the sheet after reversal B"
 # Reversal C: with the sheet OPEN, drag down 350px then back up 550px in
 # one touch (start on the sheet chrome). Net displacement is toward
 # open, so the sheet must stay fully open, header at its open position.
-adb_e shell input swipe 540 2250 540 700 300
+e2e_swipe_player_up
 e2e_wait_text "NOW PLAYING" 10
 HDR_Y=$(e2e_node_center "NOW PLAYING" | cut -d" " -f2)
 reversal_gesture 200 "$HDR_Y" 350 -550
@@ -219,7 +219,7 @@ if e2e_text_on_screen "NOW PLAYING"; then
     echo "e2e: FAIL — final swipe down did not dismiss the sheet" >&2
     exit 1
 fi
-adb_e shell input swipe 540 900 540 2250 300
+e2e_swipe_player_down
 sleep 1
 if e2e_text_on_screen "Collapse"; then
     echo "e2e: FAIL — swipe down on the player did not collapse to the list" >&2

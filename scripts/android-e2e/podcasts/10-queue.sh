@@ -86,8 +86,7 @@ e2e_wait_text "No subscriptions yet" 30
 
 e2e_tap_text "Add feed"
 e2e_wait_text "Paste an RSS feed URL, a video channel URL, or an Apple Podcasts link." 15
-adb_e shell "input text 'http://127.0.0.1:8123/feed.xml'"
-e2e_tap_text "Subscribe"
+e2e_subscribe_feed_url "http://127.0.0.1:8123/feed.xml"
 e2e_wait_text "E2E Show" 30
 
 e2e_tap_text "E2E Show"
@@ -114,9 +113,10 @@ e2e_wait_text "Collapse" 30           # full player is up, episode one playing
 e2e_screenshot 04-player
 
 # --- swipe UP on the player slides the queue sheet up over it ---------------
-# (540, 2250) is the empty strip below the skip-silence toggle: the swipe
-# reaches the Scaffold's vertical detector with no child claiming it.
-adb_e shell input swipe 540 2250 540 700 300
+# e2e_swipe_player_up targets the empty strip below the skip-silence toggle:
+# the swipe reaches the Scaffold's vertical detector with no child claiming
+# it (posture-adaptive — phone-fixed y=2250 misses on the unfolded fold).
+e2e_swipe_player_up
 e2e_wait_text "NOW PLAYING" 10
 e2e_wait_text "UP NEXT" 10
 e2e_wait_text "E2E Queue Second" 10   # the queued row, on the sheet
@@ -140,7 +140,7 @@ e2e_screenshot 06-sheet-dismissed
 note "swipe down on the sheet chrome dismissed it to the player"
 
 # --- swipe DOWN from a queue ROW (list at its top) dismisses it too ---------
-adb_e shell input swipe 540 2250 540 700 300
+e2e_swipe_player_up
 e2e_wait_text "NOW PLAYING" 10
 ROW_Y=$(e2e_node_center "E2E Queue Second" | cut -d" " -f2)
 adb_e shell input swipe 540 "$ROW_Y" 540 $((ROW_Y + 1300)) 300
@@ -155,7 +155,7 @@ note "swipe down from a queue row dismissed the sheet (nested scroll)"
 # ~110dp of travel each: well past the commit line, far short of a full-
 # screen drag. Guards the sensitivity Connor asked for (v73): the sheet
 # must not need a long deliberate drag.
-adb_e shell input swipe 540 2250 540 1950 250
+e2e_swipe_player_up_short
 e2e_wait_text "NOW PLAYING" 10
 note "short swipe up (~110dp) opens the sheet"
 HDR_Y=$(e2e_node_center "NOW PLAYING" | cut -d" " -f2)
@@ -171,7 +171,7 @@ note "short swipe down (~110dp) dismisses the sheet"
 # Screen y grows downward, so a swipe DOWN runs from a small y to a large
 # one: start mid-screen on the cover art (taps only, drags bubble), end in
 # the empty strip below the controls.
-adb_e shell input swipe 540 900 540 2250 300
+e2e_swipe_player_down
 sleep 1
 if e2e_text_on_screen "Collapse"; then
     echo "e2e: FAIL — swipe down on the player did not collapse to the list" >&2
@@ -193,11 +193,11 @@ fi
 note "mini bar queue button opens the sheet; back dismisses sheet-first"
 
 # --- horizontal swipes still do nothing on both surfaces --------------------
-# y=2250 is the empty strip on the player; the sheet check starts on the
-# header row (left side, clear of the Clear button). Identity markers:
-# player → "Collapse", sheet → "NOW PLAYING"; the swipe left must open
-# neither surface.
-adb_e shell input swipe 850 2250 150 2250 250
+# The swipe runs on the player's lower strip (posture-adaptive); the sheet
+# check starts on the header row (left side, clear of the Clear button).
+# Identity markers: player → "Collapse", sheet → "NOW PLAYING"; the swipe
+# left must open neither surface.
+e2e_swipe_player_left
 sleep 1
 e2e_assert_text "Collapse"
 if e2e_text_on_screen "NOW PLAYING"; then
@@ -206,7 +206,7 @@ if e2e_text_on_screen "NOW PLAYING"; then
 fi
 e2e_screenshot 09-swipe-left-no-op
 
-adb_e shell input swipe 540 2250 540 700 300
+e2e_swipe_player_up
 e2e_wait_text "NOW PLAYING" 10
 HDR_Y=$(e2e_node_center "NOW PLAYING" | cut -d" " -f2)
 adb_e shell input swipe 200 "$HDR_Y" 900 "$HDR_Y" 250
