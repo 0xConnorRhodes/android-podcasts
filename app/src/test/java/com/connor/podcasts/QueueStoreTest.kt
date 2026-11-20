@@ -58,6 +58,70 @@ class QueueStoreTest {
         assertEquals(listOf("ep-3", "ep-1", "ep-2"), q.items.value.map { it.guid })
     }
 
+    // --- playReplacesCurrent: the play press keeps the outgoing current ----
+
+    @Test
+    fun `play with nothing current only removes the pressed episode`() {
+        val q = fresh()
+        q.addLast(item(1))
+        q.addLast(item(2))
+        q.playReplacesCurrent(pressed = item(3), current = null)
+        assertEquals(listOf("ep-1", "ep-2"), q.items.value.map { it.guid })
+        // pressed WAS queued: it leaves, exactly the old remove() behavior
+        q.playReplacesCurrent(pressed = item(1), current = null)
+        assertEquals(listOf("ep-2"), q.items.value.map { it.guid })
+    }
+
+    @Test
+    fun `play on a new episode inserts the outgoing current right after it`() {
+        val q = fresh()
+        q.addLast(item(2))
+        // ep-1 is the loaded episode (not queued — it left when it started);
+        // ep-3 is pressed: ep-1 must land at the head, ahead of ep-2.
+        q.playReplacesCurrent(pressed = item(3), current = item(1))
+        assertEquals(listOf("ep-1", "ep-2"), q.items.value.map { it.guid })
+    }
+
+    @Test
+    fun `play moves an already-queued current to the head without duplicating`() {
+        val q = fresh()
+        q.addLast(item(1))
+        q.addLast(item(2))
+        q.addLast(item(3))
+        // ep-2 is loaded AND queued mid-list; ep-4 is pressed: ep-2 moves to
+        // the head once, not twice.
+        q.playReplacesCurrent(pressed = item(4), current = item(2))
+        assertEquals(listOf("ep-2", "ep-1", "ep-3"), q.items.value.map { it.guid })
+    }
+
+    @Test
+    fun `play removes a queued pressed episode ahead of the keep`() {
+        val q = fresh()
+        q.addLast(item(1))
+        q.addLast(item(2))
+        q.addLast(item(3))
+        // ep-2 loaded, ep-1 pressed (queued at head): ep-1 leaves, ep-2 moves
+        // to the head, ep-3 stays behind it.
+        q.playReplacesCurrent(pressed = item(1), current = item(2))
+        assertEquals(listOf("ep-2", "ep-3"), q.items.value.map { it.guid })
+    }
+
+    @Test
+    fun `replaying the loaded episode never queues it`() {
+        val q = fresh()
+        q.addLast(item(1))
+        q.playReplacesCurrent(pressed = item(2), current = item(2))
+        assertEquals(listOf("ep-1"), q.items.value.map { it.guid })
+    }
+
+    @Test
+    fun `playReplacesCurrent is a no-op when nothing changes`() {
+        val q = fresh()
+        q.playReplacesCurrent(pressed = item(1), current = null)
+        assertTrue(q.items.value.isEmpty())
+        assertEquals(0, q.size)
+    }
+
     @Test
     fun `popHead consumes in order and clears`() {
         val q = fresh()

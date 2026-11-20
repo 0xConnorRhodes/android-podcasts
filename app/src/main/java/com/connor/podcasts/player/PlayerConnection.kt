@@ -14,6 +14,7 @@ import androidx.media3.session.SessionToken
 import com.connor.podcasts.App
 import com.connor.podcasts.data.Episode
 import com.connor.podcasts.data.LastPlayedStore
+import com.connor.podcasts.data.QueueItem
 import com.connor.podcasts.data.RestoreDecision
 import com.connor.podcasts.data.SeekHistoryEntry
 import com.connor.podcasts.data.Subscription
@@ -43,6 +44,21 @@ data class NowPlaying(
      *  and player screen. */
     val coverUrl: String? = null
 )
+
+/**
+ * The queue-keep decision for a play press on [pressedKey] while
+ * [currentKey] was loaded: the outgoing episode is kept (as a QueueItem for
+ * the queue head) unless there is none, the press replays the loaded
+ * episode, or the loaded episode is finished (a finished episode must never
+ * re-enter the queue — the auto-advance replaced it on purpose).
+ */
+internal fun outgoingQueueItem(
+    currentKey: Pair<String, String>?,
+    pressedKey: Pair<String, String>,
+    isFinished: Boolean?
+): QueueItem? = currentKey
+    ?.takeIf { it != pressedKey && isFinished != true }
+    ?.let { QueueItem(it.first, it.second) }
 
 /**
  * MediaController wrapper that owns playback-state persistence + sync:
@@ -142,10 +158,37 @@ class PlayerConnection(
     /** Play an episode now: local file if downloaded, else stream the
      *  enclosure. If the episode is queued, it leaves the queue (it is the
      *  current episode); the rest of the queue stays behind it.
-     *  [startPositionMs] overrides the saved resume position (chapter taps). */
-    fun play(sub: Subscription, episode: Episode, startPositionMs: Long? = null) {
+     *  [startPositionMs] overrides the saved resume position (chapter taps).
+     *  [fromQueueAdvance] marks the queue-driven plays (end-of-episode
+     *  advance, skip-last, skip-to-next): the outgoing episode was already
+     *  dealt with — finished, or deliberately skipped past — and must not
+     *  be re-queued. A user play press on a new episode keeps the loaded
+     *  episode in the queue right after the one just pressed. */
+    fun play(
+        sub: Subscription,
+        episode: Episode,
+        startPositionMs: Long? = null,
+        fromQueueAdvance: Boolean = false
+    ) {
         val a = app.applicationContext as App
-        a.queue.remove(sub.slug, episode.guid)
+        val pressedKey = sub.slug to episode.guid
+        val outgoing = if (fromQueueAdvance) null else outgoingQueueItem(
+            currentKey = currentKey,
+            pressedKey = pressedKey,
+            isFinished = currentKey?.let { a.episodes.get(it.first, it.second)?.finished }
+        )
+        if (outgoing != null) {
+            // Persist the outgoing episode's exact position under its own
+            // key BEFORE the load switches currentKey: the 5 s tick can
+            // leave the saved position seconds stale, and this is the
+            // position the queue advance resumes from later. Its tracker
+            // state is valid here — after onLoad it would not be.
+            saveCurrent(finished = false)
+        }
+        a.queue.playReplacesCurrent(
+            pressed = QueueItem(sub.slug, episode.guid),
+            current = outgoing
+        )
         // The durable "what was I playing" pointer (survives process death,
         // app updates, days of inactivity). Written on every playback start,
         // including queue auto-advance (that goes through here too).
@@ -375,7 +418,7 @@ class PlayerConnection(
             if (a.downloadManager.fileFor(sub, episode) == null) {
                 a.downloadManager.enqueue(sub, episode)
             }
-            play(sub, episode)
+            play(sub, episode, fromQueueAdvance = true)
             return true
         }
     }

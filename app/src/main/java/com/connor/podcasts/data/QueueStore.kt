@@ -52,6 +52,27 @@ class QueueStore(context: Context) {
         persist(next)
     }
 
+    /**
+     * The queue after a play press replaces the loaded episode: [pressed]
+     * becomes current and leaves the queue, and the outgoing [current] takes
+     * the spot right after it — inserted at the head if absent, moved there
+     * if already queued (never duplicated). A null [current] (nothing was
+     * loaded) or [current] == [pressed] (replaying the loaded episode)
+     * leaves the queue unchanged apart from [pressed] leaving. Playback
+     * positions live in EpisodeStore, keyed by slug+guid, so no position
+     * can be lost or reset here.
+     */
+    fun playReplacesCurrent(pressed: QueueItem, current: QueueItem?) {
+        val keep = current?.takeIf { it.key != pressed.key }
+        val next = buildList {
+            if (keep != null) add(keep)
+            addAll(flow.value.filter { it.key != pressed.key && it.key != keep?.key })
+        }
+        if (next == flow.value) return
+        flow.value = next
+        persist(next)
+    }
+
     fun remove(slug: String, guid: String) {
         val next = flow.value.filter { !(it.slug == slug && it.guid == guid) }
         if (next.size == flow.value.size) return

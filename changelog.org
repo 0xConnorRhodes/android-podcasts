@@ -1,3 +1,42 @@
+* v90 — Play on a new episode keeps the loaded episode in the queue
+<2026-11-20 Fri>
+
+Connor: pressing Play on another episode while one was playing used to
+overwrite it — the previously playing episode fell out of the queue
+entirely and had to be found by hand. Now a play press keeps the loaded
+episode queued, right after the one just pressed: the order becomes the
+new episode, then the previous one, then whatever was queued behind it.
+The change lives entirely in =PlayerConnection.play= plus one new
+=QueueStore.playReplacesCurrent= method; Media3, focus handling, and
+=handleAudioFocus= are untouched (the v89 constraint holds).
+
+Edge cases: nothing loaded → unchanged; the loaded episode already in
+the queue → it MOVES to the head instead of duplicating; pressing Play
+on the loaded episode itself → no queue change at all; and the outgoing
+episode's playback position is saved at the moment of the switch (before
+the 5 s tick can leave it stale), so when it plays next it resumes where
+it actually left off. A FINISHED loaded episode is never re-queued —
+that is what makes the end-of-episode auto-advance still work: the
+finished episode is excluded from keep-current by its EpisodeStore
+finished flag. Skip-to-next / skip-last / queue advance pass a new
+=fromQueueAdvance= flag so a deliberately skipped episode is not
+silently resurrected into Up Next either.
+
+Unit tests: =QueueStoreTest= playReplacesCurrent matrix (nothing current,
+insert after new, already-queued move, pressed-leaves, replay no-op,
+no-change no-write) and =OutgoingQueueItemTest= (keep decision incl.
+finished exclusion). E2E: new =90-play-keeps-current.sh= (baseline empty
+queue, keep after a play press, non-empty-queue keep with duplicate
+counts, resume position ≥7 s after two Next presses, replay no-op,
+status-bar-legible screenshots in both postures). =70-skip-and-speed=
+now waits out Skip Second's last seconds before the speed section (its
+loaded-but-unfinished episode would otherwise be queued and hijack the
+Next-episode leg); =35-remember-last= leg 4 asserts the new reality —
+Short One still restores nothing, while Remember Me is the restored
+last-played because keep-current + auto-advance legitimately resumed it.
+Also promoted =e2e_node_center_nth= into lib.sh (two scenarios carried
+private copies).
+
 * v89 — custom audio-focus handling removed, media3-native restored
 <2026-11-16 Mon>
 
