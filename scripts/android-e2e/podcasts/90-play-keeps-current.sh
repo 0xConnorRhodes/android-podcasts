@@ -79,7 +79,7 @@ play_row() { # TITLE
 }
 
 sheet_open() { # swipe up on the player strip below the controls
-    adb_e shell input swipe 540 2250 540 700 300
+    e2e_swipe_player_up
     e2e_wait_text "NOW PLAYING" 10
 }
 
@@ -96,7 +96,7 @@ sheet_dismiss_to_player() { # swipe down on the sheet header chrome
 }
 
 player_collapse_to_list() { # swipe down on the player cover
-    adb_e shell input swipe 540 900 540 2250 300
+    e2e_swipe_player_down
     sleep 1
     if e2e_text_on_screen "Collapse"; then
         echo "e2e: FAIL — player did not collapse to the list" >&2
@@ -154,8 +154,7 @@ e2e_wait_text "No subscriptions yet" 30
 
 e2e_tap_text "Add feed"
 e2e_wait_text "Paste an RSS feed URL, a video channel URL, or an Apple Podcasts link." 15
-adb_e shell "input text 'http://127.0.0.1:8126/feed.xml'"
-e2e_tap_text "Subscribe"
+e2e_subscribe_feed_url "http://127.0.0.1:8126/feed.xml"
 e2e_wait_text "KC Show" 30
 e2e_tap_text "KC Show"
 e2e_wait_text "KC Current" 30
@@ -200,17 +199,19 @@ e2e_wait_text "Collapse" 30
 sleep 2
 sheet_open
 e2e_wait_text "2 episodes" 10         # [KC New, KC Current]
-# The NOW PLAYING card also shows KC New (it is current), so the queue row
-# is the SECOND occurrence; KC Current appears exactly once (queue row only).
-n=$(e2e_dump | grep -o 'text="KC Current"' | wc -l)
-[ "$n" -eq 1 ] || {
-    echo "e2e: FAIL — \"KC Current\" appears $n times on the sheet (want 1)" >&2
-    exit 1
-}
-NEW_Y=$(e2e_node_center_nth "KC New" 2 | cut -d" " -f2)
+# After the press the NOW PLAYING card shows KC Third; the queue rows are
+# KC New + KC Current — each title exactly once, no duplicates anywhere.
+for t in "KC Third" "KC New" "KC Current"; do
+    n=$(e2e_dump | grep -o "text=\"$t\"" | wc -l)
+    [ "$n" -eq 1 ] || {
+        echo "e2e: FAIL — \"$t\" appears $n times on the sheet (want 1)" >&2
+        exit 1
+    }
+done
+NEW_Y=$(e2e_node_center "KC New" | cut -d" " -f2)
 CUR_Y=$(e2e_node_center "KC Current" | cut -d" " -f2)
 if [ "$NEW_Y" -ge "$CUR_Y" ]; then
-    echo "e2e: FAIL — outgoing current not at the head (KC New row y=$NEW_Y, KC Current y=$CUR_Y)" >&2
+    echo "e2e: FAIL — outgoing current not at the head (KC New y=$NEW_Y, KC Current y=$CUR_Y)" >&2
     exit 1
 fi
 shot 04-keep-no-duplicates
