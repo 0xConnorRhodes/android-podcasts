@@ -249,6 +249,11 @@ adb_e shell input keyevent 4
 sleep 1
 
 # --- leg 4: finished episode restores NOTHING (pointer kept, not cleared) ---
+# Since v90 keep-current, playing Short One while the restored Remember Me
+# is loaded QUEUES Remember Me; when the 3 s Short One ends, the queue
+# advance legitimately RESUMES Remember Me, so the pointer moves forward to
+# it and the relaunch restores Remember Me paused. The leg's core claim is
+# unchanged: the FINISHED episode (Short One) restores nothing.
 e2e_tap_text "E2E Remember"
 e2e_wait_text "E2E Short One" 15
 # The restored miniplayer's play button (desc "Play") and the rows' play
@@ -265,7 +270,7 @@ for N in 1 2 3; do
         exit 1
     }
 done
-sleep 8                                # 3 s episode ends → finished=true
+sleep 8                                # 3 s episode ends → advance resumes Remember Me
 e2e_screenshot 04-short-finished
 adb_e shell input keyevent 4
 sleep 1
@@ -278,10 +283,9 @@ if e2e_text_on_screen "E2E Short One"; then
     echo "e2e: FAIL — finished episode was restored on open" >&2
     exit 1
 fi
-if e2e_text_on_screen "E2E Remember Me"; then
-    echo "e2e: FAIL — last-played pointer moved back to the earlier episode" >&2
-    exit 1
-fi
+# Remember Me resumed from the queue after Short One finished (keep-current
+# + auto-advance), so IT is the restored last-played now.
+e2e_assert_text "E2E Remember Me"
 e2e_screenshot 05-finished-restores-nothing
 note "finished episode restored nothing; pointer kept (not cleared)"
 

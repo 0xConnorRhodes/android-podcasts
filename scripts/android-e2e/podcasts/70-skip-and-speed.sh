@@ -194,6 +194,19 @@ e2e_wait_text "E2E Skip Second" 20
 e2e_screenshot 07-player-advanced
 note "skip last finished the episode early and advanced the queue"
 assert_position_at_least 4 "skip first on the advanced episode"
+# Skip Second has only ~5 s of audio under these skip settings. Wait for it
+# to FINISH (player button flips to Play; the queue is empty so playback
+# stops) before section 5 plays a new episode: since v90 a still-loaded
+# current episode is kept in the queue by a new play press, and an
+# unfinished Skip Second would hijack the "Next episode" leg below.
+for _ in $(seq 1 30); do
+    e2e_text_on_screen "Pause" || break
+    sleep 1
+done
+if e2e_text_on_screen "Pause"; then
+    echo "e2e: FAIL — Skip Second never finished (Pause still on screen)" >&2
+    exit 1
+fi
 adb_e shell input keyevent 4
 sleep 1
 
