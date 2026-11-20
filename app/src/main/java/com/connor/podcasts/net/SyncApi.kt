@@ -4,6 +4,9 @@ import android.util.Base64
 import com.connor.podcasts.BuildConfig
 import com.connor.podcasts.data.EpisodeState
 import com.connor.podcasts.data.Subscription
+import com.connor.podcasts.sync.PLAYER_DOC_ID
+import com.connor.podcasts.sync.PlayerState
+import com.connor.podcasts.sync.playerStateToJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
@@ -36,11 +39,28 @@ import java.util.concurrent.TimeUnit
  * transport id with one 409 retry. All calls are best-effort: failures
  * return null/empty so playback never blocks on the network.
  */
+/** Everything one `_all_docs` round trip returns, split by prefix. The
+ *  `player:` doc (the shared player-state, see sync/PlayerStateDoc) comes
+ *  back raw; null when the db has none. */
+data class SyncSnapshot(
+    val subs: List<JSONObject>,
+    val eps: List<JSONObject>,
+    val player: JSONObject?
+)
+
 /** The CouchDB surface SyncEngine talks to (fakeable in tests). */
 interface SyncBackend {
-    suspend fun allDocs(): Pair<List<JSONObject>, List<JSONObject>>
+    suspend fun allDocs(): SyncSnapshot
     suspend fun putSub(sub: Subscription, device: String): String?
     suspend fun putEp(state: EpisodeState, device: String): String?
+
+    /** PUT the shared `player:state` doc. Same GET-then-PUT discipline as
+     *  [putEp]. Returns the server `updatedAt` on success, else null. */
+    suspend fun putPlayer(state: com.connor.podcasts.sync.PlayerState, device: String): String?
+
+    /** GET one `ep:` doc by slug+guid (the before-play reconcile; null on
+     *  miss or failure). */
+    suspend fun fetchEpDoc(slug: String, guid: String): JSONObject?
 
     /** Bulk-push many ep docs (the bulk mark played/unplayed path). Returns
      *  the subset of states that committed, or null on transport failure so
@@ -60,8 +80,9 @@ class SyncApi(
     fun epDocId(slug: String, guid: String): String =
         "ep:" + android.net.Uri.encode("$slug\t$guid", "")
 
-    /** Every sub:/ep: doc body from _all_docs. */
-    override suspend fun allDocs(): Pair<List<JSONObject>, List<JSONObject>> =
+    /** Every sub:/ep: doc body plus the shared `player:` doc from
+     *  _all_docs. */
+    override suspend fun allDocs(): SyncSnapshot =
         withContext(Dispatchers.IO) {
             try {
                 val req = Request.Builder()
@@ -70,23 +91,26 @@ class SyncApi(
                     .get()
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use emptyList<JSONObject>() to emptyList()
+                    if (!resp.isSuccessful) return@use SyncSnapshot(emptyList(), emptyList(), null)
                     val rows = JSONObject(resp.body?.string() ?: "{}")
-                        .optJSONArray("rows") ?: return@use emptyList<JSONObject>() to emptyList()
+                        .optJSONArray("rows")
+                        ?: return@use SyncSnapshot(emptyList(), emptyList(), null)
                     val subs = ArrayList<JSONObject>()
                     val eps = ArrayList<JSONObject>()
+                    var player: JSONObject? = null
                     for (i in 0 until rows.length()) {
                         val doc = rows.optJSONObject(i)?.optJSONObject("doc") ?: continue
                         val id = doc.optString("_id")
                         when {
                             id.startsWith("sub:") -> subs.add(doc)
                             id.startsWith("ep:") -> eps.add(doc)
+                            id == com.connor.podcasts.sync.PLAYER_DOC_ID -> player = doc
                         }
                     }
-                    subs to eps
+                    SyncSnapshot(subs, eps, player)
                 }
             } catch (_: Exception) {
-                emptyList<JSONObject>() to emptyList()
+                SyncSnapshot(emptyList(), emptyList(), null)
             }
         }
 
@@ -170,6 +194,46 @@ class SyncApi(
                 }
             }
             null
+        }
+
+    /** PUT the shared `player:state` doc. Same GET-then-PUT discipline as
+     *  [putEp]: preserves server-added fields (_rev) and retries once on
+     *  409. */
+    override suspend fun putPlayer(
+        state: com.connor.podcasts.sync.PlayerState,
+        device: String
+    ): String? =
+        withContext(Dispatchers.IO) {
+            for (attempt in 0 until 2) {
+                try {
+                    val base = fetchDoc(PLAYER_DOC_ID)
+                        ?: JSONObject().put("_id", PLAYER_DOC_ID)
+                    val doc = JSONObject(base.toString())
+                    val body = playerStateToJson(state)
+                    for (key in body.keys()) {
+                        doc.put(key, body.get(key))
+                    }
+                    doc.put("_id", PLAYER_DOC_ID)
+                    val put = Request.Builder()
+                        .url("$dbPath/${android.net.Uri.encode(PLAYER_DOC_ID, "")}")
+                        .header("Authorization", authHeader)
+                        .put(doc.toString().toRequestBody("application/json".toMediaType()))
+                        .build()
+                    client.newCall(put).execute().use { resp ->
+                        if (resp.isSuccessful) return@withContext state.updatedAt
+                        if (resp.code != 409) return@withContext null
+                    }
+                } catch (_: Exception) {
+                    return@withContext null
+                }
+            }
+            null
+        }
+
+    /** GET one `ep:` doc by slug+guid (the before-play reconcile). */
+    override suspend fun fetchEpDoc(slug: String, guid: String): JSONObject? =
+        withContext(Dispatchers.IO) {
+            fetchDoc(epDocId(slug, guid))
         }
 
     /**

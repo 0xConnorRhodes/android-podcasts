@@ -30,11 +30,14 @@ class SyncEngineTest {
     private class FakeBackend(vararg pairs: JSONObject) : com.connor.podcasts.net.SyncBackend {
         var epDocs: List<JSONObject> = pairs.toList()
         var subDocs: List<JSONObject> = emptyList()
+        var playerDoc: JSONObject? = null
         var pushedEp: MutableList<EpisodeState> = mutableListOf()
         var pushedSub: MutableList<Subscription> = mutableListOf()
+        var pushedPlayer: MutableList<com.connor.podcasts.sync.PlayerState> = mutableListOf()
         var failPuts = false
 
-        override suspend fun allDocs() = subDocs to epDocs
+        override suspend fun allDocs() = com.connor.podcasts.net.SyncSnapshot(subDocs, epDocs, playerDoc)
+
         override suspend fun putSub(sub: Subscription, device: String): String? {
             if (failPuts) return null
             pushedSub.add(sub); return sub.updatedAt
@@ -43,6 +46,22 @@ class SyncEngineTest {
         override suspend fun putEp(state: EpisodeState, device: String): String? {
             if (failPuts) return null
             pushedEp.add(state); return state.updatedAt
+        }
+
+        override suspend fun putPlayer(
+            state: com.connor.podcasts.sync.PlayerState,
+            device: String
+        ): String? {
+            if (failPuts) return null
+            pushedPlayer.add(state); return state.updatedAt
+        }
+
+        /** slug\tguid -> doc, for the before-play reconcile's targeted GET. */
+        var epDocById: Map<String, JSONObject> = emptyMap()
+
+        override suspend fun fetchEpDoc(slug: String, guid: String): JSONObject? {
+            if (failPuts) return null
+            return epDocById["$slug\t$guid"]
         }
 
         var failBulk = false
@@ -117,6 +136,30 @@ class SyncEngineTest {
 
         assertEquals(900, episodes.get("s", "g1")!!.positionMs)
         assertEquals("2026-01-05T00:00:00Z", episodes.get("s", "g1")!!.lastSync)
+    }
+
+    @Test
+    fun `newer but behind remote does not rewind further local position`() = runBlocking {
+        // this device listened to 900, pushed; another device (web) paused
+        // at 200 with a NEWER timestamp
+        episodes.adopt(crafted("s", "g1", 900, "2026-01-01T00:00:00Z"))
+        engine.pushEp(episodes.get("s", "g1")!!) // lastSync = 2026-01-01
+        backend.epDocs = listOf(remoteDoc("s", "g1", 200, "2026-01-05T00:00:00Z"))
+
+        engine.pull()
+
+        assertEquals(900, episodes.get("s", "g1")!!.positionMs)
+    }
+
+    @Test
+    fun `equal remote position adopts (duration refresh, timestamp guard intact)`() = runBlocking {
+        episodes.adopt(crafted("s", "g1", 500, "2026-01-01T00:00:00Z", lastSync = "2026-01-01T00:00:00Z"))
+        backend.epDocs = listOf(
+            remoteDoc("s", "g1", 500, "2026-01-05T00:00:00Z").put("durationMs", 4321)
+        )
+        engine.pull()
+        assertEquals(500, episodes.get("s", "g1")!!.positionMs)
+        assertEquals(4321, episodes.get("s", "g1")!!.durationMs)
     }
 
     @Test

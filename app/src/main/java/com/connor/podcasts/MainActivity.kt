@@ -53,6 +53,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Foreground pull: whatever the web player (or another device)
+        // changed lands here, not only on the next cold open.
+        App.get().onForeground()
+    }
+
     override fun onPause() {
         super.onPause()
         // Queue-only on the caller; the telemetry thread handles the rest.

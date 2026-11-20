@@ -31,6 +31,13 @@ class QueueStore(context: Context) {
     private val flow = MutableStateFlow(load())
     val items: StateFlow<List<QueueItem>> = flow
 
+    /** Called after every local queue mutation (add/remove/reorder/clear/
+     *  advance/play-replace). App wires this to PlayerStateSync so the
+     *  shared queue in `player:state` republishes. Not called for remote
+     *  adoptions — replaceAll is the shared state arriving, not a change
+     *  to publish. */
+    var onChanged: (() -> Unit)? = null
+
     val size: Int get() = flow.value.size
 
     fun indexOf(slug: String, guid: String): Int =
@@ -43,6 +50,7 @@ class QueueStore(context: Context) {
         val next = listOf(item) + flow.value.filter { it.key != item.key }
         flow.value = next
         persist(next)
+        onChanged?.invoke()
     }
 
     /** Append at the tail (Play last). An existing entry moves here. */
@@ -50,6 +58,7 @@ class QueueStore(context: Context) {
         val next = flow.value.filter { it.key != item.key } + item
         flow.value = next
         persist(next)
+        onChanged?.invoke()
     }
 
     /**
@@ -71,11 +80,31 @@ class QueueStore(context: Context) {
         if (next == flow.value) return
         flow.value = next
         persist(next)
+        onChanged?.invoke()
     }
 
     fun remove(slug: String, guid: String) {
         val next = flow.value.filter { !(it.slug == slug && it.guid == guid) }
         if (next.size == flow.value.size) return
+        flow.value = next
+        persist(next)
+        onChanged?.invoke()
+    }
+
+    /** Replace the whole queue from a `player:state` pull (the shared Up
+     *  Next). Bad rows dropped, duplicates collapsed keeping first order.
+     *  Does NOT fire [onChanged]: this is the shared state arriving, not a
+     *  local change to publish. */
+    fun replaceAll(items: List<QueueItem>) {
+        val next = buildList {
+            val seen = mutableSetOf<String>()
+            for (item in items) {
+                if (item.slug.isBlank() || item.guid.isBlank()) continue
+                if (!seen.add(item.key)) continue
+                add(item)
+            }
+        }
+        if (next == flow.value) return
         flow.value = next
         persist(next)
     }
@@ -88,6 +117,7 @@ class QueueStore(context: Context) {
         val next = flow.value.drop(1)
         flow.value = next
         persist(next)
+        onChanged?.invoke()
         return head
     }
 
@@ -101,11 +131,13 @@ class QueueStore(context: Context) {
         }
         flow.value = next
         persist(next)
+        onChanged?.invoke()
     }
 
     fun clear() {
         flow.value = emptyList()
         persist(flow.value)
+        onChanged?.invoke()
     }
 
     private fun load(): List<QueueItem> {

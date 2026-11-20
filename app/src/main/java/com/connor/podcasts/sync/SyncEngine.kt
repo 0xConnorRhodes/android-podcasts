@@ -24,7 +24,12 @@ import org.json.JSONObject
  *    updatedAt — the reconcile guard from the v1 podcast_player data-loss
  *    incident: recording lastSync after every successful push AND pull means
  *    this device's own pushes never read as "newer remote", so an offline
- *    session is never rewound by a stale server doc.
+ *    session is never rewound by a stale server doc — AND the remote
+ *    position is not behind the local one (further-position-wins).
+ *  - The shared `player:state` doc (queue, current pointer, speed,
+ *    exclusions, view state) publishes/consumes through
+ *    [PlayerStateSync], pulled here after the ep docs so a restore of the
+ *    remote current pointer sees reconciled positions.
  *  - While offline, pushes are skipped entirely (local state IS the truth);
  *    the next online pull finds local updatedAt newer and pushes win.
  */
@@ -37,14 +42,25 @@ class SyncEngine(
 ) {
     private val mutex = Mutex()
 
+    /** Wired by App: the shared player:state publisher/consumer. Its
+     *  onPulled runs at the END of a pull, after the ep docs reconciled, so
+     *  a restore of the remote current pointer reads fresh positions. */
+    var playerSync: PlayerStateSync? = null
+
     val isOnline: Boolean get() = online()
 
-    /** Pull subs + episode states; merge locally. Call on app open and
-     *  connectivity regain. Never throws. */
+    /** GET one ep doc from the server (the before-play reconcile). */
+    suspend fun fetchEpDoc(slug: String, guid: String): JSONObject? {
+        if (!isOnline) return null
+        return api.fetchEpDoc(slug, guid)
+    }
+
+    /** Pull subs + episode states + the shared player:state; merge locally.
+     *  Call on app open, foreground, and connectivity regain. Never throws. */
     suspend fun pull() {
         if (!isOnline) return
         mutex.withLock {
-            val (subDocs, epDocs) = api.allDocs()
+            val (subDocs, epDocs, playerDoc) = api.allDocs()
             if (subDocs.isNotEmpty()) {
                 subs.mergeRemote(subDocs.mapNotNull { runCatching { subFromJson(it) }.getOrNull() })
             }
@@ -58,7 +74,16 @@ class SyncEngine(
                     // play overwrites cleanly)
                     episodes.adopt(remote)
                     adopted++
-                } else if (remote.lastSync > local.lastSync && remote.lastSync > local.updatedAt) {
+                } else if (remote.lastSync > local.lastSync && remote.lastSync > local.updatedAt &&
+                    // Further-position-wins (the sync contract's clash rule):
+                    // a remote doc newer than local still may not rewind the
+                    // playhead below what this device reached — another
+                    // device paused earlier (or marked played later) does
+                    // not pull this device back. The local write re-pushes
+                    // with a fresh timestamp, so the server converges to
+                    // the furthest position either way.
+                    remote.positionMs >= local.positionMs
+                ) {
                     // genuinely newer remote write (another device)
                     val merged = remote.copy(
                         durationMs = if (remote.durationMs > 0) remote.durationMs else local.durationMs
@@ -70,6 +95,7 @@ class SyncEngine(
                 }
             }
             if (adopted > 0) Unit // (hook for future telemetry)
+            playerSync?.onPulled(playerDoc)
         }
     }
 

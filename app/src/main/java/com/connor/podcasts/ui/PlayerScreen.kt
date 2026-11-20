@@ -842,7 +842,22 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                 } else {
                                     items.forEach { entry ->
                                         DropdownMenuItem(
-                                            text = { Text(formatMs(entry.positionMs)) },
+                                            // A position the player reached via
+                                            // a remote adopt/jump carries its
+                                            // source (the writing device) as a
+                                            // second line; local snapshots are
+                                            // just the time.
+                                            text = {
+                                                Column {
+                                                    Text(formatMs(entry.positionMs))
+                                                    if (entry.source != null) {
+                                                        Text(
+                                                            "from ${entry.source}",
+                                                            style = MaterialTheme.typography.bodySmall
+                                                        )
+                                                    }
+                                                }
+                                            },
                                             onClick = {
                                                 seekHistory = null
                                                 app.player.jumpToHistoryEntry(entry)
