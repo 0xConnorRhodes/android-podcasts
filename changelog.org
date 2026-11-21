@@ -1,3 +1,22 @@
+* v204 — mark-played becomes a tap-to-confirm dialog
+<2026-11-21 Sat>
+
+Connor round three on the header button: the press-and-hold gesture is
+GONE — no threshold, no progress ring, no haptics (the =LocalHaptic
+Feedback= calls from v203 are removed with it). A plain tap now opens
+an M3 =AlertDialog= (the SaveClipDialog/AddFeedDialog pattern) asking
+"Do you want to mark this episode played?" with Yes / No. Yes runs the
+same =markPlayedAndAdvance= (finished flag on the ep: doc, queue-strict
+advance, empty queue pauses on the finished episode); No or a dismiss
+taps change nothing. Media3 untouched, as every round.
+
+E2E renamed =95-hold-mark-played.sh= → =95-mark-played-dialog.sh=: tap
+opens the dialog, No leaves the episode playing and unmarked, Yes marks
+and advances, empty-queue Yes pauses with the mark stuck, and the
+unfolded leg opens the dialog on the wide window. Dialog buttons are
+tapped by EXACT text — the substring matcher turns "No" into any node
+containing it.
+
 * v203 — hold-to-mark-played: 2 s threshold + haptics
 <2026-11-21 Sat>
 
