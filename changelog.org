@@ -1,3 +1,24 @@
+* v203 — hold-to-mark-played: 2 s threshold + haptics
+<2026-11-21 Sat>
+
+Two refinements to the v202 header button, same action: the full
+press-and-hold drops from 3 s to 2 s (=HOLD_MARK_PLAYED_MS), and the
+gesture now talks back — one LongPress haptic as the hold begins and
+one when the mark-and-advance actually fires (=LocalHapticFeedback,
+the same pattern PodcastScreen's bulk-mark and the queue drags use).
+Releasing early still does nothing and gives no completion buzz.
+markPlayedAndAdvance, the queue advance, and Media3 are untouched.
+
+E2E 95 gained an early-release leg (press held ~1.5 s, under the
+threshold: ring screenshot, then asserts nothing fired) next to the
+tap no-op; full holds verified folded and unfolded.
+
+Also unstuck the unit suite: PlayerStateSyncTest's "newer remote" docs
+were hardcoded to 2026-11-21T12:00:00Z — a daily time bomb. After
+12:00Z wall clock the test's own real-now local write is newer and
+adoption (correctly) refuses the "remote", so =newer remote adopts
+wholesale= failed every afternoon. The fixtures now use 2030.
+
 * v202 — hold-to-mark-played button on the player header
 <2026-11-21 Sat>
 
