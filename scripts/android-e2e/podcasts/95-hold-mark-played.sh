@@ -147,9 +147,40 @@ e2e_wait_text "Hold Next" 15
 # --- 0. queue Hold Next via its row menu (Play last) --------------------------
 # The hold must have a queue head to advance to; play Hold Target directly
 # afterwards. Queue sheet checks later assert the advance CONSUMED the entry.
-QX=$(e2e_node_center "More options" | cut -d" " -f1)   # options column X
-NY=$(e2e_node_center "Hold Next" | cut -d" " -f2)      # Hold Next row Y
-adb_e shell input tap "$QX" "$NY"
+# Rows are two-line: the row's More options sits on the META line below its
+# own title, so pick the first options button whose Y is at or below the
+# Hold Next title's Y — the Play icon shares the title line's Y band and a
+# title-line tap there starts playback instead of opening the menu.
+read -r QX QY <<< "$(e2e_dump | E2E_T="Hold Next" python3 -c '
+import os, re, sys
+xml = sys.stdin.read()
+target = os.environ["E2E_T"]
+ty = None
+opts = []
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    tm = re.search(r" text=\"([^\"]*)\"", tag)
+    dm = re.search(r"content-desc=\"([^\"]*)\"", tag)
+    bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+    if not bm:
+        continue
+    x1, y1, x2, y2 = map(int, bm.groups())
+    t = (tm.group(1) if tm else "") + (dm.group(1) if dm else "")
+    if target in t and tm and ty is None:
+        ty = y1
+    if "More options" in t:
+        opts.append(((y1 + y2) // 2, (x1 + x2) // 2))
+if ty is None:
+    sys.exit("title not found")
+below = [cy for cy, cx in opts if cy >= ty]
+if not below:
+    sys.exit("no More options below the title")
+for cy, cx in opts:
+    if cy == min(below):
+        print(cx, cy)
+        break
+')" || { echo "e2e: FAIL — could not locate Hold Next row menu" >&2; exit 1; }
+adb_e shell input tap "$QX" "$QY"
 e2e_wait_text "Play last" 10
 e2e_tap_text "Play last"
 e2e_wait_text "1 episode added to Up Next" 10
