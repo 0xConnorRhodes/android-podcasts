@@ -144,12 +144,38 @@ e2e_tap_text "Hold Show"
 e2e_wait_text "Hold Target" 30
 e2e_wait_text "Hold Next" 15
 
+# --- 0. queue Hold Next via its row menu (Play last) --------------------------
+# The hold must have a queue head to advance to; play Hold Target directly
+# afterwards. Queue sheet checks later assert the advance CONSUMED the entry.
+QX=$(e2e_node_center "More options" | cut -d" " -f1)   # options column X
+NY=$(e2e_node_center "Hold Next" | cut -d" " -f2)      # Hold Next row Y
+adb_e shell input tap "$QX" "$NY"
+e2e_wait_text "Play last" 10
+e2e_tap_text "Play last"
+e2e_wait_text "1 episode added to Up Next" 10
+
 # --- 1. play Hold Target; the Mark-played button is on the header -----------
 play_row "Hold Target"
 e2e_wait_text "Collapse" 30
 e2e_wait_text "Mark played" 15
 shot 01-player-with-button
 note "player up with the Mark-played button in the header"
+
+# baseline: the queue holds exactly Hold Next (it is what the hold advances to)
+e2e_swipe_player_up
+e2e_wait_text "NOW PLAYING" 10
+e2e_wait_text "1 episode" 10
+sheet_dismiss() {
+    HDR=$(e2e_node_center "NOW PLAYING" | cut -d" " -f2)
+    adb_e shell input swipe 200 "$HDR" 200 $((HDR + 1300)) 300
+    sleep 1
+    if e2e_text_on_screen "NOW PLAYING"; then
+        echo "e2e: FAIL — queue sheet did not dismiss" >&2
+        exit 1
+    fi
+}
+sheet_dismiss
+note "baseline: queue holds 1 episode (Hold Next)"
 
 # --- 2. SHORT tap: nothing happens -------------------------------------------
 read -r TX TY <<< "$(mark_button)"
@@ -187,9 +213,7 @@ e2e_wait_text "Nothing queued" 10
 shot 05-empty-queue-after-advance
 note "queue sheet empty after the advance (no keep-current)"
 # dismiss the sheet back to the player
-HDR=$(e2e_node_center "NOW PLAYING" | cut -d" " -f2)
-adb_e shell input swipe 200 "$HDR" 200 $((HDR + 1300)) 300
-sleep 1
+sheet_dismiss
 e2e_assert_text "Collapse"
 
 # --- 5. second hold, queue empty: end-of-queue behavior ----------------------
