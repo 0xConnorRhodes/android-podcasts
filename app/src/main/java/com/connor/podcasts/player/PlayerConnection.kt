@@ -91,14 +91,6 @@ class PlayerConnection(
      *  cannot fire it twice (a fired episode that stays loaded because
      *  the queue was empty must end naturally if Connor resumes it). */
     private var skipLastFiredKey: Pair<String, String>? = null
-    /** The episode the hold-to-mark-played button finished. Its mark is an
-     *  explicit UI act, not a STATE_ENDED write, so saveCurrent must not
-     *  let the pause-path write (isPlaying=false, finished=false) clear it
-     *  while the episode stays loaded — the empty-queue hold pauses on a
-     *  READY (not ENDED) player, where the ENDED guard is off. Cleared by
-     *  the next load, so replaying the episode later un-finishes on pause
-     *  again (the existing replay semantics). */
-    private var markPlayedKey: Pair<String, String>? = null
     private var pendingPlay: Pair<Subscription, Episode>? = null
     private var ticker: Job? = null
     private var pushJob: Job? = null
@@ -439,7 +431,6 @@ class PlayerConnection(
         }
         currentKey = sub.slug to episode.guid
         skipLastFiredKey = null
-        markPlayedKey = null
         syncedRemotePosition = null
         // From here until playback actually starts, the intended position is
         // what persists — never the controller's transient read (0 while the
@@ -524,23 +515,6 @@ class PlayerConnection(
 
     fun pause() {
         _controller.value?.pause()
-    }
-
-    /** Hold-to-mark-played (player header): mark the loaded episode played
-     *  (finished) and advance to the queue head — the same finish sequence
-     *  the natural end and skip-last take. Empty queue: pause on the
-     *  finished episode (skip-last's end-of-queue behavior). Returns true
-     *  if a queued episode started. */
-    fun markPlayedAndAdvance(): Boolean {
-        val c = _controller.value ?: return false
-        val key = currentKey ?: return false
-        markPlayedKey = key
-        saveCurrent(finished = true)
-        pushCurrent(finished = true)
-        return if (advanceToQueueHead()) true else {
-            c.pause()
-            false
-        }
     }
 
     /** Advance to the queue head (the same move the end-of-episode
@@ -658,12 +632,8 @@ class PlayerConnection(
                 // ENDED guard it clobbered the mark milliseconds after
                 // every completed episode (caught by 35-remember-last's
                 // finished leg: positionMs 3006/3000 with finished=false).
-                // Only the UI's explicit mark-unplayed may clear it. The
-                // markPlayedKey clause extends the same protection to the
-                // hold-to-mark-played button: its mark lands mid-episode,
-                // and the pause it triggers (empty queue) must not wipe it.
-                finished = finished || (base.finished &&
-                    (c.playbackState == Player.STATE_ENDED || key == markPlayedKey))
+                // Only the UI's explicit mark-unplayed may clear it.
+                finished = finished || (base.finished && c.playbackState == Player.STATE_ENDED)
             )
         }
     }

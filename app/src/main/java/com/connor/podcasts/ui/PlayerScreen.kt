@@ -58,7 +58,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
@@ -67,7 +66,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -114,8 +112,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import android.os.SystemClock
-import android.util.Log
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -140,7 +136,6 @@ import com.connor.podcasts.data.nowIso
 import com.connor.podcasts.data.parseDateMs
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 /** Speed slider range and step, matching the audiobook player's fine control. */
@@ -153,10 +148,6 @@ private const val TOOL_ANIMATION_MILLIS = 220
 /** Below this pane height the cover art hides instead of painting a sliver
  *  (or worse, overflowing the zero-height pane — see $home_repo/apps/android/learnings/). */
 private val ART_PANE_MIN = 96.dp
-
-/** Full press-and-hold the Mark-played button requires before it marks the
- *  episode played and advances (a tap or shorter press does nothing). */
-private const val HOLD_MARK_PLAYED_MS = 3_000L
 
 /**
  * AntennaPod-style now playing screen: collapse chevron up top, big rounded
@@ -821,72 +812,6 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                         IconButton(onClick = { clip.open() }) {
                             Icon(Icons.Filled.ContentCut,
                                 contentDescription = "Clip")
-                        }
-                    }
-                    // Hold-to-mark-played (v92): a FULL 3 s press-and-hold
-                    // marks the loaded episode played and advances to the
-                    // queue head (PlayerConnection.markPlayedAndAdvance,
-                    // the same finish path as natural end and skip-last).
-                    // A tap or shorter press does nothing. The ring fills
-                    // over the hold so the wait is visible; release early
-                    // resets it with no action. Plain Box + pointerInput
-                    // (no clickable) so the gesture can't lose the arena
-                    // to an inner click handling the tap we must ignore.
-                    if (now != null) {
-                        var holdProgress by remember { mutableFloatStateOf(0f) }
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .pointerInput(Unit) {
-                                    detectTapGestures(
-                                        onPress = {
-                                            Log.d("HoldMark", "press start")
-                                            holdProgress = 0f
-                                            val start = SystemClock.elapsedRealtime()
-                                            var completed = false
-                                            while (true) {
-                                                val t = ((SystemClock.elapsedRealtime() - start)
-                                                        / HOLD_MARK_PLAYED_MS.toFloat())
-                                                    .coerceIn(0f, 1f)
-                                                holdProgress = t
-                                                if (t >= 1f) {
-                                                    completed = true
-                                                    break
-                                                }
-                                                // 32 ms poll slices: the ring
-                                                // updates ~30fps and an early
-                                                // lift cancels within one slice.
-                                                // null = still held; true =
-                                                // released early; false = gesture
-                                                // canceled — any non-null ends the
-                                                // hold without firing.
-                                                val released = withTimeoutOrNull(32) {
-                                                    tryAwaitRelease()
-                                                }
-                                                Log.d("HoldMark", "iter t=$t released=$released")
-                                                if (released != null) break
-                                            }
-                                            holdProgress = 0f
-                                            if (completed) {
-                                                Log.d("HoldMark", "COMPLETED — firing")
-                                                app.player.markPlayedAndAdvance()
-                                            } else Log.d("HoldMark", "canceled early")
-                                        }
-                                    )
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (holdProgress > 0f) {
-                                CircularProgressIndicator(
-                                    progress = { holdProgress },
-                                    modifier = Modifier.size(36.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            }
-                            Icon(
-                                Icons.Filled.Check,
-                                contentDescription = "Mark played"
-                            )
                         }
                     }
                     // Previous-positions list (the audiobook player's seek
