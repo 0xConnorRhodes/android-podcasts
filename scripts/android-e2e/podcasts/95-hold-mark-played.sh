@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# podcasts: hold-to-mark-played (v92) — the player header's Mark-played
+# podcasts: hold-to-mark-played (v203) — the player header's Mark-played
 # button marks the loaded episode played and advances to the queue head,
-# but ONLY on a full 3 s press-and-hold.
+# but ONLY on a full 2 s press-and-hold (with haptics on press + fire,
+# which the emulator cannot assert).
 #
 # Verifies, on a fresh emulator:
 #   1. the button exists on the player header (desc "Mark played")
 #   2. a SHORT tap on it does nothing: same episode still playing, queue
 #      untouched, episode NOT finished in the episodes store
-#   3. a full 3 s hold: the progress ring is visible mid-hold (screenshot,
-#      read visually), the episode is marked finished in the episodes
-#      store, and playback advanced to the next queued episode
-#   4. holding again with an EMPTY queue: end-of-queue behavior — the
+#   3. a press released at ~1.5 s (< 2 s): the progress ring is visible
+#      mid-hold (screenshot, read visually) and releasing early cancels —
+#      no mark, no advance, still playing
+#   4. a full 2 s+ hold: the episode is marked finished in the episodes
+#      store and playback advanced to the next queued episode
+#   5. holding again with an EMPTY queue: end-of-queue behavior — the
 #      episode stays loaded, playback pauses, and it is still marked
 #      finished (the mark survives the pause; saveCurrent's markPlayedKey
 #      guard)
-#   5. unfolded posture (wm size override): the button renders in the
+#   6. unfolded posture (wm size override): the button renders in the
 #      header row on the wide window, screenshots + status-bar legibility
 #
 # Fixture: two 90 s tone wavs on port 8127 (8123-8126 belong to other
@@ -225,36 +228,46 @@ assert_finished "ht-1" "false" "after short tap"
 shot 02-after-short-tap
 note "short tap: no mark, no advance, still playing"
 
-# --- 3. full 3 s hold: mark played + advance to the queue head ---------------
+# --- 3. press released early (~1.5 s < 2 s): ring shows, hold CANCELS --------
 # Coords dumped in the parent so the press starts immediately and the
-# mid-hold screenshot catches the ring at ~50-80%.
+# mid-hold screenshot catches the ring at ~50-90%. The swipe releases at
+# 1.5 s, BEFORE the 2 s threshold: no mark, no advance, still playing.
 read -r MX MY <<< "$(mark_coords)"
-adb_e shell input swipe "$MX" "$MY" "$MX" "$MY" 3600 &
+adb_e shell input swipe "$MX" "$MY" "$MX" "$MY" 1500 &
 HOLD_PID=$!
-sleep 1.5                              # ~1.5-2.5 s into the hold: ring mid-fill
-shot 03-hold-progress                  # read visually: ring over the icon
+sleep 0.9                             # ~0.9-1.7 s into the hold: ring mid-fill
+shot 03-hold-progress                 # read visually: ring over the icon
 wait "$HOLD_PID"
-sleep 1                                # advance settles
-e2e_wait_text "Hold Next" 15           # queue head took over
-e2e_assert_text "Pause"                # next episode playing
+sleep 1
+e2e_assert_text "Hold Target"         # early release: still the same episode
+e2e_assert_text "Pause"               # still playing (nothing fired)
+assert_finished "ht-1" "false" "after early release"
+shot 04-after-early-release
+note "release at ~1.5s: ring drew, hold canceled with no action"
+
+# --- 4. full 2 s+ hold: mark played + advance to the queue head ---------------
+hold_mark_button 3000
+sleep 1                               # advance settles
+e2e_wait_text "Hold Next" 15          # queue head took over
+e2e_assert_text "Pause"               # next episode playing
 assert_finished "ht-1" "true" "after hold (old episode)"
 assert_finished "hn-2" "false" "after hold (new episode)"
-shot 04-advanced-to-next
+shot 05-advanced-to-next
 note "full hold: Hold Target marked played, playback advanced to Hold Next"
 
-# --- 4. queue sheet: empty (the played episode did NOT queue back) -----------
+# --- 5. queue sheet: empty (the played episode did NOT queue back) -----------
 e2e_swipe_player_up
 e2e_wait_text "NOW PLAYING" 10
 e2e_wait_text "0 episodes" 10
 e2e_wait_text "Nothing queued" 10
-shot 05-empty-queue-after-advance
+shot 06-empty-queue-after-advance
 note "queue sheet empty after the advance (no keep-current)"
 # dismiss the sheet back to the player
 sheet_dismiss
 e2e_assert_text "Collapse"
 
-# --- 5. second hold, queue empty: end-of-queue behavior ----------------------
-hold_mark_button 3600
+# --- 6. second hold, queue empty: end-of-queue behavior ----------------------
+hold_mark_button 3000
 sleep 1
 e2e_assert_text "Hold Next"            # no next: episode stays loaded
 e2e_assert_text "Play"                 # paused by the end-of-queue path
@@ -263,10 +276,10 @@ if e2e_text_on_screen "Pause"; then
     exit 1
 fi
 assert_finished "hn-2" "true" "end of queue"
-shot 06-end-of-queue-paused
+shot 07-end-of-queue-paused
 note "empty-queue hold: paused on the finished episode, mark stuck"
 
-# --- 6. unfolded posture: the player (and its header button) on the wide window
+# --- 7. unfolded posture: the player (and its header button) on the wide window
 # The player is OPEN when the size override lands, so the recreated activity
 # restores it — no re-navigation needed. Assert the header and its button,
 # and screenshot for the visual pass.
@@ -275,9 +288,9 @@ adb_e shell wm density 480
 sleep 3
 e2e_wait_text "Collapse" 15         # player restored on the recreated activity
 e2e_wait_text "Mark played" 15
-shot 07-unfolded-player
+shot 08-unfolded-player
 adb_e shell wm size reset
 adb_e shell wm density reset
 note "unfolded posture renders the button in the header"
 
-echo "e2e: PASS — 3 s hold marks the episode played and advances to the queue head, a short tap does nothing, empty-queue hold pauses on the finished episode, both postures screenshotted" >&2
+echo "e2e: PASS — 2 s hold marks the episode played and advances to the queue head, a short tap and a ~1.5 s release do nothing, empty-queue hold pauses on the finished episode, both postures screenshotted" >&2

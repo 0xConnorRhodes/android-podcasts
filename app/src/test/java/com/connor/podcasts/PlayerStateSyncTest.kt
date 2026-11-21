@@ -237,7 +237,7 @@ class PlayerStateSyncTest {
 
         queue.addLast(QueueItem("old", "g"))
         settings.setPlaybackSpeed(1f)
-        backend.playerDoc = doc(updatedAt = "2026-11-21T12:00:00Z")
+        backend.playerDoc = doc(updatedAt = "2030-01-01T12:00:00Z")
 
         sync.onPulled(backend.playerDoc)
 
@@ -248,7 +248,7 @@ class PlayerStateSyncTest {
         assertEquals(setOf("a", "b"), settings.newExcluded.value)
         assertEquals("all", settings.episodeFilter("pod"))
         assertEquals("oldest", settings.episodeSort("pod"))
-        assertEquals("2026-11-21T12:00:00Z", playerSync.lastSync())
+        assertEquals("2030-01-01T12:00:00Z", playerSync.lastSync())
     }
 
     @Test
@@ -285,7 +285,7 @@ class PlayerStateSyncTest {
         val sync = newSync()
         sync.onPulled(null)
         backend.pushedPlayer.clear()
-        backend.playerDoc = doc(updatedAt = "2026-11-21T12:00:00Z")
+        backend.playerDoc = doc(updatedAt = "2030-01-01T12:00:00Z")
         sync.onPulled(backend.playerDoc)
         // adoption writes through the same setters; no echo push scheduled
         assertEquals(0, backend.pushedPlayer.size)

@@ -114,6 +114,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import android.os.SystemClock
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
@@ -155,7 +157,7 @@ private val ART_PANE_MIN = 96.dp
 
 /** Full press-and-hold the Mark-played button requires before it marks the
  *  episode played and advances (a tap or shorter press does nothing). */
-private const val HOLD_MARK_PLAYED_MS = 3_000L
+private const val HOLD_MARK_PLAYED_MS = 2_000L
 
 /**
  * AntennaPod-style now playing screen: collapse chevron up top, big rounded
@@ -833,12 +835,21 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     // to an inner click handling the tap we must ignore.
                     if (now != null) {
                         var holdProgress by remember { mutableFloatStateOf(0f) }
+                        val haptics = LocalHapticFeedback.current
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
                                 .pointerInput(Unit) {
                                     detectTapGestures(
                                         onPress = {
+                                            // One buzz as the hold begins, one
+                                            // when it completes and the mark
+                                            // fires — the same LongPress haptic
+                                            // the row menus and queue drags use
+                                            // (PodcastScreen, QueuePage). An
+                                            // early release gives neither the
+                                            // completion buzz nor the action.
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                             holdProgress = 0f
                                             val start = SystemClock.elapsedRealtime()
                                             var completed = false
@@ -865,6 +876,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                             }
                                             holdProgress = 0f
                                             if (completed) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 app.player.markPlayedAndAdvance()
                                             }
                                         }
