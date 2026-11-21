@@ -115,6 +115,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -839,6 +840,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                 .pointerInput(Unit) {
                                     detectTapGestures(
                                         onPress = {
+                                            Log.d("HoldMark", "press start")
                                             holdProgress = 0f
                                             val start = SystemClock.elapsedRealtime()
                                             var completed = false
@@ -861,12 +863,14 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                                 val released = withTimeoutOrNull(32) {
                                                     tryAwaitRelease()
                                                 }
+                                                Log.d("HoldMark", "iter t=$t released=$released")
                                                 if (released != null) break
                                             }
                                             holdProgress = 0f
                                             if (completed) {
+                                                Log.d("HoldMark", "COMPLETED — firing")
                                                 app.player.markPlayedAndAdvance()
-                                            }
+                                            } else Log.d("HoldMark", "canceled early")
                                         }
                                     )
                                 },
