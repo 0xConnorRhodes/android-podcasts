@@ -65,9 +65,9 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -114,9 +114,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import android.os.SystemClock
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -141,7 +138,6 @@ import com.connor.podcasts.data.nowIso
 import com.connor.podcasts.data.parseDateMs
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 /** Speed slider range and step, matching the audiobook player's fine control. */
@@ -154,10 +150,6 @@ private const val TOOL_ANIMATION_MILLIS = 220
 /** Below this pane height the cover art hides instead of painting a sliver
  *  (or worse, overflowing the zero-height pane — see $home_repo/apps/android/learnings/). */
 private val ART_PANE_MIN = 96.dp
-
-/** Full press-and-hold the Mark-played button requires before it marks the
- *  episode played and advances (a tap or shorter press does nothing). */
-private const val HOLD_MARK_PLAYED_MS = 2_000L
 
 /**
  * AntennaPod-style now playing screen: collapse chevron up top, big rounded
@@ -212,6 +204,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
     val clipState by clip.clipState.collectAsState()
     val clipSnackbar = remember { SnackbarHostState() }
     var showSaveClip by rememberSaveable { mutableStateOf(false) }
+    var showMarkPlayedDialog by rememberSaveable { mutableStateOf(false) }
     val clipFolderUri by app.settings.clipFolderUri.collectAsState()
     LaunchedEffect(clip) {
         clip.viewEffects.collect { effect ->
@@ -824,73 +817,14 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                 contentDescription = "Clip")
                         }
                     }
-                    // Hold-to-mark-played (v92): a FULL 3 s press-and-hold
-                    // marks the loaded episode played and advances to the
-                    // queue head (PlayerConnection.markPlayedAndAdvance,
-                    // the same finish path as natural end and skip-last).
-                    // A tap or shorter press does nothing. The ring fills
-                    // over the hold so the wait is visible; release early
-                    // resets it with no action. Plain Box + pointerInput
-                    // (no clickable) so the gesture can't lose the arena
-                    // to an inner click handling the tap we must ignore.
+                    // Mark-played (v204): a tap opens a confirm dialog —
+                    // Yes marks the loaded episode played and advances to
+                    // the queue head (PlayerConnection.markPlayedAndAdvance,
+                    // the same finish path as natural end and skip-last);
+                    // No dismisses with no change. The v202/v203 hold-and-
+                    // ring gesture is gone.
                     if (now != null) {
-                        var holdProgress by remember { mutableFloatStateOf(0f) }
-                        val haptics = LocalHapticFeedback.current
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .pointerInput(Unit) {
-                                    detectTapGestures(
-                                        onPress = {
-                                            // One buzz as the hold begins, one
-                                            // when it completes and the mark
-                                            // fires — the same LongPress haptic
-                                            // the row menus and queue drags use
-                                            // (PodcastScreen, QueuePage). An
-                                            // early release gives neither the
-                                            // completion buzz nor the action.
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            holdProgress = 0f
-                                            val start = SystemClock.elapsedRealtime()
-                                            var completed = false
-                                            while (true) {
-                                                val t = ((SystemClock.elapsedRealtime() - start)
-                                                        / HOLD_MARK_PLAYED_MS.toFloat())
-                                                    .coerceIn(0f, 1f)
-                                                holdProgress = t
-                                                if (t >= 1f) {
-                                                    completed = true
-                                                    break
-                                                }
-                                                // 32 ms poll slices: the ring
-                                                // updates ~30fps and an early
-                                                // lift cancels within one slice.
-                                                // null = still held; true =
-                                                // released early; false = gesture
-                                                // canceled — any non-null ends the
-                                                // hold without firing.
-                                                val released = withTimeoutOrNull(32) {
-                                                    tryAwaitRelease()
-                                                }
-                                                if (released != null) break
-                                            }
-                                            holdProgress = 0f
-                                            if (completed) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                app.player.markPlayedAndAdvance()
-                                            }
-                                        }
-                                    )
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (holdProgress > 0f) {
-                                CircularProgressIndicator(
-                                    progress = { holdProgress },
-                                    modifier = Modifier.size(36.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            }
+                        IconButton(onClick = { showMarkPlayedDialog = true }) {
                             Icon(
                                 Icons.Filled.Check,
                                 contentDescription = "Mark played"
@@ -1045,6 +979,29 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             onJump = {
                 app.player.seekTo(it)
                 showChapters = false
+            }
+        )
+    }
+
+    // Mark-played confirm (v204): tap on the header check opens this; Yes
+    // marks the loaded episode played and advances to the queue head (the
+    // same finish path as natural end and skip-last), No/dismiss changes
+    // nothing. App-standard M3 AlertDialog (SaveClipDialog/AddFeedDialog
+    // pattern).
+    if (showMarkPlayedDialog && now != null) {
+        AlertDialog(
+            onDismissRequest = { showMarkPlayedDialog = false },
+            title = { Text("Mark played") },
+            text = { Text("Do you want to mark this episode played?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showMarkPlayedDialog = false
+                    app.player.markPlayedAndAdvance()
+                }) { Text("Yes") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMarkPlayedDialog = false }) {
+                    Text("No") }
             }
         )
     }
