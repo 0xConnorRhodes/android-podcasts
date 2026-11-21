@@ -83,14 +83,17 @@ play_row() { # TITLE
     adb_e shell input tap "$x" "$y"
 }
 
-mark_button() { # prints "X Y" of the Mark-played button
+mark_coords() { # prints "X Y" of the Mark-played button (uiautomator dump)
     e2e_node_center "Mark played"
 }
 
 # Hold the button for the given duration via a stationary input swipe
-# (down … up after DURATION ms). Run in background to screenshot mid-hold.
+# (down … up after DURATION ms). Run in background to screenshot mid-hold —
+# but dump the coords in the PARENT first: the uiautomator dump takes 1-3 s,
+# and doing it inside the background job delays the press past the
+# screenshot window (the 03 shot then shows no ring at all).
 hold_mark_button() { # DURATION_MS
-    read -r MX MY <<< "$(mark_button)"
+    read -r MX MY <<< "$(mark_coords)"
     adb_e shell input swipe "$MX" "$MY" "$MX" "$MY" "$1"
 }
 
@@ -209,7 +212,7 @@ sheet_dismiss
 note "baseline: queue holds 1 episode (Hold Next)"
 
 # --- 2. SHORT tap: nothing happens -------------------------------------------
-read -r TX TY <<< "$(mark_button)"
+read -r TX TY <<< "$(mark_coords)"
 adb_e shell input tap "$TX" "$TY"
 sleep 2
 e2e_assert_text "Hold Target"          # still the loaded episode
@@ -223,9 +226,12 @@ shot 02-after-short-tap
 note "short tap: no mark, no advance, still playing"
 
 # --- 3. full 3 s hold: mark played + advance to the queue head ---------------
-hold_mark_button 3600 &
+# Coords dumped in the parent so the press starts immediately and the
+# mid-hold screenshot catches the ring at ~50-80%.
+read -r MX MY <<< "$(mark_coords)"
+adb_e shell input swipe "$MX" "$MY" "$MX" "$MY" 3600 &
 HOLD_PID=$!
-sleep 1.5                              # ~1.5 s into the hold: ring mid-fill
+sleep 1.5                              # ~1.5-2.5 s into the hold: ring mid-fill
 shot 03-hold-progress                  # read visually: ring over the icon
 wait "$HOLD_PID"
 sleep 1                                # advance settles
