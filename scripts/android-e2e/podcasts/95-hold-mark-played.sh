@@ -260,33 +260,14 @@ assert_finished "hn-2" "true" "end of queue"
 shot 06-end-of-queue-paused
 note "empty-queue hold: paused on the finished episode, mark stuck"
 
-# --- 6. unfolded posture: the button renders on the wide window --------------
+# --- 6. unfolded posture: the player (and its header button) on the wide window
+# The player is OPEN when the size override lands, so the recreated activity
+# restores it — no re-navigation needed. Assert the header and its button,
+# and screenshot for the visual pass.
 adb_e shell wm size 2076x2152
 adb_e shell wm density 480
 sleep 3
-e2e_wait_text "Hold Target" 15         # activity recreated, list is back
-# Re-open the player from the docked mini bar: bottom-most match of the
-# episode title (the bar sits below any list row with the same text).
-BAR=$(e2e_dump | E2E_T="Hold Next" python3 -c '
-import os, re, sys
-target = os.environ["E2E_T"].lower()
-best = None
-for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
-    tag = node.group(0)
-    tm = re.search(r" text=\"([^\"]*)\"", tag)
-    bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
-    if not bm or not tm or target not in tm.group(1).lower():
-        continue
-    y = int(bm.group(2))
-    if best is None or y > best[0]:
-        best = (y, (int(bm.group(1)) + int(bm.group(3))) // 2,
-                   (int(bm.group(2)) + int(bm.group(4))) // 2)
-if best is None:
-    sys.exit("mini bar title not found")
-print(best[1], best[2])
-') || { echo "e2e: FAIL — mini bar not docked after recreate" >&2; exit 1; }
-adb_e shell input tap $BAR
-e2e_wait_text "Collapse" 15
+e2e_wait_text "Collapse" 15         # player restored on the recreated activity
 e2e_wait_text "Mark played" 15
 shot 07-unfolded-player
 adb_e shell wm size reset
