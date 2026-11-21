@@ -1,5 +1,36 @@
-* v91 — player state syncs with the new web player (pods.example.com)
+* v92 — hold-to-mark-played button on the player header
 <2026-11-21 Sat>
+
+New header button (top right, between the clip scissors and the
+previous-positions clock, which stay where they were): a FULL 3-second
+press-and-hold marks the loaded episode played and advances to the
+queue head; a tap or a shorter press does nothing. A ring fills around
+the check icon while the hold is in progress, and releasing early
+cancels with no action.
+
+The action reuses the existing finish path (=PlayerConnection
+.markPlayedAndAdvance=, the same =saveCurrent(finished = true) = →
+=pushCurrent= → =advanceToQueueHead= sequence the natural end and
+skip-last take), so the finished flag lands on the =ep:= doc, syncs to
+CouchDB, and the queue advance is the queue-strict one. Empty queue:
+pause on the finished episode — skip-last's end-of-queue behavior. One
+new piece of state was needed: the mark is an explicit UI act that
+lands mid-episode, so the pause-path write (isPlaying=false →
+=saveCurrent(finished = false) =) would wipe it — the ENDED guard from
+the finished-clobber fix only covers natural ends. =markPlayedKey=
+now extends that protection to the held mark (cleared on the next
+load, so replaying the episode later still un-finishes on pause, and
+the sheet's explicit mark-unplayed still clears it).
+
+Media3 playback and focus handling untouched (v89 constraint): this is
+a UI gesture wired to existing playback operations.
+
+E2E: =95-hold-mark-played.sh= — tap no-op (episode state stays
+finished=false), full hold marks finished=true and advances to the
+queued next episode, queue sheet empty after the advance, empty-queue
+hold pauses on the finished episode with the mark stuck, unfolded
+posture screenshotted; status-bar legibility on every shot. Folded and
+unfolded fold postures re-read via 30/55.
 
 A web player is being built against the same CouchDB database
 (=podcasts-sync=); this version makes the Android app publish and
