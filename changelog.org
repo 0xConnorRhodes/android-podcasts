@@ -1,4 +1,4 @@
-* v202 — hold-to-mark-played button on the player header v92 — hold-to-mark-played button on the player header
+* v202 — hold-to-mark-played button on the player header
 <2026-11-21 Sat>
 
 New header button (top right, between the clip scissors and the
