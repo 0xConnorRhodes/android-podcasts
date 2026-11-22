@@ -45,7 +45,9 @@ play_row() { # TITLE
 }
 
 label_count() {
-    e2e_dump | grep -o 'text="NOW PLAYING"' | wc -l
+    # grep exits 1 on zero matches; with pipefail that would kill the
+    # scenario at the baseline (zero-label) check, so swallow it.
+    { e2e_dump | grep -o 'text="NOW PLAYING"' || true; } | wc -l
 }
 
 assert_label_count() { # WANT LABEL
