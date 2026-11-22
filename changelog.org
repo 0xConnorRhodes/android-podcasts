@@ -1,3 +1,25 @@
+* v205 — now-playing highlight in the episode list
+<2026-11-22 Sun>
+
+The podcast page's episode list now marks the loaded episode (the one
+in the mini player, playing or paused): its title turns the accent
+blue and a small =NOW PLAYING= label in the same blue sits above its
+date line. This is mockup option B, the treatment Connor approved from
+the mockup Space on 2026-11-22. No background fill, no border, no other
+row changes, and the highlight follows =PlayerConnection.nowPlaying=
+(the same StateFlow the mini player reads), so it moves live when
+playback moves to another episode and is absent when nothing is
+loaded. The slug+guid match is =isNowPlayingEpisode=, unit-tested in
+=NowPlayingEpisodeTest= (paused current counts, same guid in another
+podcast does not).
+
+New e2e =96-now-playing-highlight=: no label at baseline, label on the
+playing row (asserted between that row's title and the next row's, so
+the queue sheet's own NOW PLAYING header cannot fake it), kept after
+pausing from the mini player, moved after playing a different episode,
+and screenshotted folded and unfolded (wm override cycled twice) with
+status-bar legibility checks.
+
 * v204 — mark-played becomes a tap-to-confirm dialog
 <2026-11-21 Sat>
 

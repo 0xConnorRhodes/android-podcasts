@@ -89,7 +89,15 @@ import com.connor.podcasts.data.effectiveGainDb
 import com.connor.podcasts.data.matchesContentFilter
 import com.connor.podcasts.data.nowIso
 import com.connor.podcasts.data.parseDateMs
+import com.connor.podcasts.player.NowPlaying
 import kotlinx.coroutines.launch
+
+/** True when [nowPlaying] is the episode ([slug], [guid]): the loaded
+ *  episode, playing or paused, that the mini player shows. The podcast
+ *  episode list highlights exactly this row (accent title + NOW PLAYING
+ *  label, mockup option B Connor approved 2026-11-22). */
+internal fun isNowPlayingEpisode(nowPlaying: NowPlaying?, slug: String, guid: String): Boolean =
+    nowPlaying != null && nowPlaying.slug == slug && nowPlaying.guid == guid
 
 /** Episode list view filter (filter icon in the podcast top bar). */
 private enum class EpisodeFilter(val mode: String, val label: String) {
@@ -118,6 +126,7 @@ fun PodcastScreen(
     val subs by app.subs.subs.collectAsState()
     val sub = subs.firstOrNull { it.slug == slug && !it.deleted }
     val states by app.episodes.states.collectAsState()
+    val nowPlaying by app.player.nowPlaying.collectAsState()
     val downloads by app.downloads.records.collectAsState()
     val defaultGain by app.settings.defaultGainDb.collectAsState()
     var snapshot by remember(slug) { mutableStateOf(app.feeds.get(slug)) }
@@ -520,6 +529,7 @@ fun PodcastScreen(
                             EpisodeRow(
                                 sub = sub,
                                 episode = ep,
+                                isCurrent = isNowPlayingEpisode(nowPlaying, slug, ep.guid),
                                 state = states["$slug\t${ep.guid}"],
                                 record = downloads["$slug\t${ep.guid}"],
                                 selecting = selection.isNotEmpty(),
@@ -670,6 +680,7 @@ fun GainPanel(
 private fun EpisodeRow(
     sub: Subscription?,
     episode: Episode,
+    isCurrent: Boolean = false,
     state: com.connor.podcasts.data.EpisodeState?,
     record: com.connor.podcasts.data.DownloadRecord?,
     selecting: Boolean,
@@ -736,6 +747,8 @@ private fun EpisodeRow(
             Text(
                 episode.title,
                 style = MaterialTheme.typography.bodyLarge,
+                color = if (isCurrent) MaterialTheme.colorScheme.primary
+                    else Color.Unspecified,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -747,6 +760,19 @@ private fun EpisodeRow(
                     Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
                 }
             }
+        }
+        // Option B highlight for the loaded episode: accent title (above)
+        // plus this compact label over the date line. No fill or border,
+        // and no other row carries it, so the label's presence in a
+        // uiautomator dump means exactly "this row is current".
+        if (isCurrent) {
+            Text(
+                "NOW PLAYING",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 24.dp, top = 2.dp)
+            )
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
