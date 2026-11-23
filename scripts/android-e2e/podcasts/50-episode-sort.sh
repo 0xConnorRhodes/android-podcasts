@@ -122,7 +122,9 @@ sys.exit(1)
 }
 
 add_feed() { # FILE PODCAST_TITLE — add via the FAB, then back to home
-    e2e_tap_text "Add feed"
+    e2e_tap_text "More options"
+    e2e_wait_text "Add podcast" 10
+    e2e_tap_text "Add podcast"
     e2e_wait_text "Paste an RSS feed URL" 15
     adb_e shell "input text 'http://127.0.0.1:8123/$1'"
     e2e_tap_text "Subscribe"
@@ -147,7 +149,7 @@ e2e_screenshot 01-alpha-default-feed-order
 note "default order matches the feed document order"
 
 # --- the menu contains the new sort options ----------------------------------
-e2e_tap_text "Filter episodes"
+e2e_tap_text "Podcast options"
 e2e_wait_text "Sort order" 10
 e2e_wait_text "Newest first" 10
 e2e_wait_text "Oldest first" 5
@@ -172,7 +174,7 @@ e2e_wait_text "Beta April" 30
 wait_order "Beta April" "Beta May" 15
 e2e_screenshot 04-beta-still-feed-order
 note "podcast B kept feed order after A was switched"
-e2e_tap_text "Filter episodes"
+e2e_tap_text "Podcast options"
 e2e_wait_text "Newest first" 10
 e2e_screenshot 05-beta-menu-no-sort-chosen
 # Popup content eats taps (even on non-clickable header text), so there is
@@ -201,7 +203,7 @@ e2e_screenshot 07-alpha-after-relaunch
 note "sort choice survived a relaunch"
 
 # --- the other direction -------------------------------------------------------
-e2e_tap_text "Filter episodes"
+e2e_tap_text "Podcast options"
 e2e_wait_text "Oldest first" 10
 e2e_tap_text "Oldest first"
 wait_order "Alpha January" "Alpha February" 10

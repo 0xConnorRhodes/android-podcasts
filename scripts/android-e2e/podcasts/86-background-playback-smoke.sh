@@ -90,7 +90,9 @@ for attempt in 1 2 3; do
             sleep 1
         fi
     fi
-    e2e_tap_text "Add feed"
+    e2e_tap_text "More options"
+    e2e_wait_text "Add podcast" 10
+    e2e_tap_text "Add podcast"
     e2e_wait_text "Paste an RSS feed URL" 15 || continue
     adb_e shell "input text 'http://127.0.0.1:$PORT/'"
     sleep 1

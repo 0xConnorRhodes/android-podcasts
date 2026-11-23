@@ -6,6 +6,7 @@ import com.connor.podcasts.data.EpisodeStore
 import com.connor.podcasts.data.FeedCache
 import com.connor.podcasts.data.SubsStore
 import com.connor.podcasts.data.Subscription
+import com.connor.podcasts.data.archiveHiddenGuids
 import com.connor.podcasts.data.slugFromFeedUrl
 import com.connor.podcasts.data.matchesContentFilter
 import com.connor.podcasts.data.nowIso
@@ -167,10 +168,22 @@ class App : Application() {
         }
     }
 
-    /** Add a subscription: local write + best-effort push. */
+    /** Add a subscription: local write + best-effort push. Re-adding a
+     *  feed that belongs to an archived podcast unarchives that podcast
+     *  in place instead of creating a duplicate subscription — episodes,
+     *  played state, downloads and settings stay exactly as they were. */
     fun addSubscription(feedUrl: String, title: String, source: String): Subscription {
+        val slug = slugFromFeedUrl(feedUrl)
+        val existing = subs.subs.value.firstOrNull { it.slug == slug && !it.deleted }
+        if (existing != null && existing.archived) {
+            val next = existing.copy(archived = false, updatedAt = nowIso())
+            subs.upsert(next)
+            applicationScope.launch { sync.pushSub(next) }
+            applicationScope.launch { refreshSubscription(next) }
+            return next
+        }
         val sub = Subscription(
-            slug = slugFromFeedUrl(feedUrl),
+            slug = slug,
             title = title.ifBlank { feedUrl },
             feedUrl = feedUrl,
             source = source,
@@ -199,11 +212,46 @@ class App : Application() {
         sub?.let { applicationScope.launch { sync.pushSub(it.copy(deleted = true, updatedAt = nowIso())) } }
     }
 
+    /** Archive a podcast: parks it out of the automatic updates, the
+     *  subscriptions list and the New inbox. Nothing else changes —
+     *  episodes, played state, positions, downloads and queue entries
+     *  stay untouched, and playback is not interrupted. */
+    fun archiveSubscription(sub: Subscription) {
+        val next = sub.copy(archived = true, archivedAt = nowIso(), updatedAt = nowIso())
+        subs.upsert(next)
+        applicationScope.launch { sync.pushSub(next) }
+    }
+
+    /** Unarchive: back in the subscriptions list exactly as it was. Does
+     *  NOT refresh — that happens on the next pull-to-refresh or normal
+     *  update cycle, whose fetch closes the archive window (see
+     *  refreshSubscription) so episodes published while parked stay out
+     *  of New. */
+    fun unarchiveSubscription(sub: Subscription) {
+        val next = sub.copy(archived = false, updatedAt = nowIso())
+        subs.upsert(next)
+        applicationScope.launch { sync.pushSub(next) }
+    }
+
     /** Fetch a feed, cache it, auto-download when enabled. Returns the
-     *  snapshot or null on failure. */
+     *  snapshot or null on failure. When an archive window is open on
+     *  this podcast (archived now, or unarchived with its first refresh
+     *  still pending), episodes published during the window are recorded
+     *  into newHiddenGuids so they never surface in New — archiving
+     *  parks a podcast, it does not backfill its inbox. */
     suspend fun refreshSubscription(sub: Subscription) = kotlinx.coroutines.withContext(Dispatchers.IO) {
         val snapshot = fetcher.fetch(sub.feedUrl) ?: return@withContext null
         feeds.put(sub.slug, snapshot)
+        if (sub.archivedAt != null) {
+            val hidden = archiveHiddenGuids(sub, snapshot)
+            val closed = if (sub.archived) sub else sub.copy(archivedAt = null)
+            val next = if (hidden.isEmpty()) closed
+            else closed.copy(newHiddenGuids = sub.newHiddenGuids + hidden, updatedAt = nowIso())
+            if (next != sub) {
+                subs.upsert(next)
+                applicationScope.launch { sync.pushSub(next) }
+            }
+        }
         if (sub.autoDownload && (network.unmetered() || !settings.refreshUnmeteredOnly.value)) {
             for (ep in snapshot.episodes) {
                 if (!ep.matchesContentFilter(sub)) continue
@@ -221,10 +269,11 @@ class App : Application() {
         snapshot
     }
 
-    /** Refresh every live subscription (manual pull-to-refresh). */
+    /** Refresh every live subscription (manual pull-to-refresh). Archived
+     *  podcasts are skipped: they only refresh from their own page. */
     suspend fun refreshAll(): Int {
         var ok = 0
-        for (sub in subs.live()) {
+        for (sub in subs.live().filter { !it.archived }) {
             if (refreshSubscription(sub) != null) ok++
         }
         return ok

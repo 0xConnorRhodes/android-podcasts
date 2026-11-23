@@ -59,6 +59,7 @@ import com.connor.podcasts.data.FeedSnapshot
 import com.connor.podcasts.data.QueueItem
 import com.connor.podcasts.data.Subscription
 import com.connor.podcasts.data.applyNewExclusion
+import com.connor.podcasts.data.isNewHiddenFor
 import com.connor.podcasts.data.matchesContentFilter
 import com.connor.podcasts.data.parseDateMs
 import com.connor.podcasts.telemetry.Telemetry
@@ -154,6 +155,10 @@ fun NewScreen(
                     val snapshot = app.feeds.get(sub.slug) ?: continue
                     for (ep in snapshot.episodes) {
                         if (!ep.matchesContentFilter(sub)) continue
+                        // Episodes published while the podcast was archived
+                        // never enter the inbox (they stay on the podcast
+                        // page) — the archive window recorded them.
+                        if (isNewHiddenFor(sub, ep.guid)) continue
                         val state = states["${sub.slug}\t${ep.guid}"]
                         if (state?.finished == true) continue
                         val ts = dateCache.ts(ep.pubDate)

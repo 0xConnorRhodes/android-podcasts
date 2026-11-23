@@ -123,7 +123,9 @@ if e2e_text_on_screen "System UI isn't responding" 2>/dev/null; then
     sleep 2
 fi
 e2e_wait_text "No subscriptions yet" 30
-e2e_tap_text "Add feed"
+e2e_tap_text "More options"
+e2e_wait_text "Add podcast" 10
+e2e_tap_text "Add podcast"
 e2e_wait_text "Paste an RSS feed URL" 15
 # 'input text' races the field's focus on a cold emulator: verify the typed
 # URL actually landed, clear and retype if not.

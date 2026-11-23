@@ -107,4 +107,58 @@ class ModelsTest {
         val subs = listOf(sub("a"), sub("b", deleted = true))
         assertEquals(listOf("a"), applyNewExclusion(subs, emptySet()).map { it.slug })
     }
+
+    private fun archived(slug: String, archivedAt: String? = null, hidden: Set<String> = emptySet()) =
+        Subscription(
+            slug = slug, title = slug, feedUrl = "https://example.com/$slug.xml",
+            addedAt = "", updatedAt = "", archived = true, archivedAt = archivedAt,
+            newHiddenGuids = hidden
+        )
+
+    @Test
+    fun `new-exclusion drops archived podcasts too`() {
+        val subs = listOf(sub("a"), archived("b"), sub("c", deleted = true))
+        assertEquals(listOf("a"), applyNewExclusion(subs, emptySet()).map { it.slug })
+    }
+
+    private fun ep(guid: String, pubDate: String?) = Episode(
+        guid = guid, title = guid, pubDate = pubDate,
+        enclosureUrl = "https://example.com/$guid.mp3"
+    )
+
+    @Test
+    fun `archive-hidden guids cover episodes published during the window`() {
+        // Window opened Nov 10; feed knows episodes from Nov 5, Nov 12 and
+        // one published after the window with a guid already recorded.
+        val sub = archived(
+            "a", archivedAt = "2026-11-10T00:00:00Z",
+            hidden = setOf("already-recorded")
+        )
+        val snapshot = FeedSnapshot(
+            title = "a",
+            episodes = listOf(
+                ep("before", "2026-11-05T00:00:00Z"),
+                ep("during", "2026-11-12T00:00:00Z"),
+                ep("already-recorded", "2026-11-13T00:00:00Z"),
+                ep("dateless", null)
+            )
+        )
+        assertEquals(listOf("during"), archiveHiddenGuids(sub, snapshot))
+    }
+
+    @Test
+    fun `archive-hidden guids need an open window`() {
+        val sub = sub("a") // never archived: no archivedAt
+        val snapshot = FeedSnapshot(title = "a", episodes = listOf(ep("x", "2026-11-12T00:00:00Z")))
+        assertEquals(emptyList<String>(), archiveHiddenGuids(sub, snapshot))
+    }
+
+    @Test
+    fun `is-new-hidden matches recorded guids only`() {
+        val sub = archived("a", hidden = setOf("g1"))
+        assertEquals(true, isNewHiddenFor(sub, "g1"))
+        assertEquals(false, isNewHiddenFor(sub, "g2"))
+        assertEquals(false, isNewHiddenFor(sub("a"), "g1"))
+        assertEquals(false, isNewHiddenFor(null, "g1"))
+    }
 }

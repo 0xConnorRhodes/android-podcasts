@@ -29,6 +29,7 @@ import androidx.core.content.ContextCompat
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.connor.podcasts.ui.ArchiveScreen
 import com.connor.podcasts.ui.HomeScreen
 import com.connor.podcasts.ui.NewScreen
 import com.connor.podcasts.ui.PlayerOpenDrag
@@ -111,7 +112,8 @@ private fun AppNav() {
                         playerOpenPage = 0; playerOpen = true
                     },
                     onOpenQueue = { playerOpenPage = 1; playerOpen = true },
-                    onOpenNew = { nav.navigate("new") }
+                    onOpenNew = { nav.navigate("new") },
+                    onOpenArchive = { nav.navigate("archive") }
                 )
             }
             composable("new") {
@@ -130,6 +132,17 @@ private fun AppNav() {
                 PodcastScreen(
                     slug = slug,
                     onBack = { nav.popBackStack() },
+                    onOpenPlayer = {
+                        playerOpenFromDrag = PlayerOpenDrag.fraction.value != null
+                        playerOpenPage = 0; playerOpen = true
+                    },
+                    onOpenQueue = { playerOpenPage = 1; playerOpen = true }
+                )
+            }
+            composable("archive") {
+                ArchiveScreen(
+                    onBack = { nav.popBackStack() },
+                    onOpenPodcast = { slug -> nav.navigate("pod/$slug") },
                     onOpenPlayer = {
                         playerOpenFromDrag = PlayerOpenDrag.fraction.value != null
                         playerOpenPage = 0; playerOpen = true
