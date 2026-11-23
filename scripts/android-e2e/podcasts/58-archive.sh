@@ -321,13 +321,15 @@ e2e_tap_text "Archive"
 e2e_wait_text "Archive Alpha Show?" 15
 e2e_tap_text "Archive"
 e2e_wait_text "More options" 15
-e2e_wait_gone "Alpha Show" 10
-e2e_assert_no_text "Alpha Show"
+# Alpha's ROW is gone; the literal text may legitimately remain on the
+# mini player bar (archiving never touches playback — alpha-1 is loaded).
+e2e_wait_gone "3 episodes · 3 unplayed" 10
+e2e_assert_no_text "3 episodes · 3 unplayed"
 adb_e shell am force-stop "$PKG"
 sleep 2
 e2e_launch "$PKG/.MainActivity"
 e2e_wait_text "More options" 30
-e2e_assert_no_text "Alpha Show"        # still parked after relaunch
+e2e_assert_no_text "3 episodes · 3 unplayed"   # still parked after relaunch
 e2e_tap_text "More options"
 e2e_wait_text "Archived podcasts" 10
 e2e_tap_text "Archived podcasts"
