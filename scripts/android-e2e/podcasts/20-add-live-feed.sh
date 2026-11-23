@@ -33,7 +33,7 @@ RC=0
 if e2e_wait_text "Jupiter Extras" 45; then
     note "feed added: podcast screen shows Jupiter Extras"
     e2e_screenshot 01-added
-    e2e_assert_text "episodes"
+    e2e_assert_text "Play"
 else
     RC=1
     note "ADD FAILED — dialog error text:"
