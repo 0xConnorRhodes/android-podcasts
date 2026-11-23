@@ -232,6 +232,12 @@ e2e_assert_text "Archived"
 # The feed gains a third episode while parked; the manual refresh on this
 # page fetches it, the podcast stays archived, and the episode must not
 # surface in New.
+# The feed gains a third episode while parked. Its pubDate is generated
+# NOW — strictly after the archive moment from leg 1, so it is genuinely
+# "published while archived" for the archive window (pubDate vs
+# archivedAt): the manual refresh on this page fetches it, the podcast
+# stays archived, and the episode must not surface in New.
+PUBDATE3=$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S GMT')
 cat > "$FIXTURE_DIR/alpha.xml" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
@@ -241,7 +247,7 @@ $(alpha_items)
   <item>
     <title>Alpha Episode Three</title>
     <guid>alpha-3</guid>
-    <pubDate>$PUBDATE</pubDate>
+    <pubDate>$PUBDATE3</pubDate>
     <itunes:duration>900</itunes:duration>
     <enclosure url="http://127.0.0.1:8126/alpha-3.mp3" type="audio/mpeg" length="1000"/>
   </item>
