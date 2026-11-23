@@ -290,7 +290,9 @@ sleep 1
 e2e_assert_no_text "Archived"          # pill cleared (no other Archived text here)
 shot 11-unarchived-still-on-page
 e2e_tap_text "Back"
-e2e_wait_text "More options" 15
+e2e_wait_text "No archived podcasts" 15   # pod -> archive list (now empty)
+e2e_tap_text "Back"
+e2e_wait_text "More options" 15            # archive list -> subscriptions
 e2e_assert_text "Alpha Show"           # back in subscriptions
 
 # New page: the pre-archive episodes are back, the parked-period one is not.
