@@ -311,6 +311,8 @@ sleep 2
 # --- 8. configured distance: 50dp setting governs the same collapse ---------------
 tap_retry "Back"
 sleep 2
+tap_retry "More options"           # Settings moved into the overflow menu
+sleep 1
 tap_retry "Settings"
 sleep 2
 e2e_wait_text "Swipe down to dismiss player" 15 || { echo "e2e: FAIL — dismiss-distance section not found in Settings" >&2; e2e_screenshot fail-no-section; exit 1; }

@@ -110,7 +110,9 @@ e2e_wait_text "E2E Show" 15
 sleep 2                            # let the dismiss slide finish
 e2e_tap_text "Back"                # podcast screen's own back arrow -> home
 sleep 2
-e2e_tap_text "Settings"            # home top-bar gear (content-desc)
+e2e_tap_text "More options"        # Settings moved into the overflow menu
+e2e_wait_text "Settings" 10
+e2e_tap_text "Settings"
 sleep 2
 e2e_wait_text "Swipe down to dismiss player" 15 || { echo "e2e: FAIL — dismiss-distance section not found in Settings" >&2; e2e_screenshot fail-no-section; exit 1; }
 e2e_tap_text "50 dp — most sensitive"
