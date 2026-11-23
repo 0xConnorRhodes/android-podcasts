@@ -183,6 +183,7 @@ e2e_tap_text "Archive"
 # Confirming returns to the subscriptions list; Alpha is out of it.
 e2e_wait_text "More options" 15
 e2e_wait_text "Beta Show" 15
+e2e_wait_gone "Alpha Show" 10
 e2e_assert_no_text "Alpha Show"
 shot 04-subscriptions-after-archive
 
@@ -320,6 +321,7 @@ e2e_tap_text "Archive"
 e2e_wait_text "Archive Alpha Show?" 15
 e2e_tap_text "Archive"
 e2e_wait_text "More options" 15
+e2e_wait_gone "Alpha Show" 10
 e2e_assert_no_text "Alpha Show"
 adb_e shell am force-stop "$PKG"
 sleep 2
