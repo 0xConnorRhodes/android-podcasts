@@ -252,9 +252,11 @@ printf 'x' > "$FIXTURE_DIR/alpha-3.mp3"
 SIZE=$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
 W=${SIZE%x*}; H=${SIZE#*x}
 adb_e shell "input swipe $((W / 2)) $((H * 40 / 100)) $((W / 2)) $((H * 88 / 100)) 900"
-e2e_wait_text "Refreshing…" 15
+# The refresh itself is fast: don't race the transient "Refreshing…"
+# label (25-pull-to-refresh covers the indicator) — the fetched episode
+# is the behavioral proof, and the pill proves the podcast stayed parked.
 e2e_wait_text "Alpha Episode Three" 30
-e2e_assert_text "Archived"             # refreshed, still parked
+e2e_assert_text "Archived"
 shot 09-archived-after-pull-refresh
 e2e_tap_text "Back"                    # to the archive list
 e2e_wait_text "Archived podcasts" 15
