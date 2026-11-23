@@ -18,12 +18,12 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Inbox
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -69,7 +69,8 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenPlayer: () -> Unit,
     onOpenQueue: () -> Unit,
-    onOpenNew: () -> Unit
+    onOpenNew: () -> Unit,
+    onOpenArchive: () -> Unit
 ) {
     val app = App.get()
     val subs by app.subs.subs.collectAsState()
@@ -81,8 +82,11 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     var showAdd by remember { mutableStateOf(false) }
     var showViewMenu by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
 
-    val live = subs.filter { !it.deleted }
+    // The subscriptions page shows the normal flow only: archived podcasts
+    // live in the archive list (three-dot menu).
+    val live = subs.filter { !it.deleted && !it.archived }
 
     fun unplayedFor(sub: Subscription, snapshot: FeedSnapshot?): Int =
         snapshot?.episodes?.count { ep ->
@@ -143,11 +147,43 @@ fun HomeScreen(
                             }
                         )
                     }
-                    IconButton(onClick = { showAdd = true }) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add feed")
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                    // The overflow menu owns the subscription-level actions
+                    // (moved out of the top bar): adding a feed, app settings,
+                    // and the archive list. AddFeedDialog's title is also
+                    // "Add podcast".
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Add podcast") },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showAdd = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Settings") },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenSettings()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Archived podcasts") },
+                                trailingIcon = {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenArchive()
+                                }
+                            )
+                        }
                     }
                 }
             )
@@ -179,7 +215,7 @@ fun HomeScreen(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        "Tap + to add an RSS feed or video channel",
+                        "Open the ⋮ menu to add an RSS feed or video channel",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -112,13 +112,15 @@ e2e_assert_text "No subscriptions yet"
 
 # Subscribe to both feeds (fixture titles are capitalized).
 for feed in alpha beta; do
-    e2e_tap_text "Add feed"
+    e2e_tap_text "More options"
+    e2e_wait_text "Add podcast" 10
+    e2e_tap_text "Add podcast"
     e2e_wait_text "Paste an RSS feed URL" 15
     adb_e shell "input text 'http://127.0.0.1:8124/$feed.xml'"
     e2e_tap_text "Subscribe"
     e2e_wait_text "${feed^} Show" 30
     e2e_tap_text "Back"
-    e2e_wait_text "Add feed" 15
+    e2e_wait_text "More options" 15
 done
 
 # Inbox lists everything: 4 episodes across both shows.
@@ -130,10 +132,10 @@ e2e_screenshot 01-inbox-all
 
 # Exclude Beta Show from its podcast page's filter menu.
 e2e_tap_text "Back"
-e2e_wait_text "Add feed" 15
+e2e_wait_text "More options" 15
 e2e_tap_text "Beta Show"
 e2e_wait_text "Beta Episode One" 30
-e2e_tap_text "Filter episodes"
+e2e_tap_text "Podcast options"
 e2e_wait_text "Show in New" 15
 e2e_assert_text "Sort order"
 e2e_screenshot 02-menu-show-in-new
@@ -143,7 +145,7 @@ e2e_screenshot 03-hidden-pill
 
 # Inbox drops Beta: recount, manage row, no Beta rows.
 e2e_tap_text "Back"
-e2e_wait_text "Add feed" 15
+e2e_wait_text "More options" 15
 e2e_tap_text "New episodes"
 e2e_wait_text "2 episodes" 30
 e2e_assert_text "All · 2"
@@ -165,19 +167,19 @@ e2e_screenshot 06-restored
 
 # Persistence: re-exclude, force-stop, relaunch, still hidden.
 e2e_tap_text "Back"
-e2e_wait_text "Add feed" 15
+e2e_wait_text "More options" 15
 e2e_tap_text "Beta Show"
 e2e_wait_text "Beta Episode One" 30
-e2e_tap_text "Filter episodes"
+e2e_tap_text "Podcast options"
 e2e_wait_text "Show in New" 15
 e2e_tap_text "Show in New"
 e2e_wait_text "Hidden from New episodes" 15
 e2e_tap_text "Back"
-e2e_wait_text "Add feed" 15
+e2e_wait_text "More options" 15
 adb_e shell am force-stop "$PKG"
 sleep 2
 e2e_launch "$PKG/.MainActivity"
-e2e_wait_text "Add feed" 30
+e2e_wait_text "More options" 30
 e2e_tap_text "New episodes"
 e2e_wait_text "2 episodes" 30
 e2e_assert_text "1 podcast hidden from New · Manage"

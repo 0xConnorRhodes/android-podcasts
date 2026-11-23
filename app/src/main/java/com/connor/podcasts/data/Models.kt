@@ -35,7 +35,25 @@ data class Subscription(
     val addedAt: String = Instant.now().toString(),
     val updatedAt: String = Instant.now().toString(),
     /** Tombstone for cross-device unsubscribe sync. */
-    val deleted: Boolean = false
+    val deleted: Boolean = false,
+    /** Parked: not updated automatically, hidden from the subscriptions
+     *  list and the New inbox, but everything else (episodes, played
+     *  state, positions, downloads, queue entries) stays exactly as it
+     *  was. Syncs on the sub doc like every other subscription flag.
+     *  The web player reads it and hides the podcast the same way; it
+     *  has no archive management of its own. */
+    val archived: Boolean = false,
+    /** When the current archive window started (set on archive). Kept
+     *  after unarchive until the first refresh of the live podcast
+     *  closes the window: episodes published in (archivedAt, that
+     *  refresh] never enter the New inbox, so unarchiving does not dump
+     *  a pile of stale "new" episodes. Cleared by that refresh. */
+    val archivedAt: String? = null,
+    /** Episode guids recorded as published while archived (per the
+     *  archivedAt window). They stay off the New inbox forever — they
+     *  remain visible on the podcast page itself — even across later
+     *  archive cycles. Syncs on the sub doc with [archived]. */
+    val newHiddenGuids: Set<String> = emptySet()
 )
 
 /** One feed item, as parsed from RSS. */
@@ -173,13 +191,37 @@ fun applyEpisodeSort(eps: List<Episode>, order: String?, ts: (String) -> Long?):
         else -> eps
     }
 
-/** Subscriptions that feed the New-episodes inbox: live, and not excluded.
- *  Exclusion is a pure listing filter — playback state, downloads, and the
- *  queue of an excluded podcast are untouched, and the filter applies
- *  before the inbox's 7-day window and render cap (those see only the
- *  surviving subs). Slugs missing from [excluded] stay in. */
+/** Subscriptions that feed the New-episodes inbox: live, not excluded,
+ *  and not archived. Exclusion is a pure listing filter — playback state,
+ *  downloads, and the queue of an excluded podcast are untouched, and the
+ *  filter applies before the inbox's 7-day window and render cap (those
+ *  see only the surviving subs). Slugs missing from [excluded] stay in. */
 fun applyNewExclusion(subs: List<Subscription>, excluded: Set<String>): List<Subscription> =
-    subs.filter { !it.deleted && it.slug !in excluded }
+    subs.filter { !it.deleted && !it.archived && it.slug !in excluded }
+
+/** Episodes of [sub] that never enter the New inbox because they arrived
+ *  while the podcast was archived: guid recorded in newHiddenGuids.
+ *  Recorded at refresh time from the archivedAt window (see
+ *  [archiveHiddenGuids]); the set rides the sub doc so phone and web
+ *  inbox agree. */
+fun isNewHiddenFor(sub: Subscription?, guid: String): Boolean =
+    sub != null && guid in sub.newHiddenGuids
+
+/** The episode guids a feed fetch contributes to the archive-hidden set:
+ *  everything published after the archive window opened ([sub.archivedAt]).
+ *  Recording is by publish date against the window start, not by "not seen
+ *  before", so the first refresh after unarchiving still catches episodes
+ *  that dropped during the archive even when no refresh ran while parked.
+ *  Dateless episodes can't be dated against the window and stay visible. */
+fun archiveHiddenGuids(sub: Subscription, snapshot: FeedSnapshot): List<String> {
+    val archivedMs = parseDateMs(sub.archivedAt) ?: return emptyList()
+    return snapshot.episodes
+        .filter { ep ->
+            val ts = parseDateMs(ep.pubDate)
+            ts != null && ts > archivedMs && ep.guid !in sub.newHiddenGuids
+        }
+        .map { it.guid }
+}
 
 // --- JSON codecs (org.json keeps the app dependency-light) ------------------
 
@@ -193,6 +235,10 @@ fun Subscription.toJson(): JSONObject = JSONObject().apply {
     if (skipFirstSec > 0) put("skipFirstSec", skipFirstSec)
     if (skipLastSec > 0) put("skipLastSec", skipLastSec)
     put("addedAt", addedAt); put("updatedAt", updatedAt); put("deleted", deleted)
+    if (archived) put("archived", true)
+    if (archivedAt != null) put("archivedAt", archivedAt)
+    if (newHiddenGuids.isNotEmpty())
+        put("newHiddenGuids", JSONArray().apply { for (g in newHiddenGuids.sorted()) put(g) })
 }
 
 fun subFromJson(o: JSONObject): Subscription = Subscription(
@@ -209,7 +255,13 @@ fun subFromJson(o: JSONObject): Subscription = Subscription(
     skipLastSec = o.optInt("skipLastSec", 0).coerceAtLeast(0),
     addedAt = o.optString("addedAt", ""),
     updatedAt = o.optString("updatedAt", ""),
-    deleted = o.optBoolean("deleted", false)
+    deleted = o.optBoolean("deleted", false),
+    archived = o.optBoolean("archived", false),
+    archivedAt = if (o.has("archivedAt") && !o.isNull("archivedAt")) o.optString("archivedAt") else null,
+    newHiddenGuids = buildSet {
+        val arr = o.optJSONArray("newHiddenGuids") ?: JSONArray()
+        for (i in 0 until arr.length()) add(arr.getString(i))
+    }
 )
 
 fun Episode.toJson(): JSONObject = JSONObject().apply {

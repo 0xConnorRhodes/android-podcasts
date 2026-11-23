@@ -1,6 +1,7 @@
 package com.connor.podcasts.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -33,7 +35,6 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -132,6 +133,8 @@ fun PodcastScreen(
     var snapshot by remember(slug) { mutableStateOf(app.feeds.get(slug)) }
     var refreshing by remember { mutableStateOf(false) }
     var showUnsubscribe by remember { mutableStateOf(false) }
+    var showArchiveConfirm by remember(slug) { mutableStateOf(false) }
+    var showUnarchiveConfirm by remember(slug) { mutableStateOf(false) }
     var showGain by remember { mutableStateOf(false) }
     var showFilterMenu by remember { mutableStateOf(false) }
     var showContentFilter by remember(slug) { mutableStateOf(false) }
@@ -293,11 +296,8 @@ fun PodcastScreen(
                         Box {
                             IconButton(onClick = { showFilterMenu = true }) {
                                 Icon(
-                                    Icons.Filled.FilterList,
-                                    contentDescription = "Filter episodes",
-                                    tint = if (filter == EpisodeFilter.ALL.mode)
-                                        MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.primary
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = "Podcast options"
                                 )
                             }
                             DropdownMenu(
@@ -346,38 +346,42 @@ fun PodcastScreen(
                                 // Same sectioned-menu pattern as "Sort
                                 // order"; check = shown in New, eye-off =
                                 // hidden (still subscribed everywhere else).
-                                Text(
-                                    "New episodes",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp)
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Show in New") },
-                                    trailingIcon = {
-                                        if (!newExcluded) {
-                                            Icon(Icons.Filled.Check, contentDescription = null)
-                                        } else {
-                                            Icon(
-                                                Icons.Filled.VisibilityOff,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                // Archived podcasts are out of New wholesale,
+                                // so the toggle only shows while live.
+                                if (sub?.archived != true) {
+                                    Text(
+                                        "New episodes",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp)
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Show in New") },
+                                        trailingIcon = {
+                                            if (!newExcluded) {
+                                                Icon(Icons.Filled.Check, contentDescription = null)
+                                            } else {
+                                                Icon(
+                                                    Icons.Filled.VisibilityOff,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            newExcluded = !newExcluded
+                                            app.settings.setNewExcluded(slug, newExcluded)
+                                            showFilterMenu = false
+                                            scope.launch {
+                                                snackbar.showSnackbar(
+                                                    if (newExcluded) "Hidden from New episodes"
+                                                    else "Back in New episodes"
+                                                )
+                                            }
                                         }
-                                    },
-                                    onClick = {
-                                        newExcluded = !newExcluded
-                                        app.settings.setNewExcluded(slug, newExcluded)
-                                        showFilterMenu = false
-                                        scope.launch {
-                                            snackbar.showSnackbar(
-                                                if (newExcluded) "Hidden from New episodes"
-                                                else "Back in New episodes"
-                                            )
-                                        }
-                                    }
-                                )
-                                HorizontalDivider()
+                                    )
+                                    HorizontalDivider()
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Content filter…") },
                                     onClick = {
@@ -392,13 +396,54 @@ fun PodcastScreen(
                                         showSkipSettings = true
                                     }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Preamp…") },
+                                    onClick = {
+                                        showFilterMenu = false
+                                        showGain = !showGain
+                                    }
+                                )
+                                HorizontalDivider()
+                                // Archive lives ONLY here (the podcast page
+                                // menu): parks the podcast out of updates,
+                                // subscriptions and New. From an archived
+                                // podcast the same slot offers Unarchive, and
+                                // Unsubscribe moves into the menu.
+                                if (sub?.archived == true) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Unarchive",
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        onClick = {
+                                            showFilterMenu = false
+                                            showUnarchiveConfirm = true
+                                        }
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Archive",
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        onClick = {
+                                            showFilterMenu = false
+                                            showArchiveConfirm = true
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Unsubscribe") },
+                                    onClick = {
+                                        showFilterMenu = false
+                                        showUnsubscribe = true
+                                    }
+                                )
                             }
-                        }
-                        IconButton(onClick = { showGain = !showGain }) {
-                            Text("dB", style = MaterialTheme.typography.labelLarge)
-                        }
-                        IconButton(onClick = { showUnsubscribe = true }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Unsubscribe")
                         }
                     }
                 }
@@ -448,6 +493,39 @@ fun PodcastScreen(
                                 Text("video channel",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            // Outlined Archived pill while the podcast is
+                            // parked (mock-up screen 5: same pill family as
+                            // the Hidden from New marker, one row under the
+                            // title). Gone the moment it unarchives.
+                            if (sub.archived) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color.Transparent,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                    ),
+                                    modifier = Modifier.padding(top = 6.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Archive,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            "Archived",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(start = 4.dp)
+                                        )
+                                    }
+                                }
                             }
                             // Visible state marker while this podcast is
                             // hidden from the New inbox.
@@ -638,6 +716,68 @@ fun PodcastScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showUnsubscribe = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Archive parks the podcast: everything stays intact, it just leaves
+    // the normal flow. Confirming returns to the subscriptions list.
+    if (showArchiveConfirm && sub != null) {
+        AlertDialog(
+            onDismissRequest = { showArchiveConfirm = false },
+            title = { Text("Archive ${sub.title}?") },
+            text = {
+                Column {
+                    Text("${sub.title} will stop updating and move to Archived podcasts. It won't appear in New or Subscriptions.")
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Episodes, played state, positions, and downloads are kept.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    app.archiveSubscription(sub)
+                    showArchiveConfirm = false
+                    onBack()
+                }) { Text("Archive", color = MaterialTheme.colorScheme.primary) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showArchiveConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Unarchive brings it back exactly as it was, ON this page (no
+    // navigation): the pill clears and episodes keep playing normally.
+    // No refresh fires here by design — the next pull-to-refresh or
+    // update cycle fetches new episodes, and anything published while
+    // archived was recorded against New.
+    if (showUnarchiveConfirm && sub != null) {
+        AlertDialog(
+            onDismissRequest = { showUnarchiveConfirm = false },
+            title = { Text("Unarchive ${sub.title}?") },
+            text = {
+                Column {
+                    Text("${sub.title} will return to your subscriptions, exactly as it was — episodes, played state, and downloads intact.")
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "It won't refresh yet. Pull to refresh on its page to fetch new episodes, and episodes from while it was archived won't appear in New.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    app.unarchiveSubscription(sub)
+                    showUnarchiveConfirm = false
+                }) { Text("Unarchive", color = MaterialTheme.colorScheme.primary) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnarchiveConfirm = false }) { Text("Cancel") }
             }
         )
     }
