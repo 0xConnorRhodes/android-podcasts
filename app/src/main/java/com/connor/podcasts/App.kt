@@ -12,12 +12,14 @@ import com.connor.podcasts.data.archiveHiddenGuids
 import com.connor.podcasts.data.slugFromFeedUrl
 import com.connor.podcasts.data.matchesContentFilter
 import com.connor.podcasts.data.nowIso
+import com.connor.podcasts.data.sessionGainAfterSubWrite
 import com.connor.podcasts.download.DownloadManager
 import com.connor.podcasts.net.FeedFetcher
 import com.connor.podcasts.net.NetworkMonitor
 import com.connor.podcasts.net.SyncApi
 import com.connor.podcasts.net.podcastsHttpClient
 import com.connor.podcasts.player.PlayerConnection
+import com.connor.podcasts.player.Preamp
 import com.connor.podcasts.sync.SyncEngine
 import com.connor.podcasts.telemetry.Telemetry
 import kotlinx.coroutines.CoroutineScope
@@ -257,6 +259,15 @@ class App : Application() {
     fun updateSubscription(sub: Subscription) {
         val next = sub.copy(updatedAt = nowIso())
         subs.upsert(next)
+        // A gain write to the loaded podcast must reach the live session
+        // preamp: the player derives the gain only on episode load, so a
+        // stored-only write (Use default, the podcast screen's GainPanel)
+        // would leave the playing volume at the old gain until the next
+        // episode. sessionGainAfterSubWrite is null for other podcasts —
+        // their writes cannot change what's audible — and a re-asserted
+        // equal value is a no-op on the service's appliedGain guard.
+        sessionGainAfterSubWrite(next, settings.defaultGainDb.value, player.nowPlaying.value?.slug)
+            ?.let { Preamp.set(it) }
         applicationScope.launch { sync.pushSub(next) }
     }
 

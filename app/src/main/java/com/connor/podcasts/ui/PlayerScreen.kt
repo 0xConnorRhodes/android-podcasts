@@ -659,8 +659,10 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     value = value,
                     onValueChange = { value = it },
                     onValueChangeFinished = {
+                        // Preamp itself is pushed by updateSubscription —
+                        // same path Use default takes, so both write
+                        // shapes land the identical session gain.
                         app.updateSubscription(sub.copy(gainDb = value, updatedAt = nowIso()))
-                        com.connor.podcasts.player.Preamp.set(value)
                     },
                     valueRange = -25f..25f
                 )
