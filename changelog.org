@@ -1,3 +1,54 @@
+* v206 — the archive option: park a podcast, keep everything
+<2026-11-23 Sun>
+
+The Podcasts Archive Mock-ups design (approved in the design review,
+podcasts-archive-mock-ups): archiving parks a podcast you stopped
+listening to. Everything stays intact — episodes, played state,
+positions, downloads, queue entries — and playback is not interrupted;
+it just leaves the normal flow until you bring it back.
+
+Archive lives only in the podcast page's menu, which is now a single
+three-dot menu (the old filter icon, the =dB= button, and the trash icon
+are folded into it: filters, Sort order, Show in New, Content filter…,
+Skip intro and outro…, Preamp…, Archive, Unsubscribe). Tapping Archive
+asks first ("Archive <Title>?" — it will stop updating and move to
+Archived podcasts), and confirming returns to the subscriptions list.
+The subscriptions page gets a matching three-dot menu: Add podcast and
+Settings moved into it (the top-bar + and gear icons are gone), next to
+the new "Archived podcasts" entry.
+
+The archive list (A–Z, "N PODCASTS · A–Z" header, footer explainer)
+opens archived podcasts normally: episodes play like any other podcast
+and the page carries an outlined =Archived= pill (same family as the
+Hidden from New marker). The archived menu shows Unarchive and
+Unsubscribe instead of Archive; Unsubscribe works right from there with
+its usual dialog. Unarchive confirms and STAYS on the page, pill gone.
+A manual pull-to-refresh on an archived podcast's page fetches new
+episodes for that one podcast and it stays archived.
+
+Update rules: archived podcasts are skipped by =refreshAll= (home/New
+pull-to-refresh and the 6h RefreshWorker), and their episodes are out of
+the New page. Unarchiving does not refresh; the next pull-to-refresh or
+update cycle closes the archive window (=archivedAt= on the sub doc):
+episodes published while parked are recorded into =newHiddenGuids=
+(also on the sub doc) and never enter New — they stay visible on the
+podcast page itself. Pre-archive episodes reappear in New when the
+podcast returns. Re-adding a feed that belongs to an archived podcast
+unarchives it in place instead of creating a duplicate.
+
+All three fields ride the =sub:= doc, so the web player
+(pods.example.com) hides archived podcasts from its library and
+inbox and skips them on refresh — same change, landed together; the web
+gets no archive management UI.
+
+New e2e =58-archive=: menu + both confirm dialogs, subscriptions/New
+exclusion, the archive list via the subscriptions menu, playing from
+the archive, the pill, pull-to-refresh while parked, unarchive staying
+on the page, parked-period episodes staying out of New after unarchive,
+persistence across relaunch, re-add unarchives, and both postures with
+two fold cycles and status-bar checks. Existing scenarios updated for
+the moved Add/Settings actions and the renamed podcast menu.
+
 * v205 — now-playing highlight in the episode list
 <2026-11-22 Sun>
 
