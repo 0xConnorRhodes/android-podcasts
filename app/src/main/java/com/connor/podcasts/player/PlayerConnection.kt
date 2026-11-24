@@ -100,6 +100,19 @@ class PlayerConnection(
      *  the next load, so replaying the episode later un-finishes on pause
      *  again (the existing replay semantics). */
     private var markPlayedKey: Pair<String, String>? = null
+
+    /** The episode whose natural end fired onEnded (auto transition into the
+     *  end sentinel or STATE_ENDED). Protects its finished mark from the
+     *  isPlaying=false save that follows: with the sentinel timeline the
+     *  player sits on a sentinel window afterwards, so the old
+     *  playbackState == STATE_ENDED clause of the guard never matches —
+     *  see saveCurrent. Cleared on every load. */
+    private var endedKey: Pair<String, String>? = null
+
+    /** The episode item as last built by [loadEpisode] — the current window
+     *  may be a sentinel when the natural end fires, and onEnded's
+     *  empty-queue fallback rebuilds the timeline around this. */
+    private var lastEpisodeItem: MediaItem? = null
     private var pendingPlay: Pair<Subscription, Episode>? = null
     private var ticker: Job? = null
     private var pushJob: Job? = null
@@ -144,9 +157,51 @@ class PlayerConnection(
                         if (playbackState == Player.STATE_ENDED) onEnded()
                     }
 
+                    override fun onPlayWhenReadyChanged(
+                        playWhenReady: Boolean,
+                        reason: Int
+                    ) {
+                        // setPauseAtEndOfMediaItems (PlaybackService) turns
+                        // the natural end into this pause instead of a
+                        // transition into the end sentinel — so it IS the
+                        // end-of-episode edge: run the exact finish sequence
+                        // STATE_ENDED used to run (mark finished, push,
+                        // queue-strict advance).
+                        if (!playWhenReady &&
+                            reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+                        ) {
+                            onEnded()
+                        }
+                    }
+
+                    override fun onMediaItemTransition(
+                        mediaItem: MediaItem?,
+                        reason: Int
+                    ) {
+                        publish()
+                        // Safety net for the same edge: an AUTOMATIC window
+                        // change can only be the episode running into the end
+                        // sentinel (our own loads transition with
+                        // PLAYLIST_CHANGED and the seek entry points are all
+                        // remapped to ±30 s skips). With
+                        // setPauseAtEndOfMediaItems this never fires — kept
+                        // so the finish sequence cannot be skipped if the
+                        // flag ever fails to apply.
+                        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                            mediaItem?.mediaId?.startsWith(SENTINEL_MEDIA_ID_PREFIX) == true
+                        ) {
+                            onEnded()
+                        }
+                    }
+
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         publish()
                         if (isPlaying) positionTracker.onPlayed()
+                        // Any real playback ends the natural-end guard window
+                        // (see endedKey): a replayed finished episode must
+                        // un-finish on pause again, exactly as it did when
+                        // STATE_ENDED was the end edge.
+                        if (isPlaying) endedKey = null
                         saveCurrent(finished = false)
                         if (!isPlaying) pushCurrent(finished = false)
                         // Rollup timer runs only while listening; a final
@@ -445,6 +500,7 @@ class PlayerConnection(
         currentKey = slug to guid
         skipLastFiredKey = null
         markPlayedKey = null
+        endedKey = null
         syncedRemotePosition = null
         positionTracker.onLoad(startMs)
         Telemetry.event(
@@ -526,8 +582,17 @@ class PlayerConnection(
                 "positionMs" to resolved.positionMs
             )
         )
+        // Same sentinel windows as loadEpisode: a watch cold start resolves
+        // the session before the app side loads anything, and the card's
+        // arrows read the timeline from the first update on.
         return androidx.media3.session.MediaSession.MediaItemsWithStartPosition(
-            listOf(item), 0, resolved.positionMs
+            listOf(
+                sentinelItem("before"),
+                item,
+                sentinelItem("after")
+            ),
+            /* startIndex = */ 1,
+            resolved.positionMs
         )
     }
 
@@ -577,6 +642,7 @@ class PlayerConnection(
         currentKey = sub.slug to episode.guid
         skipLastFiredKey = null
         markPlayedKey = null
+        endedKey = null
         syncedRemotePosition = null
         // From here until playback actually starts, the intended position is
         // what persists — never the controller's transient read (0 while the
@@ -600,7 +666,30 @@ class PlayerConnection(
             )
             .build()
 
-        c.setMediaItem(item, effectiveStartMs)
+        // The session timeline carries a silent window on each side of the
+        // episode. Load-bearing for the Wear OS media card: its companion
+        // derives the card's skip-arrow support from TIMELINE FACTS (native
+        // ExoPlayer rules — next/previous window exists?), NOT from the
+        // session's advertised commands, so a single-item timeline keeps the
+        // watch arrows dim and their taps ignored even though WearSkipPlayer
+        // advertises and maps every seek command (decoded live off the
+        // watch's MediaUpdate: SEEK_TO_NEXT/PREVIOUS[_MEDIA_ITEM] false for
+        // the one-item timeline). The dispatches never actually navigate —
+        // WearSkipPlayer maps all four seek entry points to the ±30 s skip —
+        // the windows only exist so the support booleans flip true. The end
+        // sentinel also takes over the end-of-episode edge: ExoPlayer auto-
+        // transitions into it instead of reaching STATE_ENDED, and the
+        // controller listener routes that transition into onEnded.
+        c.setMediaItems(
+            listOf(
+                sentinelItem("before"),
+                item,
+                sentinelItem("after")
+            ),
+            /* startIndex = */ 1,
+            /* startPositionMs = */ effectiveStartMs
+        )
+        lastEpisodeItem = item
         // Root fix for the speed reset: playback parameters initialize
         // from the one global last-chosen speed, never from the incoming
         // episode's own EpisodeState. That per-episode read was the bug:
@@ -732,11 +821,22 @@ class PlayerConnection(
     }
 
     private fun onEnded() {
+        endedKey = currentKey
         saveCurrent(finished = true)
         pushCurrent(finished = true)
         // Queue-strict advance: the Up Next queue replaces the old
         // next-unfinished-episode-in-feed-order behavior. Empty queue = stop.
-        advanceToQueueHead()
+        if (!advanceToQueueHead()) {
+            val c = _controller.value ?: return
+            // Nothing queued: leave a single ended item (the pre-sentinel
+            // shape). A play press then restarts the episode instead of
+            // falling into the end sentinel's silence, and the card degrades
+            // to the dim arrows this state always had. Already paused on the
+            // END_OF_MEDIA_ITEM path; the pause covers the transition
+            // fallback, where playWhenReady would still be set.
+            c.pause()
+            lastEpisodeItem?.let { c.setMediaItem(it) }
+        }
     }
 
     /** Skip-last: while playing, reaching the point skipLastSec before
@@ -775,6 +875,15 @@ class PlayerConnection(
         val key = currentKey ?: return
         val c = _controller.value ?: return
         val a = app.applicationContext as App
+        val onSentinel = c.currentMediaItem?.mediaId
+            ?.startsWith(SENTINEL_MEDIA_ID_PREFIX) == true
+        // While the player window is a sentinel (empty-queue natural end),
+        // the controller's position/duration read belongs to the sentinel,
+        // not the episode: skip the routine saves outright so neither the
+        // position nor durationMs can be polluted by the 200 ms silence. The
+        // one write that MUST pass is onEnded's finished mark (finished=true,
+        // right at the auto transition, still on the sentinel window).
+        if (onSentinel && !finished) return
         val livePos = if (c.currentMediaItem == null) null else c.currentPosition
         if (positionTracker.isGuarded(livePos) && !guardedSaveLogged) {
             guardedSaveLogged = true
@@ -789,7 +898,7 @@ class PlayerConnection(
         a.episodes.update(key.first, key.second) { base ->
             mutate(base).copy(
                 positionMs = positionTracker.effectivePositionMs(livePos),
-                durationMs = if (c.duration > 0) c.duration else base.durationMs,
+                durationMs = if (!onSentinel && c.duration > 0) c.duration else base.durationMs,
                 // finished=true is written by onEnded() at STATE_ENDED. The
                 // isPlaying=false that media3 fires right after the natural
                 // end also lands here with finished=false — without the
@@ -801,7 +910,8 @@ class PlayerConnection(
                 // hold-to-mark-played button: its mark lands mid-episode,
                 // and the pause it triggers (empty queue) must not wipe it.
                 finished = finished || (base.finished &&
-                    (c.playbackState == Player.STATE_ENDED || key == markPlayedKey))
+                    (c.playbackState == Player.STATE_ENDED || key == markPlayedKey ||
+                        key == endedKey))
             )
         }
     }
@@ -814,6 +924,18 @@ class PlayerConnection(
         }
     }
 
+    /** A silent, never-played window for the session timeline. The only
+     *  requirements are that ExoPlayer can prepare it (it is a bundled
+     *  250 ms silence wav) and that nothing about it ever reaches the
+     *  UI, persistence, or the Wear card — it exists purely so the
+     *  timeline HAS a previous and a next window (see loadEpisode).
+     *  android.resource URIs resolve on the service side, same app. */
+    private fun sentinelItem(which: String): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(SENTINEL_MEDIA_ID_PREFIX + which)
+            .setUri("android.resource://${app.packageName}/raw/podcasts_sentinel")
+            .build()
+
     private fun publish() {
         val c = _controller.value
         val item = c?.currentMediaItem
@@ -821,6 +943,10 @@ class PlayerConnection(
             _nowPlaying.value = null
             return
         }
+        // A sentinel window is never "what's playing" from the UI's point of
+        // view: it only exists so the Wear card's arrows enable. Keep the
+        // last real state instead of publishing blank metadata for silence.
+        if (item.mediaId.startsWith(SENTINEL_MEDIA_ID_PREFIX)) return
         val parts = item.mediaId.split('\t', limit = 2)
         if (parts.size != 2) {
             _nowPlaying.value = null
@@ -840,6 +966,13 @@ class PlayerConnection(
 
     companion object {
         private const val TAG = "PlayerConnection"
+
+        /** mediaId prefix of the silent sentinel windows around the playing
+         *  episode (see loadEpisode). Must NOT collide with the
+         *  "<slug>\t<guid>" episode mediaIds and must survive the
+         *  session→app round trip unchanged (it does: mediaId is echoed
+         *  verbatim by the media session). */
+        const val SENTINEL_MEDIA_ID_PREFIX = "podcasts-sentinel:"
 
         /** Audiobooks' numbers, kept: a hung pull never blocks longer than
          *  this, and repeats are throttled to one per interval. */

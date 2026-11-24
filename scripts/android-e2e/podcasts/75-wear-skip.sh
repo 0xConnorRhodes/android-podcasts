@@ -97,6 +97,39 @@ print(int(v, 16) if v.startswith("0x") else int(v))
 '
 }
 
+# Compat queue size of the podcasts media session, decimal on stdout.
+# The Wear companion derives the card's arrow support from the bridged
+# TIMELINE (native next/previous window facts), so the sentinel windows
+# around the episode are what makes the arrows enable — assert the shape:
+# a previous window, the episode, a next window (size >= 3).
+session_queue_size() {
+    adb_e shell dumpsys media_session | python3 -c '
+import re, sys
+txt = sys.stdin.read()
+stack = txt.split("sessions stack")
+tail = stack[1] if len(stack) > 1 else txt
+m = re.search(
+    r"com\.connor\.podcasts2[\s\S]*?queueTitle=[^,]*, size=(\d+)",
+    tail,
+)
+print(m.group(1) if m else "")
+'
+}
+
+assert_timeline_has_windows() { # LABEL
+    local label="$1" q="" i
+    for i in $(seq 1 10); do
+        q=$(session_queue_size || true)
+        if [ -n "$q" ] && [ "$q" -ge 3 ] 2>/dev/null; then
+            note "$label: timeline exposes $q windows (prev + episode + next)"
+            return 0
+        fi
+        sleep 1
+    done
+    echo "e2e: FAIL - $label: timeline never exposed 3+ windows (size=${q:-none})" >&2
+    return 1
+}
+
 assert_skip_actions_advertised() { # LABEL
     local label="$1" a="" i
     for i in $(seq 1 10); do
@@ -177,6 +210,9 @@ note "playback started on the wear fixture"
 
 # --- 1. the session advertises the skip actions ----------------------------
 assert_skip_actions_advertised "folded playback"
+# The timeline shape is what actually flips the Wear card's arrows: the
+# companion reads next/previous-window facts off the bridged queue.
+assert_timeline_has_windows "folded playback"
 e2e_screenshot 01-player-folded-playing
 
 # --- 2. media-key next = +30 s ---------------------------------------------
@@ -222,4 +258,4 @@ adb_e shell wm size reset
 adb_e shell wm density reset
 sleep 3
 
-echo "e2e: PASS - skip actions advertised on the media session, media next/previous dispatches jumped ±30 s in the same episode, folded + unfolded screenshots captured" >&2
+echo "e2e: PASS - skip actions advertised, 3-window timeline exposed, media next/previous dispatches jumped ±30 s in the same episode, folded + unfolded screenshots captured" >&2

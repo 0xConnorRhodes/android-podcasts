@@ -1,3 +1,49 @@
+* v214 — Wear OS arrows actually skip ±30 s (the fix that reaches the watch)
+<2026-11-24 Tue>
+
+v86 made the session advertise the skip-to-next/previous commands and map
+them to the ±30 s skip, and the emulator agreed — =dumpsys= showed both
+action bits, =cmd media_session dispatch= jumped ±30 — but Connor's watch
+kept both arrows dim and dead (zero =session_skip= telemetry since v86,
+and adb into the Pixel Watch 2 reproduced it live: taps sent nothing).
+
+The real gate turned out to be one layer up. The Wear companion does not
+derive the card's arrow support from the session's advertised commands at
+all — it recomputes native-ExoPlayer availability over the BRIDGED
+TIMELINE (does a next/previous window exist?) and ships those booleans to
+the watch in its MediaUpdate protobufs. Podcasts' session timeline was a
+single episode, so the booleans came back
+SEEK_TO_NEXT[_MEDIA_ITEM]/SEEK_TO_PREVIOUS_MEDIA_ITEM = false no matter
+what the session advertised; the card's arrows (which dispatch the
+MEDIA_ITEM variants) stayed dim and swallowed taps. Audiobooks works on
+the same watch because its chapter timeline naturally has windows on
+both sides.
+
+The fix gives the session timeline a silent bundled window on each side
+of the episode (=loadEpisode= =setMediaItems= with startIndex 1, and the
+v211 resumption resolver returns the same shape). The windows are never
+played: =setPauseAtEndOfMediaItems= on the session player turns the
+natural end into a pause AT the episode's true end (play-when-ready
+reason =END_OF_MEDIA_ITEM=), which the app routes into the exact finish
+sequence =STATE_ENDED= used to run (mark finished, push, queue-strict
+advance); with an empty queue the timeline falls back to the single
+ended episode so a play press still restarts it. A transition fallback
+(=AUTO= into a sentinel) guards the same edge. =saveCurrent= skips
+sentinel-window reads so position/duration writes can't be polluted, an
+=endedKey= guard extends the finished-mark protection past the loss of
+=STATE_ENDED=, and =publish= keeps the real episode on screen instead of
+blank sentinel metadata. WearSkipPlayer's four-way seek mapping is
+unchanged — the dispatches never navigate, the windows only exist so the
+companion's booleans flip true.
+
+Tests: full podcasts e2e suite on the build host; =75-wear-skip= extends
+the folded and unfolded legs with a dumpsys queue-size assertion (3+
+windows: prev + episode + next) alongside the existing 16|32 action-bits
+and ±30 s dispatch jumps. The watch side of the diagnosis is verified on
+the hardware: adb into the Pixel Watch 2 decoded the live MediaUpdate
+booleans (all seek-to-next/previous false) and captured the dim,
+tap-swallowing card that matches Connor's report.
+
 * v213 — Use default actually changes the volume
 <2026-11-24 Tue>
 
