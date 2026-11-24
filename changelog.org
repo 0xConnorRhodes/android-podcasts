@@ -1,3 +1,17 @@
+* v208 — Settings shows the running version
+<2026-11-23 Mon>
+
+Connor asked to see what version the app is in Settings. The Library
+section at the bottom now has a =Version= row under its own divider
+reading e.g. =208 (code 208)=, read at runtime from the app's own
+package info (BuildConfig.VERSION_NAME / VERSION_CODE) so it is always
+whatever APK is actually installed — no hardcoded string to drift.
+Same numbers the other apps' settings screens show (notes: "Version X
+· code N"). No tap action, nothing else on the screen moved. New e2e
+=16-settings-version= asserts the on-screen line against =dumpsys
+package= (the installed package's own version) and screenshots the
+Settings screen in every posture with status-bar legibility checks.
+
 * v207 — Archive menu items drop the accent tint
 <2026-11-23 Sun>
 
