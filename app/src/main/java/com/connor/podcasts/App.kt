@@ -1,6 +1,7 @@
 package com.connor.podcasts
 
 import android.app.Application
+import android.content.Context
 import android.os.StrictMode
 import com.connor.podcasts.data.DownloadStore
 import com.connor.podcasts.data.EpisodeStore
@@ -97,6 +98,19 @@ class App : Application() {
                 "+${android.os.SystemClock.uptimeMillis() - t0}ms $stage " +
                     "+${android.os.SystemClock.uptimeMillis() - s}ms"
             )
+        }
+
+        // Kick every prefs file's async disk load BEFORE the stores read
+        // them: SharedPreferencesImpl starts loading on a background thread
+        // at getSharedPreferences(), so the main thread then waits on
+        // max(I/O) instead of paying each store's serial read (the small
+        // stores cost 186ms serially on the phone at ~4.6k states; the
+        // episodes blob's background parse also starts ~20ms earlier).
+        for (name in listOf(
+            "settings", "subs", "episodes", "downloads",
+            "queue", "lastplayed", "seek_history"
+        )) {
+            getSharedPreferences(name, Context.MODE_PRIVATE)
         }
 
         trace("stores.settings", { settings = com.connor.podcasts.data.SettingsStore(this) })
