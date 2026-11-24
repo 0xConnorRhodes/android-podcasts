@@ -22,7 +22,7 @@
 #      description carries the episode title;
 #   5. media-key pause must reach state PAUSED (2) — controls act reliably.
 #
-# Fixture: 300 s tone wav over loopback. Port 8127 (own port — see the
+# Fixture: 300 s tone wav over loopback. Port 8128 (own port — see the
 # 55-exclude-from-new learning about stray 8123 squatters).
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
@@ -61,7 +61,7 @@ cat > "$FIXTURE_DIR/session.xml" <<'XML'
     <title>E2E Session Episode</title>
     <guid>se-1</guid>
     <itunes:duration>300</itunes:duration>
-    <enclosure url="http://127.0.0.1:8127/se-1.wav" type="audio/wav" length="26460000"/>
+    <enclosure url="http://127.0.0.1:8128/se-1.wav" type="audio/wav" length="26460000"/>
   </item>
 </channel>
 </rss>
@@ -76,10 +76,10 @@ for i in range(44100 * 300):
 w.writeframes(bytes(frames)); w.close()
 EOF
 
-python3 -m http.server 8127 --directory "$FIXTURE_DIR" >/dev/null 2>&1 &
+python3 -m http.server 8128 --directory "$FIXTURE_DIR" >/dev/null 2>&1 &
 HTTPD_PID=$!
 trap 'kill $HTTPD_PID 2>/dev/null || true' EXIT
-adb_e reverse tcp:8127 tcp:8127
+adb_e reverse tcp:8128 tcp:8127
 
 adb_e shell pm clear "$PKG" >/dev/null
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
@@ -89,7 +89,7 @@ e2e_tap_text "More options"
 e2e_wait_text "Add podcast" 10
 e2e_tap_text "Add podcast"
 e2e_wait_text "Paste an RSS feed URL" 15
-adb_e shell "input text 'http://127.0.0.1:8127/session.xml'"
+adb_e shell "input text 'http://127.0.0.1:8128/session.xml'"
 e2e_tap_text "Subscribe"
 e2e_wait_text "Session Check Show" 30
 e2e_tap_text "Session Check Show"

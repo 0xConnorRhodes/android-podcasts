@@ -1,3 +1,56 @@
+* v211 — Wear controls again + a launch you can actually tap
+<2026-11-24 Tue>
+
+Two regressions against v210, both fixed.
+
+**Wear playback controls were dead.** The v210 restore moved off-main and
+now waits out the async states load, which opened a window after process
+death where the session player was still empty. A play press from the
+watch in that window was swallowed — media3 has no default resumption —
+so the watch showed no title/artwork and play/pause did nothing until
+the in-app restore happened to land. The session now implements media3
+playback resumption (=MediaSession.Callback.onPlaybackResumption=): the
+last-played episode resolves off-main (bounded waits on the stores +
+feed cache) with full session metadata — episode title, podcast, and
+the cover as artwork URI — and the system resolver applies it. The app
+side adopts the session's item (=adoptSessionItem=: currentKey, position
+tracker, preamp) so position saving and end-of-episode handling treat it
+as current, and presses play once the item is on the session player
+(the legacy media-button path applies the resolver's items paused). The
+in-app restore re-checks for a live session item before loading, so
+restore and resumption can no longer clobber each other (a restore
+landing after a resumption used to restart the episode paused).
+
+**The launch still didn't feel responsive.** First-frame numbers
+improved in v210, but =PodcastScreen= still read + org.json-parsed the
+feed file on the main thread during composition — a row tap landing
+before the background loader warmed that slug stalled the whole page
+(tap-to-content in seconds, not milliseconds). The podcast page now
+composes from =FeedCache.peek= only (memory), loads in the background
+and fills on cache version bumps; =HomeRowModel= kicks the feed loads
+immediately instead of gating them on the states load; =App.onCreate=
+kicks every prefs file's async load before the stores read them.
+=StartupTrace= gains podcast composed/data markers for the interaction
+bench.
+
+Measured on the Pixel 8a with the real-shaped library (device-side tap
+timing, logcat markers): taps before the first frame are dropped by the
+platform — first interaction lands with the frame at ~1.2-1.5s — and a
+tap after that renders the podcast page with episode data in ~150ms;
+onCreate's store work finishes in <60ms warm. The remaining wait is
+Compose's first-frame cost, not app work.
+
+E2E: new =97-media-session= verifies the session publishes episode
+metadata and answers transport commands from a cold media-button start
+(service-only start, media-key play inside the restore race window,
+assert PLAYING + title, pause → PAUSED, screenshots with status-bar
+legibility). 97 listens on port 8128 — its first draft picked 8127,
+which 95-mark-played already owns, and a stray fixture server of mine
+on 8127 broke a suite run before that was obvious (the pooled-runner
+equivalent of the 8123-squatter lesson). Full suite green folded and
+unfolded; 05-volume verified against a wav-booted AVD (−5 dB dial
+attenuates captured output 5.39 dB, reference ~5 dB).
+
 * v210 — cold start renders the subscriptions list instantly
 <2026-11-23 Mon>
 
