@@ -1,4 +1,4 @@
-* v211 — Wear controls again + a launch you can actually tap
+* v212 — Wear controls again + a launch you can actually tap
 <2026-11-24 Tue>
 
 Two regressions against v210, both fixed.
