@@ -1,6 +1,7 @@
 package com.connor.podcasts
 
 import android.app.Application
+import android.os.StrictMode
 import com.connor.podcasts.data.DownloadStore
 import com.connor.podcasts.data.EpisodeStore
 import com.connor.podcasts.data.FeedCache
@@ -21,6 +22,7 @@ import com.connor.podcasts.telemetry.Telemetry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class App : Application() {
@@ -57,10 +59,25 @@ class App : Application() {
         private set
     lateinit var chapters: com.connor.podcasts.player.ChaptersStore
         private set
+    lateinit var homeRows: com.connor.podcasts.data.HomeRowModel
+        private set
 
     override fun onCreate() {
+        val t0 = android.os.SystemClock.uptimeMillis()
         super.onCreate()
         instance = this
+
+        // Debug builds only: flag every main-thread disk read/write and every
+        // closable leak in logcat (tags StrictMode) — the startup profiler
+        // reads these to name exactly what blocks the first frame.
+        if (BuildConfig.DEBUG) {
+            StrictMode.setThreadPolicy(
+                StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build()
+            )
+            StrictMode.setVmPolicy(
+                StrictMode.VmPolicy.Builder().detectAll().penaltyLog().build()
+            )
+        }
 
         // Telemetry + crash capture first, so even an early crash is logged.
         // event() is queue-only on the caller; the dedicated telemetry thread
@@ -72,50 +89,66 @@ class App : Application() {
         installCrashHandler()
         Telemetry.installAnrWatcher()
 
-        settings = com.connor.podcasts.data.SettingsStore(this)
-        subs = SubsStore(this)
-        episodes = EpisodeStore(this)
-        feeds = FeedCache(this)
-        downloads = DownloadStore(this)
-        queue = com.connor.podcasts.data.QueueStore(this)
-        lastPlayed = com.connor.podcasts.data.LastPlayedStore(this)
-        seekHistory = com.connor.podcasts.data.SeekHistoryStore(this)
-        network = NetworkMonitor(this)
+        fun trace(stage: String, block: () -> Unit) {
+            val s = android.os.SystemClock.uptimeMillis()
+            block()
+            android.util.Log.d(
+                "StartupTrace",
+                "+${android.os.SystemClock.uptimeMillis() - t0}ms $stage " +
+                    "+${android.os.SystemClock.uptimeMillis() - s}ms"
+            )
+        }
+
+        trace("stores.settings", { settings = com.connor.podcasts.data.SettingsStore(this) })
+        trace("stores.subs", { subs = SubsStore(this) })
+        trace("stores.episodes", { episodes = EpisodeStore(this) })
+        trace("stores.feeds+downloads+queue+lastplayed+seek", {
+            feeds = FeedCache(this)
+            downloads = DownloadStore(this)
+            queue = com.connor.podcasts.data.QueueStore(this)
+            lastPlayed = com.connor.podcasts.data.LastPlayedStore(this)
+            seekHistory = com.connor.podcasts.data.SeekHistoryStore(this)
+        })
+        trace("network", { network = NetworkMonitor(this) })
         val client = podcastsHttpClient()
-        fetcher = FeedFetcher(client, network)
-        // E2E hermeticity: `adb shell settings put global podcasts_disable_sync 1`
-        // (on the emulator) makes every sync call a no-op so fixtures can never
-        // read or write the real CouchDB. Nothing else checks this flag.
-        val e2eNoSync = runCatching {
-            android.provider.Settings.Global.getString(contentResolver, "podcasts_disable_sync")
-        }.getOrNull() == "1"
-        val api = SyncApi(client)
-        sync = SyncEngine(
-            api = api,
-            subs = subs,
-            episodes = episodes,
-            online = { network.online.value && !e2eNoSync },
-            deviceName = { settings.deviceName.value }
-        )
-        playerSync = com.connor.podcasts.sync.PlayerStateSync(
-            context = this,
-            api = api,
-            queue = queue,
-            lastPlayed = lastPlayed,
-            settings = settings,
-            online = { network.online.value && !e2eNoSync },
-            deviceName = { settings.deviceName.value },
-            scope = applicationScope
-        )
-        sync.playerSync = playerSync
-        // Local queue/settings mutations republish the shared player:state
-        // doc (PlayerStateSync suppresses the echo while it adopts remote).
-        queue.onChanged = { playerSync.onLocalChange() }
-        settings.onPlayerStateChanged = { playerSync.onLocalChange() }
-        downloadManager = DownloadManager(this, client, downloads, fetcher)
-        player = PlayerConnection(this, sync)
-        playerSync.player = player
-        player.connect()
+        trace("fetcher+sync-engines", {
+            fetcher = FeedFetcher(client, network)
+            // E2E hermeticity: `adb shell settings put global podcasts_disable_sync 1`
+            // (on the emulator) makes every sync call a no-op so fixtures can never
+            // read or write the real CouchDB. Nothing else checks this flag.
+            val e2eNoSync = runCatching {
+                android.provider.Settings.Global.getString(contentResolver, "podcasts_disable_sync")
+            }.getOrNull() == "1"
+            val api = SyncApi(client)
+            sync = SyncEngine(
+                api = api,
+                subs = subs,
+                episodes = episodes,
+                online = { network.online.value && !e2eNoSync },
+                deviceName = { settings.deviceName.value }
+            )
+            playerSync = com.connor.podcasts.sync.PlayerStateSync(
+                context = this,
+                api = api,
+                queue = queue,
+                lastPlayed = lastPlayed,
+                settings = settings,
+                online = { network.online.value && !e2eNoSync },
+                deviceName = { settings.deviceName.value },
+                scope = applicationScope
+            )
+            sync.playerSync = playerSync
+            // Local queue/settings mutations republish the shared player:state
+            // doc (PlayerStateSync suppresses the echo while it adopts remote).
+            queue.onChanged = { playerSync.onLocalChange() }
+            settings.onPlayerStateChanged = { playerSync.onLocalChange() }
+            downloadManager = DownloadManager(this, client, downloads, fetcher)
+        })
+        trace("player.connect", {
+            player = PlayerConnection(this, sync)
+            playerSync.player = player
+            player.connect()
+        })
         chapters = com.connor.podcasts.player.ChaptersStore(
             client = client,
             episodeOf = { slug, guid ->
@@ -129,13 +162,23 @@ class App : Application() {
         )
         chapters.attach(player)
 
-        Telemetry.event(
-            "app_open",
-            mapOf(
-                "subs" to subs.live().size,
-                "episodes" to episodes.all().size
+        // Cache-first home rows: counts + cover URLs derived off the main
+        // thread (see HomeRowModel). Construction arms the loader; the UI
+        // fills as snapshots land.
+        homeRows = com.connor.podcasts.data.HomeRowModel(applicationScope, subs.subs, episodes, feeds)
+
+        // app_open's counts need the episode states parsed — async now, so
+        // emit when they land instead of reading an empty store at +0ms.
+        applicationScope.launch {
+            episodes.loaded.first { it }
+            Telemetry.event(
+                "app_open",
+                mapOf(
+                    "subs" to subs.live().size,
+                    "episodes" to episodes.all().size
+                )
             )
-        )
+        }
 
         applicationScope.launch {
             sync.pull()
