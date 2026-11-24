@@ -1,3 +1,33 @@
+* v213 — Use default actually changes the volume
+<2026-11-24 Tue>
+
+The per-podcast dB editor's Use default button cleared the stored
+override but never touched the live session preamp, so the playing
+volume stayed at the old offset until the next episode loaded — Connor
+had to drag the slider to 0 dB by hand to get the same effect. The
+cause: the player derives the gain only on episode load
+(=adoptSessionItem= / =setItems=), and only the player-screen slider
+pushed it inline; Use default (and the podcast screen's GainPanel)
+wrote stored state only.
+
+The push now lives in =App.updateSubscription= via
+=sessionGainAfterSubWrite=: a write to the loaded podcast re-applies
+exactly the value an episode load would derive from the written state,
+so Use default, the player slider, and the GainPanel all land the
+identical session gain and no write path can diverge from a load. The
+slider's inline =Preamp.set= is gone — one push path. Writes to other
+podcasts push nothing; a re-asserted equal value is a no-op on the
+service's appliedGain guard.
+
+Tests: =ModelsTest= pins Use-default == slider-to-default for effective
+offset and applied gain (millibel encoding) from a non-default stored
+offset, plus no-push for other podcasts. 05-volume gained a measured
+Use default leg (from -5 dB, captured RMS must return to baseline
+within 2 dB) and an =UNFOLDED=1= posture mode (real =emu unfold= on a
+fold AVD, wm override fallback); run folded and unfolded on the build host
+fold AVD, both passing (-5 attenuates ~5.2-5.3 dB, Use default restores
+baseline at 0.00 dB delta).
+
 * v212 — Wear controls again + a launch you can actually tap
 <2026-11-24 Tue>
 
