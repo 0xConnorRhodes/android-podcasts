@@ -155,6 +155,7 @@ class PlaybackService : MediaSessionService() {
             }
         )
             .setSessionActivity(pendingIntent)
+            .setCallback(sessionCallback)
             .build()
 
         // Attach the preamp: re-attach whenever the player's audio session
@@ -248,6 +249,38 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
+    // Playback resumption: an external play (watch controls, Bluetooth,
+    // assistant) arrives while the session player is still empty on a fresh
+    // process. Without this the button press was swallowed — the watch
+    // showed no metadata and play/pause did nothing until the in-app
+    // restore happened to land, and a press inside that window was lost
+    // outright (the v210 cold-start regression). Resolve off main: the
+    // resolver waits (bounded) on the async stores + feed cache.
+    private val resumptionExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "resumption").apply { isDaemon = true }
+    }
+
+    // The resumption hook lives on the session's Callback (media3 1.5):
+    // media3 calls it when a media button requests playback while the
+    // session player is still empty (fresh process, watch/Bluetooth).
+    private val sessionCallback = object : MediaSession.Callback {
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo
+        ): com.google.common.util.concurrent.ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val app = applicationContext as? com.connor.podcasts.App
+            if (app == null) {
+                return com.google.common.util.concurrent.Futures.immediateFailedFuture(
+                    java.io.IOException("no app")
+                )
+            }
+            return com.google.common.util.concurrent.Futures.submit(
+                java.util.concurrent.Callable { app.player.resolveResumptionItems() },
+                resumptionExecutor
+            )
+        }
+    }
+
     override fun onDestroy() {
         val sessionPlayer = mediaSession?.player
         com.connor.podcasts.telemetry.Telemetry.event(
@@ -261,6 +294,7 @@ class PlaybackService : MediaSessionService() {
         playbackTelemetry?.stop()
         playbackTelemetry = null
         scope.cancel()
+        resumptionExecutor.shutdown()
         preamp?.release()
         preamp = null
         mediaSession?.run {

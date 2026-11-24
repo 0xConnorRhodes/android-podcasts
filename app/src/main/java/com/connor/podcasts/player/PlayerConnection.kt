@@ -243,7 +243,8 @@ class PlayerConnection(
         // position Connor asked for: the intro skip must not move it.
         loadEpisode(
             c, sub, episode, startPositionMs ?: startMs, startPlayback = true,
-            applySkipFirst = startPositionMs == null
+            applySkipFirst = startPositionMs == null,
+            coverUrl = a.feeds.peek(sub.slug)?.coverUrl
         )
     }
 
@@ -400,14 +401,26 @@ class PlayerConnection(
                         "ageMs" to (System.currentTimeMillis() - last.savedAtMs)
                     )
                 )
-                decision to (sub to episode)
-            }.let { (decision, resolved) ->
+                // Cover art for the session metadata: we're off main, so a
+                // cold cache may read the feed file here.
+                val cover = if (decision == RestoreDecision.RESTORE_PAUSED) {
+                    a.feeds.getOrLoad(last.slug)?.coverUrl
+                } else null
+                Triple(decision, sub to episode, cover)
+            }.let { (decision, resolved, cover) ->
                 val (sub, episode) = resolved
+                // A session-side playback resumption (watch/Bluetooth press
+                // resolved by PlaybackService) may have landed while we
+                // waited out the stores — the session already holds its
+                // episode. Loading over it would restart it PAUSED (the
+                // v211 cold-play regression): skip the restore entirely.
+                if (c.currentMediaItem != null) return@let
                 when (decision) {
                     RestoreDecision.RESTORE_PAUSED -> loadEpisode(
                         c, sub!!, episode!!,
                         a.episodes.get(last.slug, last.guid)?.positionMs ?: 0L,
-                        startPlayback = false
+                        startPlayback = false,
+                        coverUrl = cover
                     )
                     RestoreDecision.SKIP_FINISHED -> Unit // pointer kept, nothing restored
                     RestoreDecision.UNRESTORABLE_CLEAR -> {
@@ -421,6 +434,111 @@ class PlayerConnection(
         }
     }
 
+    /** The session player received an item this side didn't load — media
+     *  button / Wear / Bluetooth playback resumption resolved by
+     *  [resolveResumptionItems] and applied by the system resolver.
+     *  Adopt its key and start position so position tracking, persistence,
+     *  skip bookkeeping and end-of-episode handling treat it as current
+     *  (same semantics as loadEpisode's onLoad, without controller calls).
+     *  Main thread. */
+    fun adoptSessionItem(slug: String, guid: String, startMs: Long) {
+        currentKey = slug to guid
+        skipLastFiredKey = null
+        markPlayedKey = null
+        syncedRemotePosition = null
+        positionTracker.onLoad(startMs)
+        Telemetry.event(
+            "session_resumption",
+            mapOf("slug" to slug, "positionMs" to startMs)
+        )
+    }
+
+    /** What an external play (watch, Bluetooth, assistant) should resume
+     *  when the session player is empty after process death: the last-played
+     *  episode, at its saved position, with full session metadata (title,
+     *  podcast, artwork). Called OFF the main thread by
+     *  PlaybackService.onPlaybackResumption — a watch cold start races the
+     *  async stores here, so this waits (bounded) for the states load and
+     *  the feed cache. Throws when there is nothing to resume, which fails
+     *  the future and the resolver gives up. */
+    fun resolveResumptionItems(): androidx.media3.session.MediaSession.MediaItemsWithStartPosition {
+        val a = app.applicationContext as App
+        // All of this runs on the resumption executor thread (never main):
+        // a watch cold start races the async stores here, so wait (bounded)
+        // for the states load and the feed cache.
+        val resolved = kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeoutOrNull(2_000) { a.episodes.loaded.first { it } }
+            val last = a.lastPlayed.get()
+                ?: throw java.io.IOException("nothing to resume: no last-played pointer")
+            val sub = a.subs.bySlug(last.slug)
+                ?: throw java.io.IOException("nothing to resume: subscription gone")
+            val episode = a.feeds.getOrLoad(last.slug)?.episodes?.firstOrNull { it.guid == last.guid }
+                ?: throw java.io.IOException("nothing to resume: episode gone from feed")
+            val decision = decideRestore(sub, episode, a.episodes.get(last.slug, last.guid))
+            if (decision != RestoreDecision.RESTORE_PAUSED) {
+                throw java.io.IOException("nothing to resume: $decision")
+            }
+            val positionMs = a.episodes.get(last.slug, last.guid)?.positionMs ?: 0L
+            val cover = a.feeds.getOrLoad(last.slug)?.coverUrl
+            ResolvedResume(last, sub, episode, positionMs, cover)
+        }
+        val file = a.downloadManager.fileFor(resolved.sub, resolved.episode)
+        val uri: Uri = file?.let { Uri.fromFile(it) }
+            ?: Uri.parse(enclosureTransportUrl(resolved.episode.enclosureUrl))
+        val item = MediaItem.Builder()
+            .setMediaId("${resolved.sub.slug}\t${resolved.episode.guid}")
+            .setUri(uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(resolved.episode.title)
+                    .setArtist(resolved.sub.title)
+                    .also { m -> resolved.cover?.let { c -> m.setArtworkUri(Uri.parse(c)) } }
+                    .build()
+            )
+            .build()
+        // Adopt the bookkeeping on main once the resolver is handed the
+        // item, and apply this podcast's preamp for the session. The
+        // triggering play press is replayed by media3 only on the
+        // controller path; legacy media-button dispatches apply the items
+        // PAUSED — so this side presses play once the session player
+        // actually holds the item (resumption is only ever triggered BY a
+        // play request, so playing matches the user's intent).
+        scope.launch {
+            adoptSessionItem(resolved.sub.slug, resolved.episode.guid, resolved.positionMs)
+            Preamp.set(effectiveGainDb(resolved.sub, a.settings.defaultGainDb.value))
+            val c = kotlinx.coroutines.withTimeoutOrNull(4_000) {
+                var cc: MediaController? = _controller.value
+                while (cc == null) {
+                    kotlinx.coroutines.delay(100)
+                    cc = _controller.value
+                }
+                cc
+            } ?: return@launch
+            kotlinx.coroutines.withTimeoutOrNull(4_000) {
+                while (c.currentMediaItem == null) kotlinx.coroutines.delay(100)
+            } ?: return@launch
+            c.play()
+        }
+        Telemetry.event(
+            "playback_resumption",
+            mapOf(
+                "slug" to resolved.sub.slug,
+                "positionMs" to resolved.positionMs
+            )
+        )
+        return androidx.media3.session.MediaSession.MediaItemsWithStartPosition(
+            listOf(item), 0, resolved.positionMs
+        )
+    }
+
+    private data class ResolvedResume(
+        val last: com.connor.podcasts.data.LastPlayed,
+        val sub: Subscription,
+        val episode: Episode,
+        val positionMs: Long,
+        val cover: String?
+    )
+
     /** Shared load path for play + restore: build the MediaItem, seek to
      *  [startMs], prepare; play only when [startPlayback].
      *  [applySkipFirst] applies the podcast's skip-first setting to the
@@ -431,7 +549,10 @@ class PlayerConnection(
         episode: Episode,
         startMs: Long,
         startPlayback: Boolean,
-        applySkipFirst: Boolean = true
+        applySkipFirst: Boolean = true,
+        /** Cover art for the session metadata (Wear/lockscreen). Resolve
+         *  off main before calling — callers on main pass [FeedCache.peek]. */
+        coverUrl: String? = null
     ) {
         val a = app.applicationContext as App
         val file = a.downloadManager.fileFor(sub, episode)
@@ -474,6 +595,7 @@ class PlayerConnection(
                 MediaMetadata.Builder()
                     .setTitle(episode.title)
                     .setArtist(sub.title)
+                    .also { m -> coverUrl?.let { m.setArtworkUri(Uri.parse(it)) } }
                     .build()
             )
             .build()

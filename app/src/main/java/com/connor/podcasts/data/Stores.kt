@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -286,6 +288,25 @@ class FeedCache(context: Context) {
         val f = dir.resolve("$slug.json")
         if (f.isFile) feedFromJson(JSONObject(f.readText())).also { mem[slug] = it } else null
     }.getOrNull()
+
+    /** Memory hit only — no disk read. UI composition paths use this (a
+     *  miss pairs with [loadAsync] + observing [version]) so composing a
+     *  screen can never block on a feed file. */
+    fun peek(slug: String): FeedSnapshot? = mem[slug]
+
+    /** Snapshot from memory, triggering + awaiting a background load on a
+     *  miss (bounded — cold starts on a watch can race the loader). Safe
+     *  from any thread, never blocks a caller on main. For non-UI
+     *  resolvers like the media session's playback resumption; UI paths
+     *  use [peek]/[loadAsync]/[version]. */
+    suspend fun getOrLoad(slug: String): FeedSnapshot? {
+        mem[slug]?.let { return it }
+        loadAsync(slug)
+        withTimeoutOrNull(1500) {
+            version.first { mem[slug] != null }
+        }
+        return mem[slug]
+    }
 
     /** Warm [mem] for [slug] off the caller's thread; bumps [version] when
      *  done (idempotent while in flight). */

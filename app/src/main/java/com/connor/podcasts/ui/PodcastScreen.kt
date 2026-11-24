@@ -130,7 +130,42 @@ fun PodcastScreen(
     val nowPlaying by app.player.nowPlaying.collectAsState()
     val downloads by app.downloads.records.collectAsState()
     val defaultGain by app.settings.defaultGainDb.collectAsState()
-    var snapshot by remember(slug) { mutableStateOf(app.feeds.get(slug)) }
+    // Cache-first: compose from the memory cache only — a cold cache used
+    // to read + org.json-parse the feed file HERE, on the main thread,
+    // between the row tap and a usable page (the v210 responsiveness
+    // regression). On a miss, load in the background and fill in when the
+    // FeedCache version bumps (covers pull-to-refresh, which put()s and
+    // bumps too).
+    var snapshot by remember(slug) { mutableStateOf(app.feeds.peek(slug)) }
+    val feedsVersion by app.feeds.version.collectAsState()
+    LaunchedEffect(slug, feedsVersion) {
+        if (snapshot == null) snapshot = app.feeds.peek(slug)
+    }
+    LaunchedEffect(slug) { app.feeds.loadAsync(slug) }
+    // Startup profiling: when this page first composes and when its episode
+    // data is actually on screen (snapshot parse landed), so cold-start
+    // traces can separate "navigation happened" from "content rendered"
+    // (read alongside the tap timestamp in the interaction bench).
+    var loggedPodcastCompose by remember(slug) { mutableStateOf(false) }
+    var loggedPodcastData by remember(slug) { mutableStateOf(false) }
+    if (!loggedPodcastCompose) {
+        loggedPodcastCompose = true
+        android.util.Log.d(
+            "StartupTrace",
+            "podcast composed slug=$slug rows=${snapshot?.episodes?.size ?: 0} +${
+                android.os.SystemClock.uptimeMillis() - android.os.Process.getStartUptimeMillis()
+            }ms"
+        )
+    }
+    if (!loggedPodcastData && snapshot != null) {
+        loggedPodcastData = true
+        android.util.Log.d(
+            "StartupTrace",
+            "podcast data slug=$slug rows=${snapshot?.episodes?.size ?: 0} +${
+                android.os.SystemClock.uptimeMillis() - android.os.Process.getStartUptimeMillis()
+            }ms"
+        )
+    }
     var refreshing by remember { mutableStateOf(false) }
     var showUnsubscribe by remember { mutableStateOf(false) }
     var showArchiveConfirm by remember(slug) { mutableStateOf(false) }
@@ -583,7 +618,7 @@ fun PodcastScreen(
                             scope.launch {
                                 refreshing = true
                                 app.refreshAll()
-                                snapshot = app.feeds.get(slug)
+                                snapshot = app.feeds.peek(slug)
                                 refreshing = false
                             }
                         }) { Text("Refresh") }

@@ -51,14 +51,16 @@ class HomeRowModel(
 
     init {
         scope.launch {
+            // Kick the feed loader for every live subscription immediately:
+            // warm memory ASAP so early taps never race a cold cache
+            // (serial on FeedCache's loader thread, version bumps as each
+            // lands). Counts still wait for the states load below.
+            val live = subs.value.filter { !it.deleted && !it.archived }
+            for (sub in live) feeds.loadAsync(sub.slug)
             // Counts read the finished flags: hold everything until the
             // states blob is parsed, so rows never flash "all unplayed"
             // against an empty states map.
             episodes.loaded.first { it }
-            // Kick the feed loader for every live subscription up front —
-            // serial on FeedCache's loader thread, version bumps as each lands.
-            val live = subs.value.filter { !it.deleted && !it.archived }
-            for (sub in live) feeds.loadAsync(sub.slug)
             combine(subs, episodes.states, feeds.version) { s, _, _ -> s }
                 .debounce(DEBOUNCE_MS)
                 .collectLatest { subsList ->
