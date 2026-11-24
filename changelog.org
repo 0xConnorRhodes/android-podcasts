@@ -1,3 +1,63 @@
+* v210 — cold start renders the subscriptions list instantly
+<2026-11-23 Mon>
+
+Connor's report (with a screen recording): from a cold start, the
+Podcasts icon took ~2.5s before the subscriptions list was populated
+and usable — a dim empty list, then rows and artwork popping in. With
+a realistic library (13 subs, ~4.7k episode states, ~3.9k unplayed)
+seeded on the phone and the fold AVD, the baseline reproduced it:
+StartupTrace + StrictMode named every blocker, all on the main thread
+between tap and first frame:
+
+- =App.onCreate= parsed the whole multi-MB episode-states JSON in the
+  =EpisodeStore= constructor (220ms on the 8a, ~470ms on the AVD).
+- =HomeScreen= composed each visible row with a synchronous
+  =FeedCache.get= — a cold file read + org.json parse of feed caches
+  up to 2.2MB per row — plus =unplayedFor= counting thousands of
+  episodes per row: ~10 StrictMode =DiskReadViolation=s during
+  composition and ~1.9s from composition-done to first frame.
+- =PlayerConnection.tryRestoreLastPlayed= re-read feed files on main
+  from the MediaController listener.
+
+Now the subscriptions page is cache-first (new =HomeRowModel=):
+rows render immediately from the subscriptions store (title + lettered
+placeholder, tappable at once), while episode counts, unplayed counts
+and cover URLs derive on a background scope as the episode states
+finish loading and a single-threaded loader parses each feed cache
+(200ms debounce, so the 5s playback position saves don't retrigger
+full recounts). Computing the rows also warms =FeedCache='s memory
+for every live subscription, so podcast pages, the New inbox and the
+queue read snapshots from memory afterwards — and version bumps fix
+stale rows after pull-to-refresh (the old =remember(sub.slug)= cached
+the snapshot until the slug changed). =EpisodeStore= parses on a
+background thread and merges under any entries that landed first;
+=persist()= is gated until the load lands so a pre-load write can
+never shrink the blob on disk. The last-played restore resolves
+off-main (waiting out the states load, so restores keep their saved
+position instead of reading an empty map as position 0) and only the
+media3 calls hop to main. Nothing network moved onto the launch path
+(sync was already off it); playback, sync correctness and the archive
+feature are untouched — the full e2e suite passes.
+
+Startup profiling stays in the debug build: a StrictMode policy and
+=StartupTrace= stage logs (per-store constructor costs, first populated
+home composition) — the tooling that named the blockers here.
+
+Measured the same way before/after (force-stop; =am start -W=; poll
+the ui dump for a populated row; 5 cold starts; medians):
+the phone first frame 2.23s → 1.08s, populated-and-tappable
+2.38s → 1.22s; fold AVD folded 5.6s → 3.2s, unfolded ~4.4s → ~3.3s
+(the AVD floor there is SwiftShader/art framework cost, not app work).
+
+E2E: 05-volume's entry flow was stale twice over — the row tap has
+opened the episode sheet for a while (the sheet's Play button plays,
+not the row), and its =state:started= grep missed active playback on
+the API 35 image while the wav capture was genuinely growing. The
+scenario now plays from the sheet and reads "audio flowing" from the
+wav file it measures anyway; verified end-to-end against a
+wav-booted AVD (podcasts −5 dB dial attenuates captured output
+5.39 dB, reference ~5 dB).
+
 * v209 — Settings shows the running version
 <2026-11-23 Mon>
 
