@@ -103,8 +103,25 @@ class EpisodeStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("episodes", Context.MODE_PRIVATE)
 
-    private val flow = MutableStateFlow(load())
+    // The states blob is the app's biggest store (months of listening =
+    // multi-MB JSON) and it sat on the critical path: parsing it in this
+    // constructor blocked every cold start (220ms on the Pixel 8a at ~4.6k
+    // states, ~470ms on the AVD; both measured with StartupTrace). The map
+    // now parses on a background thread and MERGES into the flow under any
+    // entries that landed first, so early writes (a sync adopt racing the
+    // load) always win over the stale-on-disk copy, and mutation semantics
+    // stay exactly as they were: inline, synchronous, same flow emissions.
+    // Reads serve whatever is current: empty until the load lands (~200ms
+    // into the launch; UI that depends on states — unplayed counts, the New
+    // inbox — fills in via [loaded] instead of blocking the first frame).
+    private val storeIo = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "episodes-store").apply { isDaemon = true }
+    }
+    private val flow = MutableStateFlow(emptyMap<String, EpisodeState>())
     val states: StateFlow<Map<String, EpisodeState>> = flow
+
+    /** True once the persisted map is parsed and merged into [states]. */
+    val loaded = MutableStateFlow(false)
 
     // States persist off the main thread (see persist). persist() runs on
     // every state touch — the 5s playback position save, mark-played, sync
@@ -119,6 +136,20 @@ class EpisodeStore(context: Context) {
         Thread(r, "episodes-persist").apply { isDaemon = true }
     }
     private val persistQueued = AtomicBoolean(false)
+
+    init {
+        storeIo.execute {
+            val persisted = load()
+            val merged = flow.value.toMutableMap()
+            for ((k, v) in persisted) merged.putIfAbsent(k, v)
+            flow.value = merged
+            loaded.value = true
+            // Re-persist the merged map: any pre-load writes skipped their
+            // persist (see persist), and one write here covers them plus the
+            // loaded state in one disk pass.
+            persist()
+        }
+    }
 
     fun key(slug: String, guid: String) = "$slug\t$guid"
 
@@ -199,6 +230,11 @@ class EpisodeStore(context: Context) {
     }
 
     private fun persist() {
+        // Pre-load writes must NOT hit disk: flow.value is only the early
+        // partial map then, and persisting it would shrink the blob (and a
+        // crash before the merge would lose the rest for good). The merge
+        // task persists the full map once loaded; bursts coalesce below.
+        if (!loaded.value) return
         persistQueued.set(true)
         persistPool.execute {
             // Only the first task of a burst serializes: it reads the
@@ -224,10 +260,50 @@ class FeedCache(context: Context) {
     private val dir = context.applicationContext.filesDir.resolve("feeds").apply { mkdirs() }
     private val mem = java.util.concurrent.ConcurrentHashMap<String, FeedSnapshot>()
 
+    // Feed snapshots are the other cold-start blocker: each is a full RSS
+    // archive serialized to JSON (the big ones are MBs), and screens used to
+    // read them synchronously in composition — ~13 cold file reads + org.json
+    // parses on the main thread before the first frame. [loadAsync] parses on
+    // a background loader and bumps [version]; startup renders rows without
+    // snapshots and fills counts/artwork as bumps arrive, which also warms
+    // [mem] for every later synchronous reader (podcast pages, queue, New).
+    private val loader = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "feeds-load").apply { isDaemon = true }
+    }
+    private val loading = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    )
+    private val _version = MutableStateFlow(0)
+    /** Bumps whenever a snapshot lands in memory ([loadAsync] or [put]). */
+    val version: StateFlow<Int> = _version
+
+    /** Memory hit, else a synchronous disk read + parse. Only call from a
+     *  background thread (or after [loadAsync] confirmed the snapshot is
+     *  warm) — this is exactly the disk read StrictMode used to flag.
+     *  [feedFromJson] re-parses on every miss, so callers should prefer
+     *  mem hits; the background loader guarantees them after startup. */
     fun get(slug: String): FeedSnapshot? = mem[slug] ?: runCatching {
         val f = dir.resolve("$slug.json")
         if (f.isFile) feedFromJson(JSONObject(f.readText())).also { mem[slug] = it } else null
     }.getOrNull()
+
+    /** Warm [mem] for [slug] off the caller's thread; bumps [version] when
+     *  done (idempotent while in flight). */
+    fun loadAsync(slug: String) {
+        if (mem.containsKey(slug) || !loading.add(slug)) return
+        loader.execute {
+            try {
+                val f = dir.resolve("$slug.json")
+                if (f.isFile) {
+                    runCatching { feedFromJson(JSONObject(f.readText())) }.getOrNull()
+                        ?.let { mem[slug] = it }
+                }
+            } finally {
+                loading.remove(slug)
+                _version.value = _version.value + 1
+            }
+        }
+    }
 
     fun put(slug: String, snapshot: FeedSnapshot) {
         mem[slug] = snapshot
@@ -236,6 +312,7 @@ class FeedCache(context: Context) {
             tmp.writeText(snapshot.toJson().toString())
             tmp.renameTo(dir.resolve("$slug.json"))
         }
+        _version.value = _version.value + 1
     }
 }
 
