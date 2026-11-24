@@ -52,7 +52,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts.App
+import com.connor.podcasts.data.FeedSnapshot
 import com.connor.podcasts.data.Subscription
+import com.connor.podcasts.data.matchesContentFilter
 import kotlinx.coroutines.launch
 
 /**
@@ -72,7 +74,7 @@ fun HomeScreen(
 ) {
     val app = App.get()
     val subs by app.subs.subs.collectAsState()
-    val rowInfo by app.homeRows.rows.collectAsState()
+    val states by app.episodes.states.collectAsState()
     val downloads by app.downloads.records.collectAsState()
     val gridView by app.settings.gridView.collectAsState()
     val gridShowTitles by app.settings.gridShowTitles.collectAsState()
@@ -86,20 +88,10 @@ fun HomeScreen(
     // live in the archive list (three-dot menu).
     val live = subs.filter { !it.deleted && !it.archived }
 
-    // Startup profiling: one log line on the first composition pass with
-    // row data present, so cold-start traces can compare "first frame"
-    // against "rows actually on screen" (read alongside App.onCreate's
-    // stage timings, tag StartupTrace).
-    val loggedPopulated = remember { mutableStateOf(false) }
-    if (!loggedPopulated.value && live.isNotEmpty()) {
-        loggedPopulated.value = true
-        android.util.Log.d(
-            "StartupTrace",
-            "home composed rows=${live.size} +${
-                android.os.SystemClock.uptimeMillis() - android.os.Process.getStartUptimeMillis()
-            }ms"
-        )
-    }
+    fun unplayedFor(sub: Subscription, snapshot: FeedSnapshot?): Int =
+        snapshot?.episodes?.count { ep ->
+            ep.matchesContentFilter(sub) && states["${sub.slug}\t${ep.guid}"]?.finished != true
+        } ?: 0
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -236,11 +228,11 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     items(live, key = { it.slug }) { sub ->
-                        val info = rowInfo[sub.slug]
+                        val snapshot = remember(sub.slug) { app.feeds.get(sub.slug) }
                         GridCell(
                             sub = sub,
-                            coverUrl = info?.coverUrl,
-                            unplayed = info?.unplayed ?: 0,
+                            snapshot = snapshot,
+                            unplayed = unplayedFor(sub, snapshot),
                             showTitle = gridShowTitles,
                             onClick = { onOpenPodcast(sub.slug) }
                         )
@@ -249,12 +241,11 @@ fun HomeScreen(
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(live, key = { it.slug }) { sub ->
-                        val info = rowInfo[sub.slug]
+                        val snapshot = remember(sub.slug) { app.feeds.get(sub.slug) }
                         SubscriptionRow(
                             sub = sub,
-                            coverUrl = info?.coverUrl,
-                            episodeCount = info?.episodeCount,
-                            unplayed = info?.unplayed ?: 0,
+                            snapshot = snapshot,
+                            unplayed = unplayedFor(sub, snapshot),
                             hasActiveDownload = downloads.values.any {
                                 it.slug == sub.slug && (it.state == com.connor.podcasts.data.DownloadState.QUEUED
                                     || it.state == com.connor.podcasts.data.DownloadState.RUNNING)
@@ -278,13 +269,11 @@ fun HomeScreen(
 }
 
 /** AntennaPod grid tile: square cover art with an unplayed-count badge and
- *  an optional title underneath. Cover URL + counts come from HomeRowModel
- *  (derived off main); a row renders the lettered placeholder until its
- *  info lands, then fills in. */
+ *  an optional title underneath. */
 @Composable
 private fun GridCell(
     sub: Subscription,
-    coverUrl: String?,
+    snapshot: FeedSnapshot?,
     unplayed: Int,
     showTitle: Boolean,
     onClick: () -> Unit
@@ -296,7 +285,7 @@ private fun GridCell(
     ) {
         Box {
             PodcastArtwork(
-                coverUrl = coverUrl,
+                coverUrl = snapshot?.coverUrl,
                 title = sub.title,
                 contentDescription = sub.title,
                 cornerRadius = 10.dp,
@@ -336,8 +325,7 @@ private fun GridCell(
 @Composable
 private fun SubscriptionRow(
     sub: Subscription,
-    coverUrl: String?,
-    episodeCount: Int?,
+    snapshot: FeedSnapshot?,
     unplayed: Int,
     hasActiveDownload: Boolean,
     onClick: () -> Unit
@@ -350,7 +338,7 @@ private fun SubscriptionRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         PodcastArtwork(
-            coverUrl = coverUrl,
+            coverUrl = snapshot?.coverUrl,
             title = sub.title,
             contentDescription = null,
             cornerRadius = 8.dp,
@@ -367,22 +355,16 @@ private fun SubscriptionRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (episodeCount == null) {
-                // Counts derive off-main (HomeRowModel); hold the line open
-                // until they land so rows don't jump when they do.
-                Text(" ", style = MaterialTheme.typography.bodySmall)
-            } else {
-                val summary = buildString {
-                    append(episodeCount).append(" episodes")
-                    if (unplayed > 0) append(" · $unplayed unplayed")
-                    if (sub.source == "yt") append(" · video channel")
-                }
-                Text(
-                    summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            val summary = buildString {
+                append(snapshot?.episodes?.count { it.matchesContentFilter(sub) } ?: 0).append(" episodes")
+                if (unplayed > 0) append(" · $unplayed unplayed")
+                if (sub.source == "yt") append(" · video channel")
             }
+            Text(
+                summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         if (hasActiveDownload) {
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
