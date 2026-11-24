@@ -12,6 +12,14 @@
 # The two deltas must agree within 1.5 dB. (audio_preamp's own scaling was
 # already verified against dialed values in its 05-volume scenario.)
 #
+# Leg 3 (Use default regression, v135): from the -5 state, tapping "Use
+# default" must bring the captured loudness back to baseline — it used to
+# clear only the stored override and leave the live session gain at -5.
+#
+# Posture: UNFOLDED=1 runs the whole scenario on the near-square unfolded
+# window (wm override, as in 10-queue's unfolded legs). Reset first so a
+# failed earlier run cannot leave the override stuck on the AVD.
+#
 # REQUIREMENT: the emulator must be booted with the wav backend, e.g.
 #   QEMU_AUDIO_DRV=wav QEMU_WAV_PATH=/tmp/emuaudio-podcasts.wav \
 #     emulator -avd forge-test-podcasts-vol -no-window -no-boot-anim \
@@ -24,6 +32,13 @@ SIBLING_APK=/home/developer/builds/apk/apps/android/audio_preamp/app/build/outpu
 PREPKG=com.connor.audiopreamp
 
 vol_diag() { echo "[05-volume] $*"; }
+
+adb_e shell wm size reset >/dev/null 2>&1 || true
+adb_e shell wm density reset >/dev/null 2>&1 || true
+if [ "${UNFOLDED:-0}" = "1" ]; then
+    adb_e shell wm size 2076x2152
+    adb_e shell wm density 480
+fi
 
 [ -f "$WAV" ] || {
     echo "e2e: FAIL — $WAV missing; boot the emulator with QEMU_AUDIO_DRV=wav (see header)" >&2
@@ -65,7 +80,7 @@ cat > "$FIXTURE_DIR/feed.xml" <<'XML'
 XML
 python3 -m http.server 8123 --directory "$FIXTURE_DIR" >/dev/null 2>&1 &
 HTTPD_PID=$!
-trap 'kill $HTTPD_PID 2>/dev/null || true' EXIT
+trap 'kill $HTTPD_PID 2>/dev/null || true; adb_e shell wm size reset >/dev/null 2>&1 || true; adb_e shell wm density reset >/dev/null 2>&1 || true' EXIT
 adb_e reverse tcp:8123 tcp:8123
 
 # --- RMS of the CURRENT steady regime ----------------------------------------
@@ -182,36 +197,29 @@ D_P2=$(python3 -c "print(f'{20 * __import__(\"math\").log10($R1 / $R2):.2f}')")
 vol_diag "podcasts at ${DIALED} dB: rms $R2 (delta ${D_P2} dB)"
 e2e_screenshot 02-podcasts-minus5
 
-# --- restore podcasts to 0 (label-driven; slider taps are imprecise) --------
-restore_to_zero() {
-  for try in 1 2 3 4 5; do
-    adb_e shell uiautomator dump /data/local/tmp/u05.xml >/dev/null 2>&1
-    V=$(adb_e shell cat /data/local/tmp/u05.xml 2>/dev/null | python3 -c "
+# --- leg 3: Use default must actually change the volume ---------------------
+# Regression (v135): Use default cleared the stored override but left the
+# live session gain at -5 — Connor had to drag the slider to 0 by hand.
+# From the -5 state, Use default must land the volume back at the default
+# (0 dB) loudness: the label must read "Preamp 0 dB (default)" (override
+# cleared) and the captured RMS must return to baseline within 2 dB —
+# identical to what dragging the slider to 0 produces.
+e2e_tap_text "Use default"
+sleep 2
+adb_e shell uiautomator dump /data/local/tmp/u05.xml >/dev/null 2>&1
+USEDEF=$(adb_e shell cat /data/local/tmp/u05.xml 2>/dev/null | python3 -c "
 import re, sys
-m = re.search(r'Preamp (-?\\d+) dB', sys.stdin.read())
-print(m.group(1) if m else 'none')")
-    [ "$V" = "0" ] && return 0
-    read SX SY EX EY <<< "$(python3 - <<'PY'
-import re
-txt = open("/tmp/u05.xml", errors="replace").read()
-m = re.search(r'class="android.widget.SeekBar"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', txt)
-left, top, right, bot = map(int, m.groups())
-print(left + (right-left)//2, (top+bot)//2)
-PY
-)"
-    adb_e shell input tap "$SX" "$SY"
-    sleep 3
-  done
-  return 1
-}
-restore_to_zero || { echo "e2e: FAIL — could not restore podcasts slider to 0" >&2; exit 1; }
+m = re.search(r'Preamp (-?\d+) dB \(default\)', sys.stdin.read())
+print('yes' if m and m.group(1) == '0' else 'no')")
+[ "$USEDEF" = "yes" ] || { echo "e2e: FAIL — after Use default the label is not 'Preamp 0 dB (default)'" >&2; exit 1; }
 L3=$(wsize)
 wait_captured "$L3" 30 || { echo "e2e: FAIL — capture stalled" >&2; exit 1; }
 R3=$(regime_rms "$(wsize)")
-BACK=$(python3 -c "print(f'{abs(20 * __import__(\"math\").log10($R1 / $R3)):.2f}')")
-vol_diag "podcasts back at 0: rms $R3 (|delta| ${BACK} dB)"
-okb=$(python3 -c "print(1 if float('$BACK') <= 2.0 else 0)")
-[ "$okb" = "1" ] || { echo "e2e: FAIL — resetting podcasts to 0 did not restore loudness (|delta| ${BACK} dB)" >&2; exit 1; }
+D_UD=$(python3 -c "print(f'{20 * __import__(\"math\").log10($R1 / $R3):.2f}')")
+vol_diag "Use default from ${DIALED} dB: rms $R3 (delta vs baseline ${D_UD} dB)"
+okud=$(python3 -c "print(1 if abs(float('$D_UD')) <= 2.0 else 0)")
+[ "$okud" = "1" ] || { echo "e2e: FAIL — Use default left the volume at the old gain (delta ${D_UD} dB)" >&2; exit 1; }
+e2e_screenshot 03-use-default
 
 # --- reference: audio_preamp's scaling is pinned by its own 05-volume ---
 # scenario (-6.02 dB captured at -6, 0.52 at -0.5) and re-measured on a
@@ -222,8 +230,5 @@ okb=$(python3 -c "print(1 if float('$BACK') <= 2.0 else 0)")
 # same ~1 dB-per-unit reference.
 vol_diag "reference: audio_preamp measures 1.00 dB per unit (its 05-volume)"
 
-# cleanup: restore the podcast to default (no gain) and screenshot
-e2e_tap_text "Use default" 2>/dev/null || true
-sleep 2
 e2e_screenshot 04-done
-vol_diag "PASS — podcasts slider attenuates captured output ${D_P2} dB at the -5 dial (reference: ~5 dB)"
+vol_diag "PASS — slider attenuated ${D_P2} dB at -5; Use default restored baseline (${D_UD} dB delta)"

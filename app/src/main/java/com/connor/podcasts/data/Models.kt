@@ -123,6 +123,20 @@ fun slugFromFeedUrl(url: String): String {
 fun effectiveGainDb(sub: Subscription?, defaultGainDb: Float): Float =
     sub?.gainDb ?: defaultGainDb
 
+/** The session gain a stored subscription write must leave playing: the
+ *  same value an episode load derives from the written state, but only
+ *  when the write targets the loaded podcast (other podcasts' writes
+ *  change nothing audible). The player derives the gain solely on episode
+ *  load, so updateSubscription pushes this for every write path — Use
+ *  default, either screen's slider — and no path can diverge from a
+ *  load. Returns null when there is nothing to push. */
+fun sessionGainAfterSubWrite(
+    sub: Subscription,
+    defaultGainDb: Float,
+    loadedSlug: String?
+): Float? =
+    if (sub.slug == loadedSlug) effectiveGainDb(sub, defaultGainDb) else null
+
 /** True when [episode] passes [sub]'s content filter (case-insensitive
  *  substring in the chosen field). Blank filter text or a null sub means
  *  everything passes. Applied at display/auto-download time only — the

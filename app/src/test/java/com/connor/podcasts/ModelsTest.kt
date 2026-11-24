@@ -3,6 +3,7 @@ package com.connor.podcasts.data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import com.connor.podcasts.player.Preamp
 
 class ModelsTest {
 
@@ -61,6 +62,45 @@ class ModelsTest {
         assertEquals(-12f, effectiveGainDb(sub, -6f))
         assertEquals(-6f, effectiveGainDb(sub.copy(gainDb = null), -6f))
         assertEquals(-6f, effectiveGainDb(null, -6f))
+    }
+
+    @Test
+    fun `use default write lands the same session gain as slider-to-default`() {
+        // The Use Default regression (v135): the write path cleared the
+        // override but never re-pushed the session gain, so the playing
+        // volume stayed at the stored offset. Both write shapes must
+        // derive the identical effective offset AND applied gain —
+        // divergence between them is the bug.
+        val stored = Subscription(slug = "s", title = "t", feedUrl = "f", gainDb = -5f)
+        val defaultGain = 0f
+        val afterUseDefault = sessionGainAfterSubWrite(
+            stored.copy(gainDb = null), defaultGain, loadedSlug = "s"
+        )
+        val afterSliderToDefault = sessionGainAfterSubWrite(
+            stored.copy(gainDb = 0f), defaultGain, loadedSlug = "s"
+        )
+        assertEquals(defaultGain, afterUseDefault!!)
+        assertEquals(afterUseDefault, afterSliderToDefault)
+        // Applied gain (millibels on the LoudnessEnhancer fallback path)
+        // matches too, so both paths are identical on every audio stack.
+        assertEquals(
+            Preamp.toTargetGain(afterSliderToDefault!!),
+            Preamp.toTargetGain(afterUseDefault)
+        )
+    }
+
+    @Test
+    fun `gain write to another podcast pushes nothing`() {
+        val sub = Subscription(slug = "other", title = "t", feedUrl = "f", gainDb = 3f)
+        assertNull(
+            sessionGainAfterSubWrite(sub.copy(gainDb = null), 0f, loadedSlug = "s")
+        )
+        // And a loaded podcast always pushes something, whatever the field
+        // being written (the push is idempotent when the gain is unchanged).
+        assertEquals(
+            3f,
+            sessionGainAfterSubWrite(sub, 0f, loadedSlug = "other")!!
+        )
     }
 
     @Test
