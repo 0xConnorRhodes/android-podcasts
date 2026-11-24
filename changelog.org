@@ -1,5 +1,10 @@
-* v214 — Wear OS arrows actually skip ±30 s (the fix that reaches the watch)
+* v301 — Wear OS arrows actually skip ±30 s (the fix that reaches the watch)
 <2026-11-24 Tue>
+
+(Numbering note: the worktree's gitignored version.properties seeded for
+the e2e runs made android-release bump 300 → 301 instead of 213 → 214;
+same fix as ever, just a gap in the numbers — see
+$home_repo/apps/android/learnings/android-release-bumps-from-local-version-properties.md.)
 
 v86 made the session advertise the skip-to-next/previous commands and map
 them to the ±30 s skip, and the emulator agreed — =dumpsys= showed both
