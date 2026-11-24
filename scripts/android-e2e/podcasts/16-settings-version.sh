@@ -64,10 +64,17 @@ shot_and_check 01-settings-folded folded
 e2e_tap_text "Back"
 e2e_wait_text "No subscriptions yet" 15
 
-POSTURE=$(adb_e shell cmd device_state print-state 2>/dev/null | tr -dc '0-9' || true)
+# Fold-AVD detection: a fold-profile AVD exposes TWO physical displays
+# (cover + inner). `cmd device_state print-state` alone is NOT enough —
+# plain phone AVDs answer it too (state 0 = NORMAL), which once sent this
+# scenario down the emu fold/unfold path where those are silent no-ops and
+# the "unfolded" legs stay portrait (caught 2026-11-23: all four phone-AVD
+# screenshots were 1080x2340).
+NDISPLAYS=$(adb_e shell dumpsys SurfaceFlinger --display-id 2>/dev/null | grep -c 'Display ' || true)
+note "physical displays: $NDISPLAYS"
 
-# --- unfolded pass ------------------------------------------------------------
-if [ -n "$POSTURE" ]; then
+# --- unfolded pass -------------------------------------------------------------
+if [ "${NDISPLAYS:-0}" -gt 1 ]; then
     # Real fold AVD: unfold (activity recreates — re-navigate), and cycle
     # fold → unfold → fold so inset/stateful drift would show up.
     adb_e emu unfold >/dev/null 2>&1 || true
