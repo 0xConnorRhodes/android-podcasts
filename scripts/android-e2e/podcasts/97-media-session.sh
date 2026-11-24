@@ -79,7 +79,7 @@ EOF
 python3 -m http.server 8128 --directory "$FIXTURE_DIR" >/dev/null 2>&1 &
 HTTPD_PID=$!
 trap 'kill $HTTPD_PID 2>/dev/null || true' EXIT
-adb_e reverse tcp:8128 tcp:8127
+adb_e reverse tcp:8128 tcp:8128
 
 adb_e shell pm clear "$PKG" >/dev/null
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
