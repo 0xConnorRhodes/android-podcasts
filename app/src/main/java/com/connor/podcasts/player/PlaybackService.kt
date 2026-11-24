@@ -123,6 +123,15 @@ class PlaybackService : MediaSessionService() {
             .setSeekBackIncrementMs(30_000)
             .setSeekForwardIncrementMs(30_000)
             .build()
+        // The session timeline carries silent sentinel windows around the
+        // episode (PlayerConnection.loadEpisode — they are what makes the
+        // Wear card's arrows enable). This flag turns the natural end into
+        // a pause AT the episode's true end instead of an auto-transition
+        // into the end sentinel: the finish sequence runs off the
+        // END_OF_MEDIA_ITEM play-when-ready reason (PlayerConnection), the
+        // card keeps its next/previous windows, and the sentinels are never
+        // actually played.
+        player.setPauseAtEndOfMediaItems(true)
         // Telemetry (see PlaybackTelemetry): passive recording of why
         // playback starts and stops, including isPlaying / state /
         // suppression changes — the events whose absence hid one of the
