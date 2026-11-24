@@ -129,11 +129,7 @@ e2e_tap_text "Subscribe"
 e2e_wait_text "E2E Show" 30
 e2e_tap_text "E2E Show"
 e2e_wait_text "E2E Episode One" 30
-# The row tap opens the episode sheet; the sheet's Play button is the
-# play affordance (the old "row click plays" flow predates the sheet).
-e2e_tap_text "E2E Episode One"
-e2e_wait_text "Up next" 10
-e2e_tap_text "Play"
+e2e_tap_text "E2E Episode One"   # row click plays + opens the player
 
 # wait until audio is actually flowing
 for i in $(seq 15); do started && break; sleep 2; done
