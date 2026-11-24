@@ -32,6 +32,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -374,33 +375,48 @@ class PlayerConnection(
     /** Bring back the last-played episode after process death. Paused — the
      *  user taps play to continue (Connor's call: no surprise audio on
      *  open). Kept separate from [play]: a restore must NOT consume a queue
-     *  entry and must NOT overwrite the pointer. */
+     *  entry and must NOT overwrite the pointer.
+     *
+     *  Runs off the main thread: resolving the episode means a feed-cache
+     *  read (up to a multi-MB cold file read + parse) and an episode-states
+     *  read that may wait out the async store load. Only the media3 calls
+     *  hop back to main. */
     private fun tryRestoreLastPlayed(c: MediaController) {
         if (c.currentMediaItem != null) return // live playback, nothing to do
         val a = app.applicationContext as App
         val last = a.lastPlayed.get() ?: return
-        val sub = a.subs.bySlug(last.slug)
-        val episode = a.feeds.get(last.slug)?.episodes?.firstOrNull { it.guid == last.guid }
-        val decision = decideRestore(sub, episode, a.episodes.get(last.slug, last.guid))
-        Telemetry.event(
-            "last_played_restore",
-            mapOf(
-                "result" to decision.name,
-                "ageMs" to (System.currentTimeMillis() - last.savedAtMs)
-            )
-        )
-        when (decision) {
-            RestoreDecision.RESTORE_PAUSED -> loadEpisode(
-                c, sub!!, episode!!,
-                a.episodes.get(last.slug, last.guid)?.positionMs ?: 0L,
-                startPlayback = false
-            )
-            RestoreDecision.SKIP_FINISHED -> Unit // pointer kept, nothing restored
-            RestoreDecision.UNRESTORABLE_CLEAR -> {
-                // The episode itself is gone (unsubscribed / refreshed
-                // away) — the documented legitimate clear. Every other
-                // path keeps the pointer, forever.
-                a.lastPlayed.clear()
+        scope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                // Wait out the async states load so the decision sees real
+                // playback state, not an empty map (position 0 restore bug).
+                a.episodes.loaded.first { it }
+                val sub = a.subs.bySlug(last.slug)
+                val episode = a.feeds.get(last.slug)?.episodes?.firstOrNull { it.guid == last.guid }
+                val decision = decideRestore(sub, episode, a.episodes.get(last.slug, last.guid))
+                Telemetry.event(
+                    "last_played_restore",
+                    mapOf(
+                        "result" to decision.name,
+                        "ageMs" to (System.currentTimeMillis() - last.savedAtMs)
+                    )
+                )
+                decision to (sub to episode)
+            }.let { (decision, resolved) ->
+                val (sub, episode) = resolved
+                when (decision) {
+                    RestoreDecision.RESTORE_PAUSED -> loadEpisode(
+                        c, sub!!, episode!!,
+                        a.episodes.get(last.slug, last.guid)?.positionMs ?: 0L,
+                        startPlayback = false
+                    )
+                    RestoreDecision.SKIP_FINISHED -> Unit // pointer kept, nothing restored
+                    RestoreDecision.UNRESTORABLE_CLEAR -> {
+                        // The episode itself is gone (unsubscribed / refreshed
+                        // away) — the documented legitimate clear. Every other
+                        // path keeps the pointer, forever.
+                        a.lastPlayed.clear()
+                    }
+                }
             }
         }
     }

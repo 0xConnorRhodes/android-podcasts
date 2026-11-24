@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts.App
+import com.connor.podcasts.BuildConfig
 import com.connor.podcasts.data.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -176,6 +177,16 @@ fun SettingsScreen(onBack: () -> Unit) {
                 "Sync: CouchDB ${com.connor.podcasts.net.SyncApi.DB_NAME}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(Modifier.height(20.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(20.dp))
+
+            Text("Version", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.bodyMedium
             )
 
             Spacer(Modifier.height(32.dp))
