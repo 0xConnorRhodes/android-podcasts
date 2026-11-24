@@ -408,15 +408,14 @@ fun PodcastScreen(
                                 // menu): parks the podcast out of updates,
                                 // subscriptions and New. From an archived
                                 // podcast the same slot offers Unarchive, and
-                                // Unsubscribe moves into the menu.
+                                // Unsubscribe moves into the menu. Menu text
+                                // stays the standard color (v207: the accent
+                                // tint read as broken next to the other items;
+                                // only the dialogs' confirm buttons keep the
+                                // accent, as in the approved mock-ups).
                                 if (sub?.archived == true) {
                                     DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "Unarchive",
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        },
+                                        text = { Text("Unarchive") },
                                         onClick = {
                                             showFilterMenu = false
                                             showUnarchiveConfirm = true
@@ -424,12 +423,7 @@ fun PodcastScreen(
                                     )
                                 } else {
                                     DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "Archive",
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        },
+                                        text = { Text("Archive") },
                                         onClick = {
                                             showFilterMenu = false
                                             showArchiveConfirm = true
