@@ -1,3 +1,21 @@
+* v302 — Two-finger tap on the cover-art band toggles play/pause
+<2026-11-25 Wed>
+
+On the full player, a two-finger tap anywhere in the cover art's
+horizontal band now toggles play/pause: on the artwork itself, or beside
+it in the pane (the art is centered, so the band is the whole row the art
+sits in). The detector lives on the cover pane, counts a tap only when
+at least two fingers land together inside the band without travelling
+past touch slop and lift within 500 ms, and consumes the gesture once a
+second finger is down so it cannot also fire the cover's single-finger
+double-tap, the queue button, or the swipe-down collapse / swipe-up
+queue sheet. Single-finger taps keep their existing behavior; the mini
+player is unchanged. The tap rule is a pure function
+(isTwoFingerTap) with unit tests, and the new e2e scenario
+98-two-finger-tap drives real two-finger taps through the MT injector:
+Pause -> Play and Play -> Pause on the art and beside it, in the folded
+portrait posture and the unfolded side-by-side posture.
+
 * v301 — Wear OS arrows actually skip ±30 s (the fix that reaches the watch)
 <2026-11-24 Tue>
 
