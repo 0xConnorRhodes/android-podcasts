@@ -12,8 +12,8 @@
 #   5. two-finger tap beside again: Play -> Pause
 #
 # Playback state is read from the main transport button only: the node
-# whose content-desc is Play/Pause AND whose bounds are >= 150px wide
-# (the 76dp button; episode-row Play icons are smaller).
+# whose content-desc is Play/Pause AND whose bounds are >= 100px wide
+# (the 44dp icon inside the 76dp button; episode-row Play icons are smaller).
 #
 # Two-finger input is injected with the movie_player MT.java injector
 # (app_process multi-pointer injection; the emulator's touch devices
@@ -54,7 +54,7 @@ for node in re.finditer(r"<node [^>]*>", xml):
     bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
     if not bm: continue
     x1, y1, x2, y2 = map(int, bm.groups())
-    if x2 - x1 >= 150:
+    if x2 - x1 >= 100:
         print(dm.group(1)); sys.exit(0)
 sys.exit(1)
 ' 2>/dev/null
@@ -89,7 +89,7 @@ for node in re.finditer(r"<node [^>]*>", xml):
     bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
     if not bm: continue
     x1, y1, x2, y2 = map(int, bm.groups())
-    if x2 - x1 >= 150:
+    if x2 - x1 >= 100:
         print((x1+x2)//2, (y1+y2)//2); sys.exit(0)
 sys.exit(1)
 ') || { echo "e2e: FAIL - no main transport button ($1)" >&2; return 1; }
