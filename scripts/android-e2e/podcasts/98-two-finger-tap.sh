@@ -150,19 +150,26 @@ def colored(x, y):
     o = x * 4
     r, g, b = rows[y][o], rows[y][o + 1], rows[y][o + 2]
     return max(r, g, b) - min(r, g, b) > 30
+# Per row, the longest colored run: the art is the only element with runs
+# over 400px (the transport circle is ~210px). In the side-by-side layout
+# the controls column shares rows with the art, so the art's x-range must
+# come from those long runs themselves, not from all colored pixels.
 art_rows = []
 for y in range(h):
-    run = best = 0
+    run = 0; best = 0; best_end = -1
     for x in range(w):
-        run = run + 1 if colored(x, y) else 0
-        best = max(best, run)
+        if colored(x, y):
+            run += 1
+            if run > best: best, best_end = run, x
+        else:
+            run = 0
     if best > 400:
-        art_rows.append(y)
+        art_rows.append((y, best_end - best + 1, best_end))
 if not art_rows:
     sys.exit("no art square found in screenshot")
-y1, y2 = art_rows[0], art_rows[-1]
-xs = [x for y in range(y1, y2 + 1, 7) for x in range(w) if colored(x, y)]
-print(min(xs), y1, max(xs), y2)
+y1, y2 = art_rows[0][0], art_rows[-1][0]
+x1 = min(r[1] for r in art_rows); x2 = max(r[2] for r in art_rows)
+print(x1, y1, x2, y2)
 PYEOF
 }
 
