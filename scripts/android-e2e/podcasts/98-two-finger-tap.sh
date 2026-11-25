@@ -147,6 +147,7 @@ cat > "$FIXTURE_DIR/feed.xml" <<'XML'
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
 <channel>
   <title>TwoFinger Show</title>
+  <itunes:image href="http://127.0.0.1:8131/cover.png"/>
   <item>
     <title>E2E Episode One</title>
     <guid>tf-1</guid>
@@ -164,6 +165,17 @@ frames = bytearray()
 for i in range(44100 * 120):
     frames += struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 44100)))
 w.writeframes(bytes(frames)); w.close()
+EOF
+python3 - "$FIXTURE_DIR/cover.png" <<'EOF'
+import struct, sys, zlib
+def chunk(t, d):
+    c = struct.pack(">I", len(d)) + t + d
+    return c + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+w = h = 600
+raw = b"".join(b"\x00" + bytes((70, 110, 160, 255)) * w for _ in range(h))
+png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+       + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+open(sys.argv[1], "wb").write(png)
 EOF
 python3 -m http.server 8131 --directory "$FIXTURE_DIR" >/dev/null 2>&1 &
 HTTPD_PID=$!
