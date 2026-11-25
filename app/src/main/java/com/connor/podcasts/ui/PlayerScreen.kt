@@ -499,14 +499,15 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .padding(12.dp)
                                 // Two-finger tap anywhere in the art's
                                 // horizontal band toggles play/pause. The
-                                // band spans this box's full width; its
-                                // vertical range is the centered square's:
-                                // side = min(w, h), centered, in this box's
-                                // local coordinates (pointerInput sits after
-                                // padding, so positions are in that space).
+                                // detector sits on the full pane box (not
+                                // the padded inner box) so taps BESIDE the
+                                // art, in the pane's padding strip, still
+                                // land on it. The band spans the pane's full
+                                // width; its vertical range is the centered
+                                // square's: side = min(w, h) of the inner
+                                // padded area, centered in this box.
                                 // Only a qualifying tap acts: single-finger
                                 // gestures are never consumed (the cover's
                                 // double-tap, the queue button, and the
@@ -547,7 +548,10 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                             event = awaitPointerEvent()
                                             consider(event)
                                         }
-                                        val side = minOf(size.width, size.height).toFloat()
+                                        val pad = 12.dp.toPx()
+                                        val side = minOf(
+                                            size.width - 2 * pad, size.height - 2 * pad
+                                        )
                                         val bandTop = (size.height - side) / 2f - slop
                                         val bandBottom = (size.height + side) / 2f + slop
                                         val allInBand = origins.values.all {
@@ -560,7 +564,10 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                             app.player.togglePlayPause()
                                         }
                                     }
-                                },
+                                }
+                        ) {
+                        Box(
+                            Modifier.fillMaxSize().padding(12.dp),
                             contentAlignment = Alignment.Center
                         ) {
                         Box(Modifier.aspectRatio(1f)) {
@@ -603,6 +610,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                     }
                                 }
                             }
+                        }
                         }
                         }
                     }
