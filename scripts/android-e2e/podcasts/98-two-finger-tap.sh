@@ -97,16 +97,85 @@ sys.exit(1)
     wait_state "Pause" "$1 (after tapping Play)" >/dev/null
 }
 
+# Art bounds from a screenshot: the art square (real image or the lettered
+# placeholder — the fixture's http:// cover is scheme-upgraded to https by
+# the parser, so the placeholder is what renders) is a large solid-color
+# square. Rows whose longest run of colored pixels exceeds 400px belong
+# to the art; the transport button's colored circle is only ~210px wide.
+art_bounds() {
+    e2e_screenshot art-bounds
+    python3 - "$E2E_OUT/art-bounds.png" <<'PYEOF'
+import struct, sys, zlib
+data = open(sys.argv[1], "rb").read()
+assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a png"
+pos, idat, w, h = 8, b"", None, None
+while pos < len(data):
+    (ln,) = struct.unpack(">I", data[pos:pos + 4])
+    typ, chunk = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + ln]
+    pos += 12 + ln
+    if typ == b"IHDR":
+        w, h = struct.unpack(">II", chunk[:8])
+    elif typ == b"IDAT":
+        idat += chunk
+    elif typ == b"IEND":
+        break
+raw = zlib.decompress(idat)
+stride = w * 4
+rows = []
+prev = bytearray(stride)
+p = 0
+for _ in range(h):
+    f = raw[p]; p += 1
+    line = bytearray(raw[p:p + stride]); p += stride
+    if f == 1:
+        for i in range(4, stride):
+            line[i] = (line[i] + line[i - 4]) & 0xFF
+    elif f == 2:
+        for i in range(stride):
+            line[i] = (line[i] + prev[i]) & 0xFF
+    elif f == 3:
+        for i in range(stride):
+            a = line[i - 4] if i >= 4 else 0
+            line[i] = (line[i] + ((a + prev[i]) >> 1)) & 0xFF
+    elif f == 4:
+        for i in range(stride):
+            a = line[i - 4] if i >= 4 else 0
+            b = prev[i]; c = prev[i - 4] if i >= 4 else 0
+            pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+            pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+            line[i] = (line[i] + pr) & 0xFF
+    rows.append(line)
+    prev = line
+def colored(x, y):
+    o = x * 4
+    r, g, b = rows[y][o], rows[y][o + 1], rows[y][o + 2]
+    return max(r, g, b) - min(r, g, b) > 30
+art_rows = []
+for y in range(h):
+    run = best = 0
+    for x in range(w):
+        run = run + 1 if colored(x, y) else 0
+        best = max(best, run)
+    if best > 400:
+        art_rows.append(y)
+if not art_rows:
+    sys.exit("no art square found in screenshot")
+y1, y2 = art_rows[0], art_rows[-1]
+xs = [x for y in range(y1, y2 + 1, 7) for x in range(w) if colored(x, y)]
+print(min(xs), y1, max(xs), y2)
+PYEOF
+}
+
 # Two-finger tap on the artwork, then beside it. Each asserts the toggle.
 tap2_art() {
-    local b; b=$(e2e_node_bounds "Cover art") || { echo "e2e: FAIL - no Cover art node" >&2; return 1; }
+    local b; b=$(art_bounds) || { echo "e2e: FAIL - art bounds not found" >&2; return 1; }
     local x1 y1 x2 y2; read -r x1 y1 x2 y2 <<< "$b"
     local cx=$(( (x1 + x2) / 2 )) cy=$(( (y1 + y2) / 2 ))
     note "art bounds=[$x1,$y1 $x2,$y2] tap2 on art at ($cx,$cy)"
     adb_e shell "$MT_SH tap2 $((cx - 50)) $((cy - 40)) $((cx + 50)) $((cy + 40))"
 }
 tap2_beside() {
-    local b; b=$(e2e_node_bounds "Cover art") || { echo "e2e: FAIL - no Cover art node" >&2; return 1; }
+    local b; b=$(art_bounds) || { echo "e2e: FAIL - art bounds not found" >&2; return 1; }
     local x1 y1 x2 y2; read -r x1 y1 x2 y2 <<< "$b"
     local cy=$(( (y1 + y2) / 2 ))
     local bx=$((x1 - 16))
