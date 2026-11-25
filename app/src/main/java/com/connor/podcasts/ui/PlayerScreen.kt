@@ -21,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.connor.podcasts.ui.theme.DialogBarContrast
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -110,6 +111,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -146,6 +149,24 @@ private const val MAX_SPEED = 2.5f
 private const val SPEED_STEP = 0.05f
 
 private const val TOOL_ANIMATION_MILLIS = 220
+
+/** Longest press that still counts as a two-finger tap (not a hold). */
+private const val TWO_FINGER_TAP_MAX_MS = 500L
+
+/**
+ * A two-finger tap on the cover-art band toggles play/pause: at least two
+ * pointers went down together, none travelled past touch slop (a swipe or
+ * drag is not a tap), the press was short, and every finger landed inside
+ * the art's horizontal band. Pure so the rule is unit-testable.
+ */
+internal fun isTwoFingerTap(
+    maxPointers: Int,
+    movedBeyondSlop: Boolean,
+    durationMs: Long,
+    allInBand: Boolean
+): Boolean =
+    maxPointers >= 2 && !movedBeyondSlop &&
+        durationMs in 0..TWO_FINGER_TAP_MAX_MS && allInBand
 
 /** Below this pane height the cover art hides instead of painting a sliver
  *  (or worse, overflowing the zero-height pane — see $home_repo/apps/android/learnings/). */
@@ -478,7 +499,68 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .padding(12.dp),
+                                .padding(12.dp)
+                                // Two-finger tap anywhere in the art's
+                                // horizontal band toggles play/pause. The
+                                // band spans this box's full width; its
+                                // vertical range is the centered square's:
+                                // side = min(w, h), centered, in this box's
+                                // local coordinates (pointerInput sits after
+                                // padding, so positions are in that space).
+                                // Only a qualifying tap acts: single-finger
+                                // gestures are never consumed (the cover's
+                                // double-tap, the queue button, and the
+                                // Scaffold's vertical drags keep working),
+                                // and a moved or held press is not a tap.
+                                // Once a second finger is down the changes
+                                // are consumed so the tap cannot also fire
+                                // those other gestures.
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        var event = awaitPointerEvent()
+                                        while (event.changes.none { it.changedToDown() }) {
+                                            event = awaitPointerEvent()
+                                        }
+                                        val slop = viewConfiguration.touchSlop
+                                        val origins = mutableMapOf<PointerId, Offset>()
+                                        var maxPointers = 0
+                                        var moved = false
+                                        var startMs = Long.MAX_VALUE
+                                        var endMs = 0L
+                                        fun consider(e: androidx.compose.ui.input.pointer.PointerEvent) {
+                                            maxPointers = maxOf(
+                                                maxPointers,
+                                                e.changes.count { it.pressed }
+                                            )
+                                            for (c in e.changes) {
+                                                startMs = minOf(startMs, c.uptimeMillis)
+                                                endMs = maxOf(endMs, c.uptimeMillis)
+                                                val origin = origins.getOrPut(c.id) { c.position }
+                                                if ((c.position - origin).getDistance() > slop) {
+                                                    moved = true
+                                                }
+                                                if (maxPointers >= 2) c.consume()
+                                            }
+                                        }
+                                        consider(event)
+                                        while (event.changes.any { it.pressed }) {
+                                            event = awaitPointerEvent()
+                                            consider(event)
+                                        }
+                                        val side = minOf(size.width, size.height).toFloat()
+                                        val bandTop = (size.height - side) / 2f - slop
+                                        val bandBottom = (size.height + side) / 2f + slop
+                                        val allInBand = origins.values.all {
+                                            it.y in bandTop..bandBottom
+                                        }
+                                        if (isTwoFingerTap(
+                                                maxPointers, moved, endMs - startMs, allInBand
+                                            )
+                                        ) {
+                                            app.player.togglePlayPause()
+                                        }
+                                    }
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                         Box(Modifier.aspectRatio(1f)) {
