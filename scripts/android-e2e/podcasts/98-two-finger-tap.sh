@@ -191,12 +191,36 @@ tap2_beside() {
     adb_e shell "$MT_SH tap2 $bx $((cy - 60)) $bx $((cy + 60))"
 }
 
+# Pulse evidence via the CoverPulse test hook (PlayerScreen logs the
+# cover graphicsLayer scale while a pulse runs): assert it dips below
+# 0.97 and a later sample returns to ~1f.
+assert_pulse() { # LABEL
+    local label="$1" i out
+    for i in $(seq 1 10); do
+        out=$(adb_e logcat -d -s CoverPulse:D '*:S' 2>/dev/null | python3 -c '
+import re, sys
+vals = [float(m) for m in re.findall(r"scale=([0-9.]+)", sys.stdin.read())]
+if not vals: sys.exit(1)
+lo = min(vals); idx = vals.index(lo)
+returned = any(abs(v - 1.0) < 0.01 for v in vals[idx + 1:])
+print(f"samples={len(vals)} min={lo:.4f} returned_to_1={returned}")
+sys.exit(0 if lo < 0.97 and returned else 1)
+' 2>/dev/null) && { note "$label PULSE: $out"; return 0; }
+        sleep 1
+    done
+    echo "e2e: FAIL - $label: cover pulse not observed in CoverPulse log (last: ${out:-none})" >&2
+    return 1
+}
+
 run_leg() { # LABEL TAG
     local label="$1" tag="$2" before after
     e2e_wait_text "Collapse" 30
     ensure_playing "$label setup"
     before=$(wait_state "Pause" "$label before art tap")
-    tap2_art; sleep 1
+    adb_e logcat -c >/dev/null 2>&1 || true
+    tap2_art
+    assert_pulse "$label"
+    sleep 1
     after=$(wait_state "Play" "$label art tap pauses")
     note "$label ON ART: $before -> $after"
     e2e_screenshot "$tag-art-paused"
@@ -291,4 +315,4 @@ run_leg "unfolded" "02-unfolded"
 adb_e shell wm size reset
 adb_e shell wm density reset
 note "both postures done"
-echo "e2e: PASS - two-finger tap toggles play/pause on and beside the artwork, both directions, folded and unfolded" >&2
+echo "e2e: PASS - two-finger tap toggles play/pause on and beside the artwork, both directions, folded and unfolded, with cover pulse dipping below 1f and returning to 1f" >&2
