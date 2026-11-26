@@ -3,6 +3,7 @@ package com.connor.podcasts.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationEndReason
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -102,6 +103,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -312,6 +314,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
     // the offset as a FRACTION of screen height (0 = open, 1 = parked
     // below the screen) so a mid-session resize (fold/unfold) can't
     // strand it at a stale pixel position.
+    var coverPulseKey by remember { mutableIntStateOf(0) }
     var queueOpen by rememberSaveable { mutableStateOf(initialPage == 1) }
     val sheetY = remember { Animatable(if (queueOpen) 0f else 1f) }
     // Whether the sheet is on screen (or in flight). While parked below the
@@ -576,6 +579,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                                 maxPointers, moved, endMs - startMs, allInBand
                                             )
                                         ) {
+                                            coverPulseKey += 1
                                             app.player.togglePlayPause()
                                         }
                                     }
@@ -591,6 +595,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                 title = now.podcast,
                                 playing = now.isPlaying,
                                 onPlayPause = { app.player.togglePlayPause() },
+                                coverPulseKey = coverPulseKey,
                                 modifier = Modifier.aspectRatio(1f)
                             )
                             Box(
@@ -1151,12 +1156,48 @@ private fun CoverWithPlayPauseBurst(
     title: String,
     playing: Boolean,
     onPlayPause: () -> Unit,
+    coverPulseKey: Int = 0,
     modifier: Modifier = Modifier
 ) {
     var burstKey by remember { mutableIntStateOf(0) }
     var burstShowsPause by remember { mutableStateOf(false) }
     val overlayAlpha = remember { Animatable(0f) }
     val overlayScale = remember { Animatable(0.75f) }
+    val coverScale = remember { Animatable(1f) }
+    val pulseKeyState = rememberUpdatedState(coverPulseKey)
+
+    // Test hook: log the cover scale while a pulse runs so e2e can assert
+    // it dips below 1f and returns to 1f (scenario 98-two-finger-tap).
+    LaunchedEffect(Unit) {
+        snapshotFlow { coverScale.value }.collect { v ->
+            if (pulseKeyState.value > 0) {
+                android.util.Log.d("CoverPulse", "scale=$v")
+            }
+        }
+    }
+
+    LaunchedEffect(coverPulseKey) {
+        if (coverPulseKey == 0) return@LaunchedEffect
+        coverScale.snapTo(1f)
+        val pressed = coverScale.animateTo(
+            targetValue = 0.92f,
+            animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing)
+        )
+        if (pressed.endReason != AnimationEndReason.Finished) {
+            coverScale.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val released = coverScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        )
+        if (released.endReason != AnimationEndReason.Finished) {
+            coverScale.snapTo(1f)
+        }
+    }
 
     LaunchedEffect(burstKey) {
         if (burstKey == 0) return@LaunchedEffect
@@ -1185,7 +1226,12 @@ private fun CoverWithPlayPauseBurst(
     }
 
     Box(
-        modifier.pointerInput(playing) {
+        modifier
+            .graphicsLayer {
+                scaleX = coverScale.value
+                scaleY = coverScale.value
+            }
+            .pointerInput(playing) {
             detectTapGestures(
                 onDoubleTap = {
                     burstShowsPause = playing
