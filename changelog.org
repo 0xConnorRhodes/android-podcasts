@@ -1,3 +1,94 @@
+* v303 — Cold start: the mini player is there at first frame and answers taps
+<2026-11-26 Thu>
+
+(Numbering: v302 — the two-finger cover tap — shipped from another session
+while this work was in flight, so this is v303.)
+
+Connor's recording of v210-v212 (the foldable, large library): tap the
+icon, ~1 s of black, subscription rows as text, artwork and unplayed
+counts popping in later, and the bottom mini player appearing last —
+"even though parts of the app are loading, it's still several seconds
+before everything in the app is loaded and I can interact with it."
+Rounds 1-2 fixed first frame and the list; this round measures the metric
+that matters: from a cold process start, the time until the mini player
+is rendered AND responsive — tapping it expands the full player and
+pressing play starts the last-played episode.
+
+**What serialized in front of the bar.** The bar was derived purely from
+the live MediaController (=tryRestoreLastPlayed= → =publish=), so it
+could only appear after the whole restore chain: the media controller
+connect, the multi-MB episode-states parse (for the saved position), the
+parse of the last-played feed cache (for the episode object, up to 2.2 MB,
+queued behind the home rows' feed warm-up), then =setMediaItems= +
+=prepare= — and then it popped in (=AnimatedVisibility=) and shifted the
+list. Nothing let a tap through before that; =publish= also read the feed
+cache on the main thread, and =PlayerScreen= / =QueuePage= read feed
+files on main during composition, so an early tap on the bar would have
+stalled the player on a multi-MB parse.
+
+**The fix: render the bar from the smallest persisted snapshot.**
+=LastPlayedStore='s pointer blob (~200 bytes) now carries the mini-player
+card — title, podcast, cover URL, position, duration, finished — written
+on every episode load (play, restore, session resumption) and refreshed by
+every position save; =setCard= never moves the pointer. =PlayerConnection=
+serves that card as =nowPlaying= (=restoring=true=) from construction, so
+the bar composes with the first frame, ahead of the states load, the feed
+warm-up and the controller connect; the live value replaces it when the
+restore lands, and it is dropped when the restore decides nothing plays
+(finished episodes never had a bar — they still do not). A play press on
+the card is remembered and the restore starts playback instead of
+loading paused (=togglePlayPause= flips the icon at once), so no press is
+swallowed. =publish= takes the cover from memory or the media item's own
+artwork URI and asks the background loader on a miss — never a disk read
+on main; =PlayerScreen= and =QueuePage= compose from =FeedCache.peek=
+and fill in on version bumps, so an early tap opens the player without
+parsing anything; =ChaptersStore= ignores the card (chapter loads belong
+to playback, not launch); the last-played feed is queued first in the
+loader; and the prefs pre-kick in =App.onCreate= now runs first thing
+with the small files ahead of the multi-MB episodes XML (the stores stage
+waited 220-290 ms on the phone; now 2-6 ms). Playback, sync and
+archive behavior are unchanged; the v211/v212 resumption and v213 gain
+push are untouched (=setCard= only ever fills the pointer's own card).
+
+**Measured on the phone** with the real-shaped library
+(=coldstart-seed.py=: 13 subscriptions, 4,641 episode states, feed caches
+up to 2.3 MB, last-played in the biggest feed), device-side timing
+(=am start -W=, app StartupTrace wall-clock markers, 250 ms media-session
+polls; medians of 5 cold starts), v301 → v303:
+
+| checkpoint | v301 | v303 |
+|---|---|---|
+| (a) first frame | 1.21 s | 1.11 s |
+| (b) list usable | rows in the first frame (v210); dump-confirmed ≤ 4.1 s | same; dump ≤ 3.9 s |
+| (c) mini player visible | appears when the restore lands: 1.74 s (0.53 s after first frame), as a pop-in | composed in the first frame (marker 0.96 s, before =am='s 1.11 s); no pop-in, bar bounds identical before/after load |
+| (d) tap expands the player | a tap 150 ms after first frame is dead (5/5); the bar's own play button is still dead at 2.0 s (5/5); works from ~2.4 s | tap 150 ms after first frame (1.45 s) → player composed +0.12 s (5/5); a later tap +0.09 s |
+| (e) play starts playback | press→playing 0.15-0.2 s once the bar is finally up; fastest bar-play→audio 2.58 s (2/3 runs) | bar play at 1.48 s → playing at 2.47 s (5/5, press→playing 1.0 s = the restore landing at 1.65 s + stream start); press in the expanded player → playing 0.05-0.13 s |
+
+The live restore itself lands at the same time (1.65 s vs 1.74 s); what
+changed is that the bar no longer waits for it. On the fold AVD
+(SwiftShader, 5 runs): first frame 2.7-2.9 s, bar composed 2.0 s, tap at
+first frame +150 ms → player +0.35 s, press→playing ~25 ms, bar play at
+3.1 s → playing at ~5.0 s — folded and unfolded alike.
+
+**E2E.** New =99-cold-start-bench= (=scripts/android-e2e/podcasts=, with
+=coldstart-seed.py=): seeds the real-shaped library via =run-as= before
+the app's first process reads its prefs, settles the one-time
+RefreshWorker run (every feed URL points at the loopback fixture, so the
+worker re-fetches this data instead of the real feeds whose GUIDs would
+make the pointer UNRESTORABLE), screenshots home-with-bar / expanded /
+playing / loaded with status-bar legibility in both postures, asserts the
+bar never moves, then runs the device-side bench in three modes and
+asserts: the bar composes within 600 ms of the first frame (marker), a
+tap 150 ms after the first frame has the player composed within 2.5 s,
+play→playing within 6 s and launch→playing within 15 s. "late" waits for
+the bar in a dump; "early" taps 150 ms after the first frame then the
+expanded player's play; "eager" taps the mini player's own play button
+150 ms after the first frame. =android-e2e= gains =--folded= (fold pool
+only: start the cover-display posture for a whole suite run) and an
+install fallback that uninstalls a stale base-image install on the run's
+throwaway overlay when =install -r= fails with UPDATE_INCOMPATIBLE /
+VERSION_DOWNGRADE. Full suite green folded and unfolded (see the
+changelog commit for the run logs).
 * v302 — Two-finger tap on the cover-art band toggles play/pause
 <2026-11-25 Wed>
 

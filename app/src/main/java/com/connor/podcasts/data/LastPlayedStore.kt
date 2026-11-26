@@ -23,6 +23,13 @@ import org.json.JSONObject
  * The pointer survives process death, days of inactivity, and app updates
  * (SharedPreferences persist across updates — the applicationId is stable
  * on purpose, see app/build.gradle.kts).
+ *
+ * Since v303 the same blob is the mini player's cold-start card: every
+ * episode load writes title/podcast/cover/position/duration next to the
+ * pointer and every position save refreshes them, so the bar renders from
+ * this ~200-byte file at first frame — ahead of the episode-states parse,
+ * the feed-cache warm-up and the media controller connect, which the real
+ * restore (PlayerConnection) still waits for.
  */
 class LastPlayedStore(context: Context) {
     private val prefs = context.applicationContext
@@ -36,19 +43,88 @@ class LastPlayedStore(context: Context) {
             LastPlayed(
                 slug = o.optString("slug"),
                 guid = o.optString("guid"),
-                savedAtMs = o.optLong("savedAtMs")
+                savedAtMs = o.optLong("savedAtMs"),
+                // optString turns an explicit null into the string "null"
+                title = if (o.isNull("title")) null else o.optString("title").ifBlank { null },
+                podcast = if (o.isNull("podcast")) null else o.optString("podcast").ifBlank { null },
+                coverUrl = if (o.isNull("coverUrl")) null else o.optString("coverUrl").ifBlank { null },
+                positionMs = o.optLong("positionMs"),
+                durationMs = o.optLong("durationMs"),
+                finished = o.optBoolean("finished", false)
             )
         }.getOrNull()?.takeIf { it.slug.isNotBlank() && it.guid.isNotBlank() }
     }
 
+    /** Point at an episode. An unchanged pointer keeps its mini-player card
+     *  (a remote player:state adopt re-sets the same pointer); a new one
+     *  starts bare — [setCard] fills the card when the episode loads. */
     fun set(slug: String, guid: String) {
+        val prev = get()
+        val card = prev?.takeIf { it.slug == slug && it.guid == guid }
+        write(
+            LastPlayed(
+                slug = slug, guid = guid, savedAtMs = System.currentTimeMillis(),
+                title = card?.title, podcast = card?.podcast,
+                // Another episode of the same podcast keeps its cover (the
+                // next load peeks a possibly-cold cache for the real one).
+                coverUrl = card?.coverUrl ?: prev?.takeIf { it.slug == slug }?.coverUrl,
+                positionMs = card?.positionMs ?: 0L, durationMs = card?.durationMs ?: 0L
+            )
+        )
+    }
+
+    /** The mini-player card for the CURRENT pointer: everything the cold-start
+     *  mini player draws (title, podcast, art, position, duration) without the
+     *  episode states or the feed files. Written on every episode load (play,
+     *  restore, session resumption — each right after the pointer was set to
+     *  this episode). Never moves the pointer: a load of an episode the
+     *  pointer has since left (a remote player:state adopt racing the
+     *  cold-start restore) leaves the pointer alone, exactly as before. */
+    fun setCard(
+        slug: String,
+        guid: String,
+        title: String,
+        podcast: String,
+        coverUrl: String?,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        val cur = get()?.takeIf { it.slug == slug && it.guid == guid } ?: return
+        write(
+            cur.copy(
+                savedAtMs = System.currentTimeMillis(),
+                title = title, podcast = podcast,
+                // A cold cache can miss the cover here (the caller peeks, never
+                // reads): keep the podcast's known cover rather than dropping
+                // it from the next cold start.
+                coverUrl = coverUrl ?: cur.coverUrl,
+                positionMs = positionMs, durationMs = durationMs,
+                finished = false
+            )
+        )
+    }
+
+    /** Position/duration/finished of the pointed-at episode, as the player
+     *  saves them. No-op for any other episode (the pointer moved first). */
+    fun saveProgress(slug: String, guid: String, positionMs: Long, durationMs: Long, finished: Boolean) {
+        val cur = get()?.takeIf { it.slug == slug && it.guid == guid } ?: return
+        write(cur.copy(positionMs = positionMs, durationMs = durationMs, finished = finished))
+    }
+
+    private fun write(last: LastPlayed) {
         prefs.edit {
             putString(
                 KEY,
                 JSONObject()
-                    .put("slug", slug)
-                    .put("guid", guid)
-                    .put("savedAtMs", System.currentTimeMillis())
+                    .put("slug", last.slug)
+                    .put("guid", last.guid)
+                    .put("savedAtMs", last.savedAtMs)
+                    .put("title", last.title ?: JSONObject.NULL)
+                    .put("podcast", last.podcast ?: JSONObject.NULL)
+                    .put("coverUrl", last.coverUrl ?: JSONObject.NULL)
+                    .put("positionMs", last.positionMs)
+                    .put("durationMs", last.durationMs)
+                    .put("finished", last.finished)
                     .toString()
             )
         }
@@ -64,7 +140,25 @@ class LastPlayedStore(context: Context) {
     }
 }
 
-data class LastPlayed(val slug: String, val guid: String, val savedAtMs: Long)
+data class LastPlayed(
+    val slug: String,
+    val guid: String,
+    val savedAtMs: Long,
+    /** Mini-player card (v303): what the last load / position save wrote for
+     *  this episode. Null title/podcast = a pointer this version (or an older
+     *  build) never loaded — nothing to draw ahead of the live player. */
+    val title: String? = null,
+    val podcast: String? = null,
+    val coverUrl: String? = null,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val finished: Boolean = false
+) {
+    /** Enough to draw the mini player. A finished episode restores nothing
+     *  (see [decideRestore]), so it has no card either. */
+    val hasCard: Boolean
+        get() = !title.isNullOrBlank() && !podcast.isNullOrBlank() && !finished
+}
 
 /** What PlayerConnection should do with the stored pointer at startup. */
 enum class RestoreDecision {

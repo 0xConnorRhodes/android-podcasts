@@ -162,6 +162,7 @@ R1=$(regime_rms "$(wsize)")
 }
 vol_diag "podcasts gain 0: rms $R1"
 e2e_screenshot 01-baseline
+e2e_assert_status_bar_legible "$E2E_OUT/01-baseline.png" "baseline"
 
 # --- leg 1: podcasts slider to -5 --------------------------------------------
 e2e_tap_text "dB"
@@ -196,6 +197,7 @@ R2=$(regime_rms "$(wsize)")
 D_P2=$(python3 -c "print(f'{20 * __import__(\"math\").log10($R1 / $R2):.2f}')")
 vol_diag "podcasts at ${DIALED} dB: rms $R2 (delta ${D_P2} dB)"
 e2e_screenshot 02-podcasts-minus5
+e2e_assert_status_bar_legible "$E2E_OUT/02-podcasts-minus5.png" "podcasts -5 dB"
 
 # --- leg 3: Use default must actually change the volume ---------------------
 # Regression (v135): Use default cleared the stored override but left the
@@ -220,6 +222,7 @@ vol_diag "Use default from ${DIALED} dB: rms $R3 (delta vs baseline ${D_UD} dB)"
 okud=$(python3 -c "print(1 if abs(float('$D_UD')) <= 2.0 else 0)")
 [ "$okud" = "1" ] || { echo "e2e: FAIL — Use default left the volume at the old gain (delta ${D_UD} dB)" >&2; exit 1; }
 e2e_screenshot 03-use-default
+e2e_assert_status_bar_legible "$E2E_OUT/03-use-default.png" "use default"
 
 # --- reference: audio_preamp's scaling is pinned by its own 05-volume ---
 # scenario (-6.02 dB captured at -6, 0.52 at -0.5) and re-measured on a
@@ -231,4 +234,5 @@ e2e_screenshot 03-use-default
 vol_diag "reference: audio_preamp measures 1.00 dB per unit (its 05-volume)"
 
 e2e_screenshot 04-done
+e2e_assert_status_bar_legible "$E2E_OUT/04-done.png" "done"
 vol_diag "PASS — slider attenuated ${D_P2} dB at -5; Use default restored baseline (${D_UD} dB delta)"

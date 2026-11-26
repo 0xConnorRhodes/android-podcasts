@@ -110,26 +110,37 @@ fun QueuePage() {
         }
     }
 
-    // Resolve entries against live stores; drop the dead ones.
+    // Resolve entries against live stores; drop the dead ones. Memory
+    // cache only (v303): this page composes with the player, which a tap on
+    // the cold-start mini player can open while the feed loader is still
+    // parsing — a synchronous get() per entry read multi-MB files on the
+    // main thread between the tap and a drawn player. Misses resolve on the
+    // next FeedCache version bump.
+    val feedsVersion by app.feeds.version.collectAsState()
     val subBySlug = subs.associateBy { it.slug }
-    val resolved = items.mapNotNull { item ->
-        val sub = subBySlug[item.slug] ?: return@mapNotNull null
-        if (sub.deleted) return@mapNotNull null
-        val snapshot = app.feeds.get(item.slug) ?: return@mapNotNull null
-        val episode = snapshot.episodes.firstOrNull { it.guid == item.guid }
-            ?: return@mapNotNull null
-        ResolvedQueueEntry(item, sub, snapshot, episode)
+    val resolved = remember(items, subs, feedsVersion) {
+        items.mapNotNull { item ->
+            val sub = subBySlug[item.slug] ?: return@mapNotNull null
+            if (sub.deleted) return@mapNotNull null
+            val snapshot = app.feeds.peek(item.slug) ?: return@mapNotNull null
+            val episode = snapshot.episodes.firstOrNull { it.guid == item.guid }
+                ?: return@mapNotNull null
+            ResolvedQueueEntry(item, sub, snapshot, episode)
+        }
     }
 
     // Purge dead entries (unsubscribed / episode gone from the feed) so
-    // they never come back on the next app start either.
-    LaunchedEffect(items) {
+    // they never come back on the next app start either. A feed still being
+    // loaded is not dead: load it and decide on its version bump.
+    LaunchedEffect(items, feedsVersion) {
         for (item in items) {
             val sub = subBySlug[item.slug]
-            val resolvable = sub != null && !sub.deleted && run {
-                val snap = app.feeds.get(item.slug)
-                snap != null && snap.episodes.any { it.guid == item.guid }
+            val snap = app.feeds.peek(item.slug)
+            if (snap == null) {
+                app.feeds.loadAsync(item.slug)
+                continue
             }
+            val resolvable = sub != null && !sub.deleted && snap.episodes.any { it.guid == item.guid }
             if (!resolvable) app.queue.remove(item.slug, item.guid)
         }
     }

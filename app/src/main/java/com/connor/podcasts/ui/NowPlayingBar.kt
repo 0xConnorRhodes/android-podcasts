@@ -29,6 +29,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +78,19 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
     val np by app.player.nowPlaying.collectAsState()
     val position by app.player.positionMs.collectAsState()
     val queueCount by app.queue.items.collectAsState()
+
+    // Startup bench marker: the first composition that actually holds a
+    // now-playing value (the persisted card at cold start, or the live
+    // restore before v303) — read alongside the launch timestamp by the
+    // cold-start interaction bench (scripts/android-e2e/podcasts/98-*).
+    var loggedVisible by remember { mutableStateOf(false) }
+    if (!loggedVisible && np != null) {
+        loggedVisible = true
+        android.util.Log.d(
+            "StartupTrace",
+            "mini composed at=${System.currentTimeMillis()} restoring=${np?.restoring}"
+        )
+    }
 
     AnimatedVisibility(visible = np != null) {
         np?.let { now ->
