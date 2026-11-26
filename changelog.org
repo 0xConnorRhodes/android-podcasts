@@ -1,3 +1,20 @@
+* v304 — Two-finger tap pulses the cover art
+<2026-11-26 Thu>
+
+v302 added the two-finger tap on the full player cover band to toggle
+play/pause, with no art animation. Now the cover art pulses when that
+tap fires, using the Audiobooks app's exact parameters. The cover
+scale snaps to 1f, animates to 0.92f with a tween of 80 ms and
+FastOutSlowInEasing, then animates back to 1f with a spring at
+DampingRatioMediumBouncy and StiffnessMedium. Play/pause toggling is
+unchanged.
+
+A CoverPulse log test hook logs the cover scale while a pulse runs.
+Scenario 98-two-finger-tap asserts it in both postures. Folded:
+samples=10 min=0.9200 returned_to_1=True. Unfolded: samples=11
+min=0.9200 returned_to_1=True. Playback toggled Pause to Play and
+Play to Pause on and beside the artwork in both postures.
+
 * v303 — Cold start: the mini player is there at first frame and answers taps
 <2026-11-26 Thu>
 
