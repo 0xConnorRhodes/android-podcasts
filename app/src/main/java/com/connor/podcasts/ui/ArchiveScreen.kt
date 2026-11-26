@@ -24,9 +24,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +60,7 @@ fun ArchiveScreen(
 ) {
     val app = App.get()
     val subs by app.subs.subs.collectAsState()
+    val feedsVersion by app.feeds.version.collectAsState()
     val archived = remember(subs) { sortedArchived(subs) }
 
     Scaffold(
@@ -100,7 +104,15 @@ fun ArchiveScreen(
                 )
                 LazyColumn(Modifier.weight(1f)) {
                     items(archived, key = { it.slug }) { sub ->
-                        val snapshot = remember(sub.slug) { app.feeds.get(sub.slug) }
+                        // Cache-first (PodcastScreen pattern): compose from the
+                        // memory peek only, load in the background on a miss,
+                        // fill in when the FeedCache version bumps. Never a
+                        // synchronous feed-file read inside composition.
+                        var snapshot by remember(sub.slug) { mutableStateOf(app.feeds.peek(sub.slug)) }
+                        LaunchedEffect(sub.slug, feedsVersion) {
+                            if (snapshot == null) snapshot = app.feeds.peek(sub.slug)
+                        }
+                        LaunchedEffect(sub.slug) { app.feeds.loadAsync(sub.slug) }
                         ArchivedRow(
                             sub = sub,
                             snapshot = snapshot

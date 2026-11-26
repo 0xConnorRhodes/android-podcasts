@@ -1,3 +1,13 @@
+* Cold-start gardening: archive rows compose from the feed cache peek
+<2026-11-26 Thu>
+
+ArchiveScreen rows still called FeedCache.get inside remember, a
+synchronous feed-file read and parse on a cache miss during
+composition: the HomeScreen anti-pattern the v301-v303 work removed
+everywhere else. Rows now follow the PodcastScreen pattern: compose
+from peek, loadAsync on a miss, fill in when the FeedCache version
+bumps. Found by the new run-checks cold-start check.
+
 * v304 — Two-finger tap pulses the cover art
 <2026-11-26 Thu>
 
