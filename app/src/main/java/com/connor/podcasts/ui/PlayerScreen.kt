@@ -243,8 +243,23 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
 
     val now = np
     val sub = now?.let { n -> subs.firstOrNull { it.slug == n.slug && !it.deleted } }
-    val episode = now?.let { n ->
-        app.feeds.get(n.slug)?.episodes?.firstOrNull { it.guid == n.guid }
+    // Cache-first, like PodcastScreen: the memory cache only. A tap on the
+    // cold-start mini player can open this screen while the feed loader is
+    // still parsing the episode's feed — the synchronous get() that was
+    // here read + parsed a multi-MB file on the main thread between the tap
+    // and a drawn player. Show notes/date/chapter data fill in on the next
+    // FeedCache version bump.
+    val feedsVersion by app.feeds.version.collectAsState()
+    val episode = remember(now?.slug, now?.guid, feedsVersion) {
+        now?.let { n -> app.feeds.peek(n.slug)?.episodes?.firstOrNull { it.guid == n.guid } }
+    }
+    LaunchedEffect(now?.slug) { now?.let { app.feeds.loadAsync(it.slug) } }
+    // Startup bench marker (cold-start interaction bench reads it next to
+    // its tap timestamp): the first composition of the expanded player.
+    var loggedCompose by remember { mutableStateOf(false) }
+    if (!loggedCompose) {
+        loggedCompose = true
+        android.util.Log.d("StartupTrace", "player composed at=${System.currentTimeMillis()}")
     }
     val duration = now?.durationMs ?: 0L
 

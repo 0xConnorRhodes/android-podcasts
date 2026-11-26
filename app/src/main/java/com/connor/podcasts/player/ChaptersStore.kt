@@ -11,6 +11,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -53,19 +55,25 @@ class ChaptersStore(
      *  chapters, which is acceptable for a handful of pathological files. */
     private val maxId3Scan = 6L * 1024 * 1024
 
-    /** Start following the player: load chapters on every episode change. */
+    /** Start following the player: load chapters on every episode change.
+     *  The cold-start card (NowPlaying.restoring) is skipped — it names the
+     *  same episode the live value will, and the load (a feed read plus an
+     *  ID3 probe or sidecar fetch) belongs to playback, not to launch. */
     fun attach(player: PlayerConnection) {
         scope.launch {
-            player.nowPlaying.collectLatest { np ->
-                if (np == null) {
-                    _chapters.value = emptyList()
-                    return@collectLatest
+            player.nowPlaying
+                .filter { it?.restoring != true }
+                .distinctUntilChangedBy { it?.slug to it?.guid }
+                .collectLatest { np ->
+                    if (np == null) {
+                        _chapters.value = emptyList()
+                        return@collectLatest
+                    }
+                    val list = load(np.slug, np.guid)
+                    // collectLatest cancels this block on the next episode, so a
+                    // stale publish can't outlive its episode.
+                    _chapters.value = list
                 }
-                val list = load(np.slug, np.guid)
-                // collectLatest cancels this block on the next episode, so a
-                // stale publish can't outlive its episode.
-                _chapters.value = list
-            }
         }
     }
 

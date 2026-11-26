@@ -70,6 +70,23 @@ class App : Application() {
         super.onCreate()
         instance = this
 
+        // Kick every prefs file's async disk load BEFORE anything else reads
+        // them: SharedPreferencesImpl starts loading on a background thread
+        // at getSharedPreferences(), so the main thread then waits on
+        // max(I/O) instead of paying each store's serial read (the small
+        // stores cost 186ms serially on the Pixel 8a at ~4.6k states; the
+        // episodes blob's background parse also starts ~20ms earlier).
+        // Small files first: the loads are serialized behind the multi-MB
+        // episodes XML on the Pixel 8a (the stores stage below waited
+        // 220-290ms on queue/downloads/lastplayed/seek_history when it was
+        // kicked ahead of them), and EpisodeStore parses off main anyway.
+        for (name in listOf(
+            "settings", "subs", "lastplayed", "queue", "downloads", "seek_history",
+            "episodes"
+        )) {
+            getSharedPreferences(name, Context.MODE_PRIVATE)
+        }
+
         // Debug builds only: flag every main-thread disk read/write and every
         // closable leak in logcat (tags StrictMode) — the startup profiler
         // reads these to name exactly what blocks the first frame.
@@ -102,19 +119,6 @@ class App : Application() {
             )
         }
 
-        // Kick every prefs file's async disk load BEFORE the stores read
-        // them: SharedPreferencesImpl starts loading on a background thread
-        // at getSharedPreferences(), so the main thread then waits on
-        // max(I/O) instead of paying each store's serial read (the small
-        // stores cost 186ms serially on the Pixel 8a at ~4.6k states; the
-        // episodes blob's background parse also starts ~20ms earlier).
-        for (name in listOf(
-            "settings", "subs", "episodes", "downloads",
-            "queue", "lastplayed", "seek_history"
-        )) {
-            getSharedPreferences(name, Context.MODE_PRIVATE)
-        }
-
         trace("stores.settings", { settings = com.connor.podcasts.data.SettingsStore(this) })
         trace("stores.subs", { subs = SubsStore(this) })
         trace("stores.episodes", { episodes = EpisodeStore(this) })
@@ -125,6 +129,13 @@ class App : Application() {
             lastPlayed = com.connor.podcasts.data.LastPlayedStore(this)
             seekHistory = com.connor.podcasts.data.SeekHistoryStore(this)
         })
+        // The last-played feed goes FIRST in the feed loader's (serial) queue:
+        // the cold-start restore needs it to resolve the episode, and the
+        // home rows queue every other subscription right after this. The
+        // mini player itself no longer waits for it (it renders from the
+        // persisted card), but the restore — and so a play press on the
+        // bar — does.
+        lastPlayed.get()?.let { feeds.loadAsync(it.slug) }
         trace("network", { network = NetworkMonitor(this) })
         val client = podcastsHttpClient()
         trace("fetcher+sync-engines", {

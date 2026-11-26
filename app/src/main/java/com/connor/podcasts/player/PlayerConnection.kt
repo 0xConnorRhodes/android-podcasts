@@ -13,7 +13,9 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.connor.podcasts.App
+import com.connor.podcasts.BuildConfig
 import com.connor.podcasts.data.Episode
+import com.connor.podcasts.data.LastPlayed
 import com.connor.podcasts.data.LastPlayedStore
 import com.connor.podcasts.data.QueueItem
 import com.connor.podcasts.data.RestoreDecision
@@ -49,8 +51,28 @@ data class NowPlaying(
     val durationMs: Long,
     /** Cover art of the podcast (from the feed snapshot), for the miniplayer
      *  and player screen. */
-    val coverUrl: String? = null
+    val coverUrl: String? = null,
+    /** True while this is the persisted mini-player card shown at cold start,
+     *  before the live player holds the episode (the restore is resolving).
+     *  Same episode as the live value to come; [isPlaying] may already
+     *  reflect a play press made on the card. */
+    val restoring: Boolean = false
 )
+
+/** The cold-start mini player for a persisted pointer: the card
+ *  [LastPlayedStore] wrote at the last load/save, as now-playing state the
+ *  UI can draw at first frame — only when the card is complete and the
+ *  episode is restorable (a finished one restores nothing, so it must not
+ *  flash a bar that then vanishes). */
+internal fun miniPlayerCard(last: LastPlayed?): NowPlaying? = last
+    ?.takeIf { it.hasCard }
+    ?.let {
+        NowPlaying(
+            slug = it.slug, guid = it.guid, title = it.title!!, podcast = it.podcast!!,
+            isPlaying = false, durationMs = it.durationMs, coverUrl = it.coverUrl,
+            restoring = true
+        )
+    }
 
 /**
  * The queue-keep decision for a play press on [pressedKey] while
@@ -127,6 +149,43 @@ class PlayerConnection(
     private val positionTracker = PlaybackPositionTracker()
     private var guardedSaveLogged = false
 
+    /** The persisted mini-player card for the last-played episode, shown as
+     *  [nowPlaying] from construction until the live player holds an episode
+     *  (cold start: the restore waits on the states load, the feed cache and
+     *  the controller connect — the bar used to pop in only after all of
+     *  them, seconds after first frame). Null once any live value replaced
+     *  it or the restore decided nothing plays. */
+    private var card: NowPlaying? = null
+
+    /** A play press landed on the card before the restore resolved: the
+     *  restore then starts playback instead of loading paused, so the press
+     *  is never swallowed the way a controller.play() on an empty player is. */
+    private var playWhenRestored = false
+
+    init {
+        val last = (app.applicationContext as? App)?.lastPlayed?.get()
+        card = miniPlayerCard(last)
+        if (card != null) {
+            _nowPlaying.value = card
+            _positionMs.value = last!!.positionMs
+        }
+        // A cover that was still cold at publish time (coverFor) fills in
+        // when the loader lands the feed.
+        (app.applicationContext as? App)?.feeds?.version?.let { version ->
+            scope.launch {
+                version.collect {
+                    if (card == null && _nowPlaying.value?.coverUrl == null) publish()
+                }
+            }
+        }
+    }
+
+    /** Startup/interaction bench markers (tag StartupTrace), wall-clock so a
+     *  device-side bench can line them up with its own launch timestamp. */
+    private fun trace(stage: String) {
+        Log.d("StartupTrace", "$stage at=${System.currentTimeMillis()}")
+    }
+
     /** Remote reconcile for the loaded episode (before-play jump source). */
     private val reconciler by lazy {
         BeforePlayReconciler((app.applicationContext as App).episodes, ::fetchEpDocForReconcile)
@@ -153,6 +212,7 @@ class PlayerConnection(
                 val c = future.get()
                 c.addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (BuildConfig.DEBUG) trace("state=$playbackState")
                         publish()
                         if (playbackState == Player.STATE_ENDED) onEnded()
                     }
@@ -161,6 +221,7 @@ class PlayerConnection(
                         playWhenReady: Boolean,
                         reason: Int
                     ) {
+                        if (BuildConfig.DEBUG) trace("playWhenReady=$playWhenReady reason=$reason")
                         // setPauseAtEndOfMediaItems (PlaybackService) turns
                         // the natural end into this pause instead of a
                         // transition into the end sentinel — so it IS the
@@ -196,7 +257,10 @@ class PlayerConnection(
 
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         publish()
-                        if (isPlaying) positionTracker.onPlayed()
+                        if (isPlaying) {
+                            trace("playing")
+                            positionTracker.onPlayed()
+                        }
                         // Any real playback ends the natural-end guard window
                         // (see endedKey): a replayed finished episode must
                         // un-finish on pause again, exactly as it did when
@@ -440,41 +504,52 @@ class PlayerConnection(
     private fun tryRestoreLastPlayed(c: MediaController) {
         if (c.currentMediaItem != null) return // live playback, nothing to do
         val a = app.applicationContext as App
-        val last = a.lastPlayed.get() ?: return
+        val last = a.lastPlayed.get() ?: run { dropCard(); return }
         scope.launch {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 // Wait out the async states load so the decision sees real
                 // playback state, not an empty map (position 0 restore bug).
                 a.episodes.loaded.first { it }
                 val sub = a.subs.bySlug(last.slug)
-                val episode = a.feeds.get(last.slug)?.episodes?.firstOrNull { it.guid == last.guid }
+                // App.onCreate queued this feed first on the loader thread,
+                // so the bounded wait normally rides that parse instead of
+                // re-reading the file here; the sync read is the fallback
+                // that keeps the decision exactly what it was (a null here
+                // would read as UNRESTORABLE and clear the pointer).
+                val snapshot = a.feeds.getOrLoad(last.slug) ?: a.feeds.get(last.slug)
+                val episode = snapshot?.episodes?.firstOrNull { it.guid == last.guid }
                 val decision = decideRestore(sub, episode, a.episodes.get(last.slug, last.guid))
                 Telemetry.event(
                     "last_played_restore",
                     mapOf(
                         "result" to decision.name,
-                        "ageMs" to (System.currentTimeMillis() - last.savedAtMs)
+                        "ageMs" to (System.currentTimeMillis() - last.savedAtMs),
+                        "playWhenRestored" to playWhenRestored
                     )
                 )
-                // Cover art for the session metadata: we're off main, so a
-                // cold cache may read the feed file here.
-                val cover = if (decision == RestoreDecision.RESTORE_PAUSED) {
-                    a.feeds.getOrLoad(last.slug)?.coverUrl
-                } else null
-                Triple(decision, sub to episode, cover)
+                Triple(decision, sub to episode, snapshot?.coverUrl)
             }.let { (decision, resolved, cover) ->
                 val (sub, episode) = resolved
+                val startPlayback = playWhenRestored
+                playWhenRestored = false
                 // A session-side playback resumption (watch/Bluetooth press
                 // resolved by PlaybackService) may have landed while we
                 // waited out the stores — the session already holds its
                 // episode. Loading over it would restart it PAUSED (the
                 // v211 cold-play regression): skip the restore entirely.
-                if (c.currentMediaItem != null) return@let
+                if (c.currentMediaItem != null) {
+                    if (startPlayback && !c.isPlaying) c.play()
+                    return@let
+                }
+                // Whatever the decision, the live state is authoritative
+                // from here: the card must not outlive it.
+                dropCard()
+                trace("restore landed ${decision.name} startPlayback=$startPlayback")
                 when (decision) {
                     RestoreDecision.RESTORE_PAUSED -> loadEpisode(
                         c, sub!!, episode!!,
                         a.episodes.get(last.slug, last.guid)?.positionMs ?: 0L,
-                        startPlayback = false,
+                        startPlayback = startPlayback,
                         coverUrl = cover
                     )
                     RestoreDecision.SKIP_FINISHED -> Unit // pointer kept, nothing restored
@@ -487,6 +562,15 @@ class PlayerConnection(
                 }
             }
         }
+    }
+
+    /** The live player (or the restore's decision) supersedes the cold-start
+     *  card: stop serving it, and take the bar away when nothing live took
+     *  its place. */
+    private fun dropCard() {
+        if (card == null) return
+        card = null
+        if (_nowPlaying.value?.restoring == true) _nowPlaying.value = null
     }
 
     /** The session player received an item this side didn't load — media
@@ -534,8 +618,15 @@ class PlayerConnection(
             if (decision != RestoreDecision.RESTORE_PAUSED) {
                 throw java.io.IOException("nothing to resume: $decision")
             }
-            val positionMs = a.episodes.get(last.slug, last.guid)?.positionMs ?: 0L
+            val state = a.episodes.get(last.slug, last.guid)
+            val positionMs = state?.positionMs ?: 0L
             val cover = a.feeds.getOrLoad(last.slug)?.coverUrl
+            // Card first: a process death between this resolve and the
+            // session applying the item still cold-starts with the bar.
+            a.lastPlayed.setCard(
+                last.slug, last.guid, episode.title, sub.title, cover, positionMs,
+                state?.durationMs?.takeIf { it > 0 } ?: episode.durationSec?.times(1000L) ?: 0L
+            )
             ResolvedResume(last, sub, episode, positionMs, cover)
         }
         val file = a.downloadManager.fileFor(resolved.sub, resolved.episode)
@@ -653,6 +744,15 @@ class PlayerConnection(
         positionTracker.onLoad(effectiveStartMs)
         guardedSaveLogged = false
         lastReconciledElapsedMs = SystemClock.elapsedRealtime()
+        // The seek bar reads the intended position at once (the controller's
+        // counter lags the setMediaItems below), and the persisted mini-player
+        // card — what the next cold start draws before the live player is
+        // back — gets this load's title/podcast/cover/position/duration.
+        _positionMs.value = effectiveStartMs
+        a.lastPlayed.setCard(
+            sub.slug, episode.guid, episode.title, sub.title, coverUrl,
+            effectiveStartMs, knownDurationMs
+        )
 
         val item = MediaItem.Builder()
             .setMediaId("${sub.slug}\t${episode.guid}")
@@ -740,6 +840,16 @@ class PlayerConnection(
     }
 
     fun togglePlayPause() {
+        // Play/pause on the cold-start card: the live player does not hold the
+        // episode yet, so a controller call would be a no-op on an empty
+        // player (a swallowed press). Remember the intent — the restore then
+        // starts playback — and flip the icon so the press reads as taken.
+        if (_nowPlaying.value?.restoring == true) {
+            playWhenRestored = !_nowPlaying.value!!.isPlaying
+            _nowPlaying.value = _nowPlaying.value!!.copy(isPlaying = playWhenRestored)
+            trace("play pressed on card")
+            return
+        }
         val c = _controller.value ?: return
         if (c.isPlaying) c.pause() else c.play()
     }
@@ -803,7 +913,11 @@ class PlayerConnection(
         ticker?.cancel()
         ticker = scope.launch {
             while (true) {
-                _positionMs.value = _controller.value?.currentPosition ?: 0
+                val c = _controller.value
+                // No item on the player (cold start, restore pending): keep the
+                // card's saved position rather than overwriting it with the
+                // empty player's 0.
+                if (c?.currentMediaItem != null) _positionMs.value = c.currentPosition
                 checkSkipLast()
                 delay(500)
             }
@@ -913,6 +1027,10 @@ class PlayerConnection(
                     (c.playbackState == Player.STATE_ENDED || key == markPlayedKey ||
                         key == endedKey))
             )
+        }.also { next ->
+            // Same values into the mini-player card (tiny prefs write):
+            // the next cold start's bar and seek label read this position.
+            a.lastPlayed.saveProgress(key.first, key.second, next.positionMs, next.durationMs, next.finished)
         }
     }
 
@@ -940,7 +1058,9 @@ class PlayerConnection(
         val c = _controller.value
         val item = c?.currentMediaItem
         if (c == null || item == null) {
-            _nowPlaying.value = null
+            // Empty player: the cold-start card (if any) stays on screen
+            // until the restore resolves.
+            _nowPlaying.value = card
             return
         }
         // A sentinel window is never "what's playing" from the UI's point of
@@ -953,6 +1073,8 @@ class PlayerConnection(
             return
         }
         currentKey = parts[0] to parts[1]
+        // Live state supersedes the card from here on.
+        card = null
         _nowPlaying.value = NowPlaying(
             slug = parts[0],
             guid = parts[1],
@@ -960,8 +1082,23 @@ class PlayerConnection(
             podcast = item.mediaMetadata.artist?.toString() ?: parts[0],
             isPlaying = c.isPlaying,
             durationMs = c.duration.takeIf { it > 0 } ?: 0L,
-            coverUrl = (app.applicationContext as? App)?.feeds?.get(parts[0])?.coverUrl
+            coverUrl = coverFor(parts[0], item)
         )
+    }
+
+    /** Cover for the published episode: memory cache, else the item's own
+     *  artwork URI (restore / session resumption carry it), else whatever
+     *  cover the same podcast's previous now-playing value had. Only a full
+     *  miss asks the background loader for the feed (the version collector
+     *  in the init block re-publishes when it lands) — never a disk read
+     *  here on the main thread. */
+    private fun coverFor(slug: String, item: MediaItem): String? {
+        val feeds = (app.applicationContext as? App)?.feeds
+        val cover = feeds?.peek(slug)?.coverUrl
+            ?: item.mediaMetadata.artworkUri?.toString()
+            ?: _nowPlaying.value?.takeIf { it.slug == slug }?.coverUrl
+        if (cover == null) feeds?.loadAsync(slug)
+        return cover
     }
 
     companion object {
