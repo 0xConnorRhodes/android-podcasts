@@ -242,7 +242,7 @@ class SyncEngineTest {
         // The app-open pull races the store's background parse. Against an
         // unparsed store every doc reads as "never played here" and is
         // adopted; the store's merge then lets that pre-load adopt win over
-        // the persisted local state (v305 bench: "adopted 4995").
+        // the persisted local state (v306 bench: "adopted 4995").
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val prefs = ctx.getSharedPreferences("episodes", Context.MODE_PRIVATE)
         // Let the @Before store finish its own empty persist before seeding.
@@ -264,7 +264,7 @@ class SyncEngineTest {
     fun `a pull adopts a whole history in one states emission`() = runBlocking {
         // The 2026-11-27 shape: 1,729 migration docs this device never had.
         // One emission per adopted state restarted the New inbox build per
-        // doc (v305 OOM); the batch must land as ONE change.
+        // doc (v306 OOM); the batch must land as ONE change.
         backend.epDocs = (1..1_729).map { remoteDoc("s", "g$it", it.toLong(), "2026-09-15T00:00:00Z") }
         var emissions = 0
         // Undispatched + unconfined: the collector counts inline, on the

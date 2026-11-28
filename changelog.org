@@ -1,5 +1,8 @@
-* v305 — New page: cold-start crash fixed, content from memory in under a second
+* v306 — New page: cold-start crash fixed, content from memory in under a second
 <2026-11-27 Fri>
+
+(Numbering: v305 shipped from the 2026-11-26 cold-start gardening session
+while this was in flight; its NewScreen was the one in the recording.)
 
 Connor's recording (Pixel 9 Pro Fold, large library): open the app, tap New
 at once → spinner forever → dead ~20 s later. Repeatable. Telemetry held
@@ -89,9 +92,9 @@ the artifacts (=trace-*.txt=, =heap-*.txt=); screenshots + status-bar
 legibility; both postures on the fold AVD.
 
 Phone AVD (4 vCPUs, SwiftShader), 5 cold starts per mode, medians, ms
-since launch, v304 → v305:
+since launch, the v304/v305 NewScreen → v306:
 
-| | v304 | v305 |
+| | before (v305 shipped) | v306 |
 |---|---|---|
 | (late) New page content | 65,675 (every run 50-86 s; never a =new_screen_open=) | 9,051 — 966 after the screen composed, 1,364 after the tap |
 | (early) New page content | 66,827 (every run 51-82 s) | 8,314 — 2,369 after the screen composed, 3,426 after the tap |

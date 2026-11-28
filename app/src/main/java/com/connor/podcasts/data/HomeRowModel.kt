@@ -75,7 +75,7 @@ class HomeRowModel(
                         // serial loader over the same cold multi-MB files
                         // at every cold start (a core of CPU and ~1.3x a
                         // feed in transient memory the New page then also
-                        // needed — the v305 OOM's neighbourhood). The loader
+                        // needed — the v306 OOM's neighbourhood). The loader
                         // is the one parser; its version bump re-runs us.
                         val snapshot = feeds.peek(sub.slug)
                         if (snapshot == null) {

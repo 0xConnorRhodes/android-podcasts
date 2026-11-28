@@ -219,7 +219,7 @@ private fun parseRfc1123Ms(trimmed: String): Long? =
  *  DateTimeFormatter: the inbox's first build parses ~13k of these at cold
  *  start, in a process that is still interpreting, and the formatter
  *  round-trip (parse context, resolved temporal, OffsetDateTime, Instant)
- *  was seconds there (v305 bench: build #1 +8.5 s). Anything that is not
+ *  was seconds there (v306 bench: build #1 +8.5 s). Anything that is not
  *  exactly this shape falls back to the formatter. */
 private fun parseRfc1123FastMs(s: String): Long? {
     // weekday ',' ' ' d or dd ' ' MMM ' ' yyyy ' ' HH ':' mm ':' ss ' ' zone
@@ -434,7 +434,7 @@ fun feedFromJson(o: JSONObject): FeedSnapshot = FeedSnapshot(
  *  its size in transient objects per parse (the bytes, a 10 MB UTF-16
  *  String for a file with any non-ASCII shownotes, plus the parsed tree)
  *  on top of the ~70 MB the whole large library occupies once warm — the
- *  transient headroom every concurrent parse ate before the v305 OOM. The
+ *  transient headroom every concurrent parse ate before the v306 OOM. The
  *  stream holds only the Episode strings it builds, i.e. the result, so
  *  steady state is unchanged and the parse allocates ~1x instead. */
 fun readFeed(file: File): FeedSnapshot =

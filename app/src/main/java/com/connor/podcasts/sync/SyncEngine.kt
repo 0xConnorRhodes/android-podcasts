@@ -65,7 +65,7 @@ class SyncEngine(
             // store that is still parsing its blob every doc reads as
             // "never played here" and gets adopted — and a pre-load adopt
             // wins over the persisted local state in the store's merge
-            // (v305 bench: "adopted 4995" on runs where the fixture server
+            // (v306 bench: "adopted 4995" on runs where the fixture server
             // answered before the parse). Wait for the load first; it is
             // the app-open pull, never on a hot path.
             episodes.loaded.first { it }
@@ -79,7 +79,7 @@ class SyncEngine(
             // per emission (home counts, the New inbox), and a first pull of
             // a merged server history is over a thousand docs — one
             // emission per doc was a burst that restarted the New inbox
-            // build per adopted state (the v305 OOM, see NewInboxModel).
+            // build per adopted state (the v306 OOM, see NewInboxModel).
             val toAdopt = ArrayList<EpisodeState>()
             for (doc in epDocs) {
                 val remote = epDocToState(doc) ?: continue
