@@ -37,10 +37,7 @@ print(m.group(1) if m else "")'
 # sits above the seek slider): 20% -> 60% of its track.
 drag_speed_slider() {
     local bounds x1 y1 x2 y2 y
-    bounds=$(e2e_dump | python3 -c '
-import re, sys
-m = re.search(r"class=\"android.widget.SeekBar\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\", sys.stdin.read())
-print(" ".join(m.groups()) if m else "")')
+    bounds=$(e2e_dump | tr '>' '\n' | grep 'android.widget.SeekBar' | head -1 | grep -oE '[0-9]+' | tail -4 | tr '\n' ' ')
     [ -n "$bounds" ] || { echo "e2e: FAIL - no SeekBar found for speed slider drag" >&2; exit 1; }
     read -r x1 y1 x2 y2 <<< "$bounds"
     y=$(( (y1 + y2) / 2 ))
