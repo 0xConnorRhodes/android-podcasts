@@ -48,10 +48,20 @@ print(" ".join(m.groups()) if m else "")')
     sleep 2
 }
 
+# The fixture feed has no cover image, so there is no "Cover art" node in
+# the dump (the artwork box shows the podcast's initial letter instead).
+# Tap by screen fraction, like the audiobook scenario: folded the art is
+# centered in the top pane; unfolded (side-by-side) it is centered in the
+# left pane. A tap anywhere in the pane region dismisses via the artwork
+# layer or the pane void, and touches no control in either posture.
 tap_cover_art() {
-    local xy
-    xy=$(e2e_node_center "Cover art")
-    adb_e shell input tap $xy
+    local w h
+    read -r w h <<< "$(e2e_disp_size)"
+    if [ "$w" -gt 1500 ]; then
+        adb_e shell input tap $(( w * 220 / 1000 )) $(( h * 400 / 1000 ))
+    else
+        adb_e shell input tap $(( w * 500 / 1000 )) $(( h * 300 / 1000 ))
+    fi
     sleep 1
 }
 
