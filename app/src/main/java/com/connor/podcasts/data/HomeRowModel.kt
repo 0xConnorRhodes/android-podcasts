@@ -30,9 +30,11 @@ data class HomeRowInfo(
  * background loader parses each feed — render last known state, refresh
  * behind it.
  *
- * Computing the rows also warms [FeedCache]'s memory cache for every live
- * subscription, so podcast pages, the New inbox and the queue read their
- * snapshots from memory afterwards instead of re-reading files on main.
+ * Kicking the loader from here warms [FeedCache]'s memory cache for every
+ * live subscription, so podcast pages, the New inbox and the queue read
+ * their snapshots from memory afterwards instead of re-reading files on
+ * main. The loader is the only parser (the rows `peek`); nothing here
+ * reads a feed file.
  *
  * Recomputes when subscriptions change, when any feed lands, or (debounced —
  * playback saves positions into the states map every 5s) when episode
@@ -68,12 +70,21 @@ class HomeRowModel(
                     val out = HashMap<String, HomeRowInfo>(subsList.size)
                     for (sub in subsList) {
                         if (sub.deleted || sub.archived) continue
-                        val snapshot = feeds.get(sub.slug)
+                        // Memory only. `feeds.get` here was a second
+                        // synchronous parser on a Default worker, racing the
+                        // serial loader over the same cold multi-MB files
+                        // at every cold start (a core of CPU and ~1.3x a
+                        // feed in transient memory the New page then also
+                        // needed — the v305 OOM's neighbourhood). The loader
+                        // is the one parser; its version bump re-runs us.
+                        val snapshot = feeds.peek(sub.slug)
                         if (snapshot == null) {
-                            // Cache miss (added while running, loader busy):
-                            // ask the loader for it; this pass omits its row
-                            // info and the version bump re-runs us.
-                            feeds.loadAsync(sub.slug)
+                            // Not warm yet: ask the loader (only while it has
+                            // not already read this file — a subscription
+                            // with no cache must not loop load/bump/re-run);
+                            // this pass omits its row info and the version
+                            // bump re-runs us.
+                            if (feeds.isPending(sub.slug)) feeds.loadAsync(sub.slug)
                             continue
                         }
                         var count = 0

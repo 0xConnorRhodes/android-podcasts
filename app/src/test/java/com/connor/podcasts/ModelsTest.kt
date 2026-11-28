@@ -2,6 +2,7 @@ package com.connor.podcasts.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.connor.podcasts.player.Preamp
 
@@ -124,6 +125,58 @@ class ModelsTest {
     fun `rfc1123 date parses`() {
         val ms = parseDateMs("Sat, 14 Jun 2025 10:00:00 GMT")
         assertEquals(1749895200000L, ms)
+    }
+
+    @Test
+    fun `date order heuristic keeps every accepted format`() {
+        // RFC 1123 first when the weekday-comma prefix says so (no exception
+        // per RSS date), ISO first otherwise; offsets and +0000 still parse.
+        assertEquals(1749895200000L, parseDateMs("  Sat, 14 Jun 2025 10:00:00 GMT "))
+        assertEquals(1749895200000L, parseDateMs("Sat, 14 Jun 2025 10:00:00 +0000"))
+        assertEquals(1749895200000L, parseDateMs("Sat, 14 Jun 2025 12:00:00 +0200"))
+        assertEquals(1749992800000L, parseDateMs("2025-06-15T15:06:40+02:00"))
+        assertEquals(1749895200000L, parseDateMs("2025-06-14T10:00:00Z"))
+        assertNull(parseDateMs("Sat, 14 Jun 2025"))
+        assertNull(parseDateMs("not a date"))
+        assertNull(parseDateMs("   "))
+        assertNull(parseDateMs(null))
+        // Truncated / malformed shapes must fall back cleanly, never throw.
+        assertNull(parseDateMs("Mon, 02 Jan 2006 15:04:0"))
+        assertNull(parseDateMs("Mon, 02 Jan 2006 15:04:05 "))
+        assertNull(parseDateMs("Mon, 02 Xyz 2006 15:04:05 GMT"))
+        assertNull(parseDateMs("Mon, 02 Jan 2006 15:04:05 +0"))
+        assertNull(parseDateMs("Mon, 32 Jan 2006 15:04:05 GMT"))
+        assertNull(parseDateMs("Mon, 02 Jan 2006 25:04:05 GMT"))
+    }
+
+    @Test
+    fun `fast rfc1123 path agrees with the formatter`() {
+        // Every day of three years at a few times, in GMT and numeric zones:
+        // the formatter-free parser must return exactly what java.time does.
+        // ("UT"/"UTC"/"Z" are accepted by the fast path only: java.time's
+        // RFC_1123_DATE_TIME does not know them — checked separately below.)
+        val zones = listOf("GMT" to 0, "+0000" to 0, "-0800" to -8 * 3600, "+0530" to 5 * 3600 + 30 * 60)
+        val formatter = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.withLocale(java.util.Locale.US)
+        var day = java.time.LocalDate.of(2024, 1, 1)
+        var checked = 0
+        repeat(366 * 3) {
+            for (h in intArrayOf(0, 7, 23)) for (m in intArrayOf(0, 30)) for ((zone, offsetSec) in zones) {
+                val time = java.time.LocalTime.of(h, m, 0)
+                val text = "${day.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.US)}, " +
+                    "${"%02d".format(day.dayOfMonth)} ${day.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.US)} " +
+                    "${day.year} ${"%02d:%02d:%02d".format(h, m, 0)} $zone"
+                val want = java.time.LocalDateTime.of(day, time)
+                    .toInstant(java.time.ZoneOffset.ofTotalSeconds(offsetSec)).toEpochMilli()
+                assertEquals(text, want, parseDateMs(text))
+                assertEquals(text, want, java.time.OffsetDateTime.parse(text, formatter).toInstant().toEpochMilli())
+                checked++
+            }
+            day = day.plusDays(1)
+        }
+        assertTrue(checked > 20000)
+        for (z in listOf("UT", "UTC", "Z")) {
+            assertEquals(1704067200000L, parseDateMs("Mon, 01 Jan 2024 00:00:00 $z"))
+        }
     }
 
     private fun sub(slug: String, deleted: Boolean = false) = Subscription(

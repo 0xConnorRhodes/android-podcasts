@@ -37,10 +37,18 @@ android {
         versionCode = (versionProps.getProperty("versionCode") ?: "1").toInt()
         versionName = versionProps.getProperty("versionName") ?: "1.0"
         vectorDrawables { useSupportLibrary = true }
+        // E2E builds (scripts/bin/android-e2e passes -Papp.e2e=true) point
+        // sync AND telemetry at loopback, so an emulator run can never read
+        // or write the real databases: a scenario that needs sync serves a
+        // fake CouchDB over adb reverse tcp:5984 (17-new-page-cold.sh); the
+        // rest opt out with `settings put global podcasts_disable_sync 1`.
+        // The clock app tags telemetry device=e2e-* instead; here the
+        // endpoint itself is loopback.
+        val e2e = providers.gradleProperty("app.e2e").isPresent
         buildConfigField(
             "String",
             "COUCH_URL",
-            "\"https://db.example.com\""
+            if (e2e) "\"http://127.0.0.1:5984\"" else "\"https://db.example.com\""
         )
         buildConfigField(
             "String",

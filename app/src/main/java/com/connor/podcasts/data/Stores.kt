@@ -210,10 +210,23 @@ class EpisodeStore(context: Context) {
         persist()
     }
 
-    /** Adopt a remote state (another device played further). */
+    /** Adopt one remote state (another device played further). */
     fun adopt(state: EpisodeState) {
         val map = flow.value.toMutableMap()
         map[key(state.slug, state.guid)] = state
+        flow.value = map
+        persist()
+    }
+
+    /** Batch variant of [adopt]: a pull that finds a whole server-side
+     *  history this device never had (1,729 migration docs on 2026-11-27)
+     *  must not emit once per doc — every `states` collector re-derives per
+     *  emission, and the New inbox rebuilt per emission. One map copy, one
+     *  emission, one persist for the whole batch. */
+    fun adoptAll(states: List<EpisodeState>) {
+        if (states.isEmpty()) return
+        val map = flow.value.toMutableMap()
+        for (state in states) map[key(state.slug, state.guid)] = state
         flow.value = map
         persist()
     }
@@ -275,24 +288,43 @@ class FeedCache(context: Context) {
     private val loading = java.util.Collections.newSetFromMap(
         java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     )
+    // Slugs whose file has been read (or found missing) by loadAsync/put.
+    // Lets a peek-only reader tell "the loader has not got to it yet"
+    // from "there is no cache" without touching the disk (see isPending).
+    private val attempted = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    )
     private val _version = MutableStateFlow(0)
-    /** Bumps whenever a snapshot lands in memory ([loadAsync] or [put]). */
+    /** Bumps whenever a snapshot lands in memory ([loadAsync] or [put]), or
+     *  a load attempt finds no file. */
     val version: StateFlow<Int> = _version
 
     /** Memory hit, else a synchronous disk read + parse. Only call from a
      *  background thread (or after [loadAsync] confirmed the snapshot is
      *  warm) — this is exactly the disk read StrictMode used to flag.
      *  [feedFromJson] re-parses on every miss, so callers should prefer
-     *  mem hits; the background loader guarantees them after startup. */
+     *  mem hits; the background loader guarantees them after startup.
+     *  NEVER from a path that can run several at once: each cold parse
+     *  holds ~1.3x the file size in transient objects, and a screen that
+     *  fanned these out across Dispatchers.Default at cold start is what
+     *  OOM'd the New page (see NewInboxModel). */
     fun get(slug: String): FeedSnapshot? = mem[slug] ?: runCatching {
         val f = dir.resolve("$slug.json")
-        if (f.isFile) feedFromJson(JSONObject(f.readText())).also { mem[slug] = it } else null
+        if (f.isFile) readFeed(f).also { mem[slug] = it; attempted.add(slug) } else null
     }.getOrNull()
 
     /** Memory hit only — no disk read. UI composition paths use this (a
      *  miss pairs with [loadAsync] + observing [version]) so composing a
      *  screen can never block on a feed file. */
     fun peek(slug: String): FeedSnapshot? = mem[slug]
+
+    /** True when [peek] misses AND the loader has not yet read (or found
+     *  missing) this slug's file: the snapshot is still to come and a
+     *  [version] bump will follow. False for a warm snapshot and for a cache
+     *  the loader already found absent (a new subscription whose first
+     *  fetch has not landed). Memory only. */
+    fun isPending(slug: String): Boolean =
+        !mem.containsKey(slug) && !attempted.contains(slug)
 
     /** Snapshot from memory, triggering + awaiting a background load on a
      *  miss (bounded — cold starts on a watch can race the loader). Safe
@@ -316,10 +348,18 @@ class FeedCache(context: Context) {
             try {
                 val f = dir.resolve("$slug.json")
                 if (f.isFile) {
-                    runCatching { feedFromJson(JSONObject(f.readText())) }.getOrNull()
-                        ?.let { mem[slug] = it }
+                    val t0 = android.os.SystemClock.uptimeMillis()
+                    val bytes = f.length()
+                    runCatching { readFeed(f) }.getOrNull()
+                        ?.let {
+                            mem[slug] = it
+                            if (com.connor.podcasts.BuildConfig.DEBUG) android.util.Log.d(
+                                "StartupTrace", "feed $slug ${bytes / 1000}KB ${it.episodes.size}ep +${android.os.SystemClock.uptimeMillis() - t0}ms"
+                            )
+                        }
                 }
             } finally {
+                attempted.add(slug)
                 loading.remove(slug)
                 _version.value = _version.value + 1
             }
@@ -333,6 +373,7 @@ class FeedCache(context: Context) {
             tmp.writeText(snapshot.toJson().toString())
             tmp.renameTo(dir.resolve("$slug.json"))
         }
+        attempted.add(slug)
         _version.value = _version.value + 1
     }
 }

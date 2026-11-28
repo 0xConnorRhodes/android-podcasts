@@ -1,3 +1,138 @@
+* v305 — New page: cold-start crash fixed, content from memory in under a second
+<2026-11-27 Fri>
+
+Connor's recording (Pixel 9 Pro Fold, large library): open the app, tap New
+at once → spinner forever → dead ~20 s later. Repeatable. Telemetry held
+three =OutOfMemoryError= crashes in a minute ("target footprint 268435456,
+growth limit 268435456; <1% of heap free after GC") on whichever thread
+allocated next (=episodes-persist=, =main=, the =anr-watcher=), and no
+=new_screen_open= from any of them: the inbox build never finished.
+
+**Root cause.** NewScreen built the inbox in =LaunchedEffect(subs, states,
+excluded)= whose body had no cancellation point and called =FeedCache.get=
+— a synchronous read + org.json parse of a feed cache that can be 5 MB.
+Two multipliers on that one path:
+
+1. Every states emission restarted the effect and the superseded build ran
+   to completion anyway. The app-open pull was adopting the 1,729
+   =migration-podcast_player= docs (the v1 history merged into
+   podcasts-sync) one =adopt= at a time, one emission per doc, so opening
+   New during that pull queued ~1,700 full builds over ~13k episodes each,
+   FIFO on Dispatchers.Default.
+2. While the serial loader was still warming the 27 caches (36 MB of JSON,
+   ~70 MB on the heap — ART keeps a string at 2 bytes/char once it holds a
+   single non-ASCII character, and real shownotes always do), each of
+   those builds parsed the not-yet-warm files itself, up to one per core.
+   On the phone the heap hit its 256 MB limit. On the AVD (192 MB, 4
+   cores) the page showed nothing for 50-86 s in 6/6 runs, the heap swung
+   to 180-222 MB and the main thread stalled ≥4 s.
+
+**Fix.**
+
+- =NewInboxModel= (data/, the HomeRowModel shape): one coroutine per open
+  screen, =combine(subs, states, exclusions, feeds.version).conflate()=
+  into one build at a time — a build always completes and publishes, and
+  emissions meanwhile collapse into the next build (=collectLatest=
+  restarted the walk at each of the loader's 27 version bumps faster than
+  a cold, still-interpreted walk could finish: the first complete inbox
+  came 5-19 s after the screen composed). Builds read =FeedCache.peek=
+  only; a cold cache counts as =NewInbox.pending= and gets =loadAsync=,
+  and the version bump runs the next build. The first build waits for the
+  states load (HomeRowModel's rule). The screen shows the chip row plus
+  the warm feeds' rows at once and fills in; =pending > 0= with nothing
+  yet reads "Checking N podcasts…", never "No new episodes".
+- =EpisodeStore.adoptAll=, and =SyncEngine.pull= collects first and adopts
+  once: one states emission for a whole pulled history. The pull also
+  waits for the states load before reading local state: against an
+  unparsed store every doc read as "never played here" and was adopted,
+  and a pre-load adopt wins over the persisted local state in the store's
+  merge (the bench logged "adopted 4995"; a local finished mark or
+  position could be lost that way).
+- =HomeRowModel= peeks and asks the loader (=FeedCache.isPending=, so a
+  subscription with no cache cannot loop load/bump/re-run). The loader is
+  the only feed parser.
+- =FeedCache.readFeed= streams the cache with =android.util.JsonReader=:
+  ~1x the file in transient objects instead of ~3x, 2.6x faster than
+  =JSONObject(readText())= on a 7 MB file.
+- =parseDateMs= parses the standard RSS pubDate ("Mon, 02 Jan 2006
+  15:04:05 GMT", numeric zones, UT/UTC/Z) without a formatter, chosen
+  first when the string starts with a weekday and a comma. Every RSS date
+  used to pay a =DateTimeParseException= in the ISO attempt and then a
+  =DateTimeFormatter= round-trip — seconds of the first build in a cold
+  process (thread dump: =NewInboxModel.build → DateCache.ts →
+  parseDateMs → DateTimeParseException.<init>=). Other shapes fall back
+  to the formatters as before; =DateCache.SHARED= is process-wide, so a
+  reopened New page parses nothing.
+- =PlayerConnection.onRemoteStateAdopted= resolves off main and touches
+  the controller on main only, guards re-checked there (the 2026-11-22
+  "MediaController method is called from a wrong thread" crash, same pull
+  path).
+- StartupTrace markers for the benches and the next diagnosis: =feed
+  <slug> <KB> <episodes> +ms= per parse, =sync pull +ms=, =new screen
+  composed at==, =new inbox at==, =new inbox build #n +ms= (debug builds).
+
+**E2E.** New =17-new-page-cold= (scripts/android-e2e/podcasts):
+=coldstart-seed.py PROFILE=real= seeds the library as measured that day
+(27 subscriptions, 13,178 episodes, 36.5 MB of feed JSON, 3,304 states,
+RFC 1123 dates, 0.4% non-ASCII shownotes; the 2026-11-23 seed understated
+the real caches ~6x) plus the server side (5,022 docs, 1,692 of them for
+the first pull to adopt), served by =couch-fixture.py= over =adb reverse
+tcp:5984= — e2e builds now point COUCH_URL at loopback (=app.e2e=), so an
+emulator run can never read or write the real databases, telemetry
+included (the fixture logs it to telemetry.jsonl). The bench runs on the
+device: cold launch, tap New (=late= from a dump, =early= 150 ms after
+the first frame), then asserts no crash and no ANR, content within
+E2E_NEWPAGE_BUILD_MS of the New screen composing and within
+E2E_NEWPAGE_CONTENT_MS of the tap (medians; a single run may go to 2x on
+the shared host). Per-run StartupTrace markers and heap samples land in
+the artifacts (=trace-*.txt=, =heap-*.txt=); screenshots + status-bar
+legibility; both postures on the fold AVD.
+
+Phone AVD (4 vCPUs, SwiftShader), 5 cold starts per mode, medians, ms
+since launch, v304 → v305:
+
+| | v304 | v305 |
+|---|---|---|
+| (late) New page content | 65,675 (every run 50-86 s; never a =new_screen_open=) | 9,051 — 966 after the screen composed, 1,364 after the tap |
+| (early) New page content | 66,827 (every run 51-82 s) | 8,314 — 2,369 after the screen composed, 3,426 after the tap |
+| build #1 (the model's own walk) | — (no marker; ~1,700 queued builds) | +0.8-1.9 s (+5 s when the pull's 2.5 MB _all_docs parse lands on the same cores) |
+| peak Java heap | 180-222 MB | 122-133 MB |
+| main-thread stalls ≥4 s | 3 of 6 runs (ANR-watcher snapshots) | none |
+| crashes | 3x OOM on the phone (none on the AVD) | none |
+
+Fold AVD (folded / unfolded legs, 5 cold starts each): screen composed →
+content 502 / 606 ms (late), 1,281 / 1,785 ms (early); tap → content 738 /
+848 ms (late), 2,123 / 3,044 ms (early); peak heap 119-133 MB; no crash, no
+ANR. Status-bar legibility green on every New-page screenshot.
+
+Cold start is untouched by the change (the model exists only while New is
+on screen; the loader lost a competing parser). 99-cold-start-bench, phone
+AVD, 5 cold starts per mode, medians since launch: the bar composed 3,099
+(late) — 1.2 s BEFORE =am start -W='s first frame at 4,420, i.e. in the
+first frame as v303 designed — tap→player 57 ms, press→playing 26 ms,
+launch→playing 10,383 (late) / 8,663 (early) / 5,720 (eager), all under
+the v303 thresholds; the live restore landed at 5.5-6.1 s. Fold AVD, both
+postures: bar composed 1,750 (folded) / 3,059 (unfolded), again before
+the first frame; tap→player 59 / 101 ms; press→playing 23 / 47 ms;
+launch→playing 4.4-11.8 s.
+
+**Suite.** Full podcasts suite on the phone pool and on the fold pool
+(folded start, both postures), status-bar legibility on every screenshot:
+every scenario passes except 05-volume, which needs the wav-booted
+emulator by design. On a shared host under load (seven emulators, load
+average 15-48, 13 GB swapped) 10-queue, 99 (a 7.8 s first frame),
+40-add-apple-url (the iTunes lookup), 45-seek-history and
+65-mini-player-swipe-up flaked and passed unchanged on the re-run; one
+fold run was killed by a stray SIGTERM from another session mid-scenario
+and its remaining scenarios were re-run.
+
+Unit tests: NewInboxModelTest (window/finished/exclusion rules, pending →
+filled on the version bump, a 1,000-emission burst settles on the final
+state, waits for the states load, readFeed round trip), SyncEngineTest (+2:
+one emission per pull, the states-load race), ModelsTest (+ the
+formatter-free RFC 1123 parser cross-checked against java.time over 26k
+dates); 273 pass.
+
 * Cold-start gardening: archive rows compose from the feed cache peek
 <2026-11-26 Thu>
 

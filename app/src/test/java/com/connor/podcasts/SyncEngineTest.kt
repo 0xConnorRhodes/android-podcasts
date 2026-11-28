@@ -7,7 +7,13 @@ import com.connor.podcasts.data.EpisodeStore
 import com.connor.podcasts.data.Subscription
 import com.connor.podcasts.data.nowIso
 import com.connor.podcasts.sync.SyncEngine
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -229,5 +235,46 @@ class SyncEngineTest {
         engine.flushOutdated()
         assertEquals(1, backend.pushedEp.size)
         assertFalse(episodes.get("s", "g1")!!.lastSync.isEmpty())
+    }
+
+    @Test
+    fun `pull waits for the states load so a slow parse cannot adopt over local state`() = runBlocking {
+        // The app-open pull races the store's background parse. Against an
+        // unparsed store every doc reads as "never played here" and is
+        // adopted; the store's merge then lets that pre-load adopt win over
+        // the persisted local state (v305 bench: "adopted 4995").
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = ctx.getSharedPreferences("episodes", Context.MODE_PRIVATE)
+        // Let the @Before store finish its own empty persist before seeding.
+        withTimeout(5_000) { while (prefs.getString("states", null) != "[]") delay(10) }
+        prefs.edit().putString(
+            "states",
+            """[{"slug":"s","guid":"g1","positionMs":900,"durationMs":1000,"speed":1.0,"finished":true,"updatedAt":"2026-01-02T00:00:00Z","lastSync":"2026-01-02T00:00:00Z"}]"""
+        ).commit()
+        val store = EpisodeStore(ctx) // parses on its own thread; NOT waited for
+        backend.epDocs = listOf(remoteDoc("s", "g1", 0, "2026-01-01T00:00:00Z"))
+        val engine = SyncEngine(api = backend, subs = com.connor.podcasts.data.SubsStore(ctx), episodes = store,
+            online = { true }, deviceName = { "test" })
+        engine.pull()
+        assertTrue("local finished mark survived the pull", store.get("s", "g1")!!.finished)
+        assertEquals(900L, store.get("s", "g1")!!.positionMs)
+    }
+
+    @Test
+    fun `a pull adopts a whole history in one states emission`() = runBlocking {
+        // The 2026-11-27 shape: 1,729 migration docs this device never had.
+        // One emission per adopted state restarted the New inbox build per
+        // doc (v305 OOM); the batch must land as ONE change.
+        backend.epDocs = (1..1_729).map { remoteDoc("s", "g$it", it.toLong(), "2026-09-15T00:00:00Z") }
+        var emissions = 0
+        // Undispatched + unconfined: the collector counts inline, on the
+        // thread that emits, so no emission hides behind runBlocking's loop.
+        val collector = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            episodes.states.collect { emissions++ }
+        }
+        engine.pull()
+        collector.cancel()
+        assertEquals(1_729, episodes.all().count { it.slug == "s" })
+        assertEquals("1 emission for the whole pull (plus the collector's initial value)", 2, emissions)
     }
 }

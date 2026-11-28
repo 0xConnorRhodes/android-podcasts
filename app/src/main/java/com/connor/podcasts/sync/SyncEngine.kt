@@ -9,6 +9,7 @@ import com.connor.podcasts.net.epDocToState
 import com.connor.podcasts.data.Subscription
 import com.connor.podcasts.data.subFromJson
 import com.connor.podcasts.telemetry.Telemetry
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -60,11 +61,26 @@ class SyncEngine(
     suspend fun pull() {
         if (!isOnline) return
         mutex.withLock {
+            // The reconcile guards below read the local states; against a
+            // store that is still parsing its blob every doc reads as
+            // "never played here" and gets adopted — and a pre-load adopt
+            // wins over the persisted local state in the store's merge
+            // (v305 bench: "adopted 4995" on runs where the fixture server
+            // answered before the parse). Wait for the load first; it is
+            // the app-open pull, never on a hot path.
+            episodes.loaded.first { it }
+            val t0 = android.os.SystemClock.uptimeMillis()
             val (subDocs, epDocs, playerDoc) = api.allDocs()
+            val fetchedMs = android.os.SystemClock.uptimeMillis() - t0
             if (subDocs.isNotEmpty()) {
                 subs.mergeRemote(subDocs.mapNotNull { runCatching { subFromJson(it) }.getOrNull() })
             }
-            var adopted = 0
+            // Collect first, adopt once: every `states` collector re-derives
+            // per emission (home counts, the New inbox), and a first pull of
+            // a merged server history is over a thousand docs — one
+            // emission per doc was a burst that restarted the New inbox
+            // build per adopted state (the v305 OOM, see NewInboxModel).
+            val toAdopt = ArrayList<EpisodeState>()
             for (doc in epDocs) {
                 val remote = epDocToState(doc) ?: continue
                 val local = episodes.get(remote.slug, remote.guid)
@@ -72,8 +88,7 @@ class SyncEngine(
                     // never played here — adopt as-is (position persists for
                     // resume; local updatedAt stays empty so a later local
                     // play overwrites cleanly)
-                    episodes.adopt(remote)
-                    adopted++
+                    toAdopt.add(remote)
                 } else if (remote.lastSync > local.lastSync && remote.lastSync > local.updatedAt &&
                     // Further-position-wins (the sync contract's clash rule):
                     // a remote doc newer than local still may not rewind the
@@ -85,16 +100,19 @@ class SyncEngine(
                     remote.positionMs >= local.positionMs
                 ) {
                     // genuinely newer remote write (another device)
-                    val merged = remote.copy(
-                        durationMs = if (remote.durationMs > 0) remote.durationMs else local.durationMs
+                    toAdopt.add(
+                        remote.copy(
+                            durationMs = if (remote.durationMs > 0) remote.durationMs else local.durationMs
+                        )
                     )
-                    episodes.adopt(merged)
-                    adopted++
                 } else if (remote.lastSync <= local.lastSync) {
                     // our own push (or stale): nothing
                 }
             }
-            if (adopted > 0) Unit // (hook for future telemetry)
+            episodes.adoptAll(toAdopt)
+            if (com.connor.podcasts.BuildConfig.DEBUG) android.util.Log.d(
+                "StartupTrace", "sync pull +${android.os.SystemClock.uptimeMillis() - t0}ms (fetch ${fetchedMs}ms, ${epDocs.size} docs, adopted ${toAdopt.size})"
+            )
             playerSync?.onPulled(playerDoc)
         }
     }
