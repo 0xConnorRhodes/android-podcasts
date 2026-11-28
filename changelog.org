@@ -1,3 +1,12 @@
+* v307 — Player panels: tap void/artwork to dismiss, panels mutually exclusive
+<2026-11-28 Sat>
+
+Port of the audiobook player's v67 void-tap dismiss, adapted to this player (its speed menu is an in-column panel, not a popup, so the equivalent mechanism is the audiobook one, not a dialog/sheet dismiss). Tapping empty space, including the cover artwork, now dismisses the open in-place panel: the variable speed slider, the dB preamp slider, or the clip panel. The dismiss handler lives only on the background/artwork layer and on void space (Modifier.voidTapDismiss in PlayerScreen, plus a PanelSurface wrapper that consumes taps landing on a panel's own surface), never as a global tap interceptor: tapping any actual control (play/pause, skip, seek, chapter, queue, toolbar buttons) does its normal action and the panel stays open, taps and drags inside the open panel work as before (dragging the speed slider does not dismiss it), and the dismiss tap itself has no other effect. With no panel open, artwork and void taps keep their previous behavior.
+
+The panels are now mutually exclusive through a single source of truth: one nullable PlayerOverlay state (Speed / Preamp / Clip) replaces the separate speedExpanded and showPreamp booleans, and the clip session is driven from that same state, so opening any panel closes whichever was open and a future panel inherits the rule by becoming a new enum value. The dB pill stays visible while the speed panel is open (it used to fold away) so it can be tapped to switch straight from speed to preamp, and the speed pill likewise switches from preamp or clip. Modal surfaces (chapter sheet, dialogs, seek-history dropdown) and the show-notes pane swap are not panels of this kind and are unchanged.
+
+New e2e scenario 81-void-tap-dismiss covers all of this folded and unfolded, including status bar contrast: no-panel artwork tap is a no-op, slider drag and in-panel chevron taps act without dismissing, artwork and void-below taps dismiss with playback untouched, and preamp -> speed, speed -> preamp, preamp -> clip and clip -> speed switches each close the first panel as the second opens. Existing player scenarios (70, 80, 98, 45, 60-shownotes-header, 55, 95, 60-dismiss-sensitivity, 12) still pass.
+
 * v306 — New page: cold-start crash fixed, content from memory in under a second
 <2026-11-27 Fri>
 
