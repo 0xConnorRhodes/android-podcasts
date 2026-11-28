@@ -32,11 +32,11 @@
 #   first_frame_ms  am start -W TotalTime
 #   tap_at_ms       the tap on the inbox icon (the one that opened New)
 #   screen_ms       the app's marker for the New screen composed
-#                   (StartupTrace "new screen composed at=", v305+): splits
+#                   (StartupTrace "new screen composed at=", v306+): splits
 #                   the tap → navigation → composition leg (the emulator's
 #                   under SwiftShader) from the app's work
 #   content_ms      the app's own marker: the inbox built and rendered
-#                   (StartupTrace "new inbox at=", v305+); on builds
+#                   (StartupTrace "new inbox at=", v306+); on builds
 #                   without it, the first dump with the New page's chip row
 #                   (uiautomator waits for idle, so that is an upper bound)
 #   crash / anr     the process died / the system declared an ANR before

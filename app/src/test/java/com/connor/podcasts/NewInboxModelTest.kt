@@ -34,7 +34,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
 /**
- * The New inbox model (v305): built off the main thread from the in-memory
+ * The New inbox model (v306): built off the main thread from the in-memory
  * feed caches only, one cancellable build at a time, filling in as the
  * loader lands cold caches — the shape that replaced the per-emission
  * LaunchedEffect rebuild which fanned concurrent multi-MB parses across

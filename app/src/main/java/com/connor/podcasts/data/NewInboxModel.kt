@@ -75,7 +75,7 @@ class DateCache {
  * the same shape as [HomeRowModel]: derived OFF the main thread, from
  * memory, and re-keyed on what it reads.
  *
- * Why this exists (2026-11-27, v305): the screen used to build the inbox in
+ * Why this exists (2026-11-27, v306): the screen used to build the inbox in
  * a `LaunchedEffect(subs, states, excluded)` whose body had no cancellation
  * point and called `FeedCache.get` — a synchronous disk read + org.json
  * parse of a feed cache that can be 5 MB. Two things turned that into a
@@ -101,7 +101,7 @@ class DateCache {
  * after it — never a backlog, and never a walk thrown away half-done
  * (`collectLatest` restarted the build at each of the loader's 27 bumps
  * faster than a cold, interpreted walk could finish: the first complete
- * inbox came 5-19 s after the screen composed, v305 bench). Builds read
+ * inbox came 5-19 s after the screen composed, v306 bench). Builds read
  * `peek` only: a cold cache counts as [NewInbox.pending] and gets
  * `loadAsync`, and the version bump when it lands runs the next build.
  * First content therefore waits on one walk of whatever is warm: the chip
