@@ -150,6 +150,16 @@ private const val MIN_SPEED = 0.5f
 private const val MAX_SPEED = 2.5f
 private const val SPEED_STEP = 0.05f
 
+/**
+ * The player's in-place panels. Exactly one can be open: [PlayerScreen]
+ * holds a single nullable [PlayerOverlay] as the only source of truth, so
+ * opening one closes whichever was open and a future panel inherits the
+ * rule by becoming a value here. Modal surfaces (chapter sheet, dialogs,
+ * the seek-history dropdown) and the show-notes pane swap are not panels
+ * of this kind and keep their own state.
+ */
+private enum class PlayerOverlay { Speed, Preamp, Clip }
+
 private const val TOOL_ANIMATION_MILLIS = 220
 
 /** Longest press that still counts as a two-finger tap (not a hold). */
@@ -203,9 +213,18 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
     val skipSilence by app.settings.skipSilence.collectAsState()
     val dismissSwipeDp by app.settings.dismissSwipeDp.collectAsState()
     var showNotes by rememberSaveable { mutableStateOf(false) }
-    var showPreamp by rememberSaveable { mutableStateOf(false) }
     var showChapters by rememberSaveable { mutableStateOf(false) }
-    var speedExpanded by rememberSaveable { mutableStateOf(false) }
+    // Single source of truth for which in-place panel is open (null = none).
+    // Stored as the enum name so rememberSaveable can persist it.
+    var openOverlayName by rememberSaveable { mutableStateOf<String?>(null) }
+    val openOverlay = openOverlayName?.let { PlayerOverlay.valueOf(it) }
+    val setOpenOverlay: (PlayerOverlay?) -> Unit = { openOverlayName = it?.name }
+    val toggleOverlay: (PlayerOverlay) -> Unit =
+        { setOpenOverlay(if (openOverlay == it) null else it) }
+    val speedExpanded = openOverlay == PlayerOverlay.Speed
+    val showPreamp = openOverlay == PlayerOverlay.Preamp
+    val panelOpen = openOverlay != null
+    val onDismissPanel: () -> Unit = { setOpenOverlay(null) }
     // Previous-positions dropdown contents; null = closed (audiobook's
     // seekHistoryMenu pattern). Screen-local so leaving the player always
     // closes it — an app-scoped flow would re-open the popup on return.
@@ -241,6 +260,17 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
     }
     DisposableEffect(clip) {
         onDispose { clip.dispose() }
+    }
+    // Clip is one value of the single overlay state: selecting it opens the
+    // session, and any overlay change away from Clip (another panel opening,
+    // a void tap dismiss, the panel's own close) closes the session. If the
+    // session ends on its own, the overlay follows it closed.
+    LaunchedEffect(openOverlay) {
+        if (openOverlay == PlayerOverlay.Clip) clip.open()
+        else if (clipState != null) clip.close()
+    }
+    LaunchedEffect(clipState) {
+        if (clipState == null && openOverlay == PlayerOverlay.Clip) setOpenOverlay(null)
     }
 
     val now = np
@@ -598,6 +628,14 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                 coverPulseKey = coverPulseKey,
                                 modifier = Modifier.aspectRatio(1f)
                             )
+                            if (panelOpen) {
+                                // Artwork layer: sits above the cover (whose
+                                // double-tap toggles play/pause) and below the
+                                // queue button, so a tap on the art only
+                                // dismisses the open panel and has no other
+                                // effect, while the queue button still acts.
+                                Box(Modifier.fillMaxSize().voidTapDismiss(enabled = true, onDismissPanel))
+                            }
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -692,8 +730,11 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             // app's per-podcast volume control). Tapping speed expands
             // into the audiobook player's speed tool: the pill centers
             // itself flanked by ± chevrons for fine stepping while the
-            // slider below opens; Shownotes and dB fold away until it
-            // collapses again.
+            // slider below opens; Shownotes folds away until it collapses
+            // again. The dB pill stays visible while speed is open: the
+            // panels are mutually exclusive (single openOverlay state), so
+            // tapping dB must be able to switch straight from speed to
+            // preamp, and tapping speed from preamp likewise.
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -718,7 +759,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                             contentDescription = "Decrease speed")
                     }
                 }
-                OutlinedButton(onClick = { speedExpanded = !speedExpanded }) {
+                OutlinedButton(onClick = { toggleOverlay(PlayerOverlay.Speed) }) {
                     Text("${"%.2f".format(speed)}x")
                 }
                 ToolPillVisibility(visible = speedExpanded) {
@@ -729,10 +770,8 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                             contentDescription = "Increase speed")
                     }
                 }
-                ToolPillVisibility(visible = !speedExpanded) {
-                    OutlinedButton(onClick = { showPreamp = !showPreamp }) {
-                        Text("dB")
-                    }
+                OutlinedButton(onClick = { toggleOverlay(PlayerOverlay.Preamp) }) {
+                    Text("dB")
                 }
                 Spacer(Modifier.weight(1f))
             }
@@ -741,16 +780,20 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             // Variable speed slider, hosted right under the pill that
             // toggles it. Expanding takes height from the weighted cover
             // pane above, so the controls below never move.
-            SpeedSlider(
-                speed = speed,
-                expanded = speedExpanded,
-                onSpeedChange = onSpeedChange
-            )
+            PanelSurface(panelOpen) {
+                SpeedSlider(
+                    speed = speed,
+                    expanded = speedExpanded,
+                    onSpeedChange = onSpeedChange
+                )
+            }
 
             if (showPreamp && sub != null) {
                 var value by remember(sub.slug, sub.gainDb) {
                     mutableFloatStateOf(sub.gainDb ?: defaultGain)
                 }
+                PanelSurface(panelOpen) {
+                Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         if (sub.gainDb != null)
@@ -776,6 +819,8 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     },
                     valueRange = -25f..25f
                 )
+                }
+                }
             }
 
             // Seek
@@ -888,19 +933,23 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             // the controls below never move. Playback controls above stay
             // usable — the selection follows the playhead via the
             // session's position subscription.
-            clipState?.let { state ->
-                ClipSheet(
-                    viewState = state,
-                    onSetStartFromCurrent = clip::setStartFromCurrentPosition,
-                    onSetEndFromCurrent = clip::setEndFromCurrentPosition,
-                    onAdjustStart = clip::adjustStart,
-                    onAdjustEnd = clip::adjustEnd,
-                    onPreview = clip::preview,
-                    onStopPreview = clip::stopPreview,
-                    onPreviewSpeedSelected = clip::setPreviewSpeed,
-                    onSave = { showSaveClip = true },
-                    onClose = { clip.close() }
-                )
+            if (openOverlay == PlayerOverlay.Clip) {
+                clipState?.let { state ->
+                    PanelSurface(panelOpen) {
+                        ClipSheet(
+                            viewState = state,
+                            onSetStartFromCurrent = clip::setStartFromCurrentPosition,
+                            onSetEndFromCurrent = clip::setEndFromCurrentPosition,
+                            onAdjustStart = clip::adjustStart,
+                            onAdjustEnd = clip::adjustEnd,
+                            onPreview = clip::preview,
+                            onStopPreview = clip::stopPreview,
+                            onPreviewSpeedSelected = clip::setPreviewSpeed,
+                            onSave = { showSaveClip = true },
+                            onClose = { setOpenOverlay(null) }
+                        )
+                    }
+                }
             }
                     }   // now != null
                 }
@@ -910,7 +959,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 // Box: floated, it reserved no space, so the show-notes text
                 // started at the pane top and ran underneath the chevron and
                 // the clip / history icons (Connor's 2026-11-11 screenshot).
-                Column(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().voidTapDismiss(panelOpen, onDismissPanel)) {
                 // AntennaPod collapses the player with a downward chevron;
                 // the collapse slides the pane down like the swipe gesture.
                 // Top right: clip scissors, then the previous-positions clock
@@ -923,8 +972,8 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     Spacer(Modifier.weight(1f))
                     // Clip button; hidden while the clip panel is open
                     // (the panel's \u00d7 closes it).
-                    if (now != null && clipState == null) {
-                        IconButton(onClick = { clip.open() }) {
+                    if (now != null && openOverlay != PlayerOverlay.Clip) {
+                        IconButton(onClick = { setOpenOverlay(PlayerOverlay.Clip) }) {
                             Icon(Icons.Filled.ContentCut,
                                 contentDescription = "Clip")
                         }
@@ -1423,6 +1472,36 @@ private fun CoverPane(
         if (maxHeight >= ART_PANE_MIN) {
             content()
         }
+    }
+}
+
+/**
+ * Shared void-tap dismiss for every in-place player panel (speed, preamp,
+ * clip), ported from the audiobook player's BookPlayContent. Applied only
+ * to the background/artwork layer and to void space: controls are children
+ * composed on top of it and consume their own taps first, so play/pause,
+ * skip, seek and every other control keep their normal action and never
+ * dismiss, slider drags are consumed by the slider, and the dismiss tap
+ * itself has no other effect. When no panel is open this is a no-op
+ * modifier and taps keep their previous behavior.
+ */
+@Composable
+private fun Modifier.voidTapDismiss(enabled: Boolean, onDismiss: () -> Unit): Modifier =
+    if (enabled) {
+        clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onDismiss,
+        )
+    } else {
+        this
+    }
+
+/** Consumes taps that land on an open panel's own surface without dismissing it. */
+@Composable
+private fun PanelSurface(panelOpen: Boolean, content: @Composable () -> Unit) {
+    Box(Modifier.voidTapDismiss(panelOpen) {}) {
+        content()
     }
 }
 
