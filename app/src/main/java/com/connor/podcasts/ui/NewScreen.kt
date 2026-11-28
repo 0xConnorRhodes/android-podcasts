@@ -53,56 +53,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.connor.podcasts.App
-import com.connor.podcasts.data.Episode
-import com.connor.podcasts.data.EpisodeState
-import com.connor.podcasts.data.FeedSnapshot
+import com.connor.podcasts.BuildConfig
+import com.connor.podcasts.data.MAX_NEW_EPISODES
+import com.connor.podcasts.data.NewEntry
+import com.connor.podcasts.data.NewInbox
+import com.connor.podcasts.data.NewInboxModel
 import com.connor.podcasts.data.QueueItem
-import com.connor.podcasts.data.Subscription
-import com.connor.podcasts.data.applyNewExclusion
-import com.connor.podcasts.data.isNewHiddenFor
-import com.connor.podcasts.data.matchesContentFilter
-import com.connor.podcasts.data.parseDateMs
 import com.connor.podcasts.telemetry.Telemetry
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-/** One inbox row: which feed, which unstarted/unfinished item inside it.
- *  `ts` is the parsed pubDate (epoch ms), computed once during the list
- *  build so rows never re-parse pubDate on recomposition. */
-private data class NewEntry(
-    val sub: Subscription,
-    val snapshot: FeedSnapshot?,
-    val episode: Episode,
-    val state: EpisodeState?,
-    val ts: Long
-)
-
-/** Epoch ms per raw pubDate string, parsed once and reused across rebuilds.
- *  parseDateMs is OffsetDateTime.parse with an RFC-1123 fallback, and every
- *  podcast pubDate in practice is RFC-1123 — so each call throws inside the
- *  ISO attempt before falling back (~20µs/episode, measured). The inbox
- *  rebuild walks every episode of every feed (~9k episodes), which made
- *  every recomposition ~200ms+ of date parsing: it ran in the composable
- *  body, so each chip tap and each 5s playback-state save re-parsed all of
- *  them on the main thread — the New-screen lag. Memoizing per string turns
- *  every rebuild after the first into hash lookups. */
-private class DateCache {
-    private val map = HashMap<String, Long>()
-    fun ts(pubDate: String?): Long {
-        if (pubDate == null) return 0L
-        return map.getOrPut(pubDate) { parseDateMs(pubDate) ?: 0L }
-    }
-}
-
-/** Rows rendered by the inbox. The inbox rebuild below runs on every
- *  recomposition, and an unbounded list at ~6k episodes made the screen
- *  (and input) lag — hence the 7-day window and the render cap. */
-private const val MAX_NEW_EPISODES = 100
-
-/** "New" means published within this window; older episodes stay on the
- *  podcast's own screen. */
-private val NEW_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
+private const val TAG_TRACE = "StartupTrace"
 
 /**
  * AntennaPod-style inbox: unfinished episodes from the last 7 days across
@@ -111,6 +71,15 @@ private val NEW_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
  * so the artwork is what tells them apart), a filter chip row (All /
  * Unplayed / In progress), and a per-row add-to-queue button; tapping a
  * row plays the episode like everywhere else.
+ *
+ * The list comes from [NewInboxModel] — built off the main thread from the
+ * in-memory feed caches, one build at a time (each one completes and
+ * publishes; emissions meanwhile collapse into the next build), re-keyed
+ * on the subscriptions, the episode states, the exclusions and the feed
+ * loader's version. First content is whatever is warm at the tap (the chip row plus
+ * those rows); the loader's bumps fill the rest in (NewInbox.pending is
+ * how many podcasts are still to come). The screen itself only filters
+ * and slices the built list: O(small) per recomposition.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,62 +91,52 @@ fun NewScreen(
 ) {
     val app = App.get()
     val subs by app.subs.subs.collectAsState()
-    val states by app.episodes.states.collectAsState()
     val excluded by app.settings.newExcluded.collectAsState()
+    // Screen-scoped: the model lives exactly as long as the inbox is on
+    // screen (nothing of it runs at cold start or behind another page).
+    val modelScope = rememberCoroutineScope()
+    val model = remember(app) {
+        NewInboxModel(
+            scope = modelScope,
+            subs = app.subs.subs,
+            episodes = app.episodes,
+            excluded = app.settings.newExcluded,
+            feeds = app.feeds
+        )
+    }
+    val built by model.inbox.collectAsState()
     val refreshing = remember { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf("all") }
     var showEpisode by remember { mutableStateOf<NewEntry?>(null) }
     var showHidden by remember { mutableStateOf(false) }
-    val dateCache = remember { DateCache() }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    // FeedCache is a plain memory+disk cache, not a Flow (same as the
-    // subscription screens): re-read in the builder below, recomposition is
-    // driven by the subs/states flows plus the refreshing flag flips.
-    //
-    // The inbox build ("New" = unfinished AND published within the 7-day
-    // window; unparseable dates parse to 0L and fall below the cutoff) must
-    // not run in the composable body: it walks every episode of every feed,
-    // and the composable body re-runs on EVERY recomposition (chip taps,
-    // snackbar flips, the 5s playback-state saves). So it runs in a
-    // background coroutine keyed on (subs, states), into `inbox`; the main
-    // thread only filters/slices the already-built list. `inbox == null`
-    // means the first build is still running.
-    var inbox by remember { mutableStateOf<List<NewEntry>?>(null) }
-    val all = inbox ?: emptyList()
-    LaunchedEffect(subs, states, excluded) {
-        val live = applyNewExclusion(subs, excluded)
-        withContext(Dispatchers.Default) {
-            val cutoffMs = System.currentTimeMillis() - NEW_WINDOW_MS
-            inbox = buildList {
-                for (sub in live) {
-                    val snapshot = app.feeds.get(sub.slug) ?: continue
-                    for (ep in snapshot.episodes) {
-                        if (!ep.matchesContentFilter(sub)) continue
-                        // Episodes published while the podcast was archived
-                        // never enter the inbox (they stay on the podcast
-                        // page) — the archive window recorded them.
-                        if (isNewHiddenFor(sub, ep.guid)) continue
-                        val state = states["${sub.slug}\t${ep.guid}"]
-                        if (state?.finished == true) continue
-                        val ts = dateCache.ts(ep.pubDate)
-                        if (ts >= cutoffMs) add(NewEntry(sub, snapshot, ep, state, ts))
-                    }
-                }
-            }.sortedByDescending { it.ts }
-        }
+    // Bench marker (17-new-page-cold): the screen is composed; the inbox
+    // marker below is the model's part, this one splits out the tap →
+    // navigation → composition leg (the emulator's, not the app's work).
+    LaunchedEffect(Unit) {
+        if (BuildConfig.DEBUG) android.util.Log.d(TAG_TRACE, "new screen composed at=${System.currentTimeMillis()}")
     }
 
-    // Report inbox size once per screen entry (tiny event; queue-only on
-    // the caller). Lets telemetry watch the list scale that drives this
-    // screen's cost. Fires on the first completed build only.
+    // `built == null`: the first build (or the states load it waits on) is
+    // still running — shell only, no stall and no "No new episodes" flash.
+    val all: List<NewEntry> = built?.entries ?: emptyList()
+    val pending = built?.pending ?: 0
     var reportedOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(inbox) {
-        val list = inbox ?: return@LaunchedEffect
+    LaunchedEffect(built) {
+        val inbox = built ?: return@LaunchedEffect
         if (!reportedOpen) {
             reportedOpen = true
-            Telemetry.event("new_screen_open", mapOf("episodes" to list.size))
+            // Bench marker (99/17 scenarios): the first inbox on screen, ms
+            // since the New tap on the device clock. Debug builds only, like
+            // the other StartupTrace markers.
+            if (BuildConfig.DEBUG) android.util.Log.d(
+                TAG_TRACE, "new inbox at=${System.currentTimeMillis()} count=${inbox.entries.size} pending=${inbox.pending}"
+            )
+            // Tiny event; queue-only on the caller. Lets telemetry watch the
+            // list scale that drives this screen's cost.
+            Telemetry.event("new_screen_open", mapOf("episodes" to inbox.entries.size, "pending" to inbox.pending))
         }
     }
 
@@ -338,9 +297,10 @@ fun NewScreen(
                 .padding(padding)
         ) {
             when {
-                // First build still running off-main: shell only, no stall
-                // and no "No new episodes" flash.
-                inbox == null -> {
+                // First build still running off-main (or waiting on the
+                // states load): shell only, no stall and no "No new
+                // episodes" flash.
+                built == null -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
@@ -349,14 +309,6 @@ fun NewScreen(
                 // exclusions stay undoable even when every podcast is
                 // hidden and the inbox reads "No new episodes".
                 else -> Column(Modifier.fillMaxSize()) {
-                    if (all.isEmpty()) {
-                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                            Text(
-                                "No new episodes",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
-                    } else {
                     if (entries.isNotEmpty()) {
                         Text(
                             (if (all.size > entries.size) "Newest ${entries.size} of ${all.size} episodes · "
@@ -380,7 +332,18 @@ fun NewScreen(
                     if (excluded.isNotEmpty()) {
                         HiddenRow(excluded.size) { showHidden = true }
                     }
-                    if (entries.isEmpty()) {
+                    if (all.isEmpty() && pending > 0) {
+                        // Cache-first: nothing warm holds a new episode YET —
+                        // the loader is still parsing the rest (NewInbox.pending),
+                        // and the version bumps fill the list in. Never the
+                        // empty state while more is still to come.
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                            Text(
+                                "Checking $pending ${if (pending == 1) "podcast" else "podcasts"}…",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    } else if (entries.isEmpty()) {
                         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                             Text(
                                 "No new episodes",
@@ -422,7 +385,6 @@ fun NewScreen(
                                 )
                             }
                         }
-                    }
                     }
                 }
             }

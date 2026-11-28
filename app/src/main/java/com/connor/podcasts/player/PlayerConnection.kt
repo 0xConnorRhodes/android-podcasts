@@ -451,44 +451,52 @@ class PlayerConnection(
      *  device moved the pointer/speed). Restore the remote current episode
      *  paused — only when nothing is playing and something else is loaded
      *  (a fresh process restore picks it up through LastPlayedStore's
-     *  normal path instead). A remote speed applies to the live player. */
+     *  normal path instead). A remote speed applies to the live player.
+     *
+     *  Called from SyncEngine.pull on a Default worker (crash of
+     *  2026-11-22: `MediaController method is called from a wrong thread`,
+     *  telemetry): resolve the episode off main, then touch the controller
+     *  on main only, re-checking the guards there — the live player may
+     *  have changed while the feed cache was consulted. */
     fun onRemoteStateAdopted(state: com.connor.podcasts.sync.PlayerState) {
         val remote = state.current ?: return
         val a = app.applicationContext as App
-        val c = _controller.value
-        if (c != null) {
-            // Live speed adopt, whatever else happens below.
-            c.playbackParameters = PlaybackParameters(a.settings.playbackSpeed.value)
-        }
-        if (c == null || c.isPlaying) return // fresh process: normal restore path; audible playback: never yank
-        if (currentKey == (remote.slug to remote.guid)) return // already on it
-        val sub = a.subs.bySlug(remote.slug) ?: return
-        val episode = a.feeds.get(remote.slug)?.episodes?.firstOrNull { it.guid == remote.guid }
-            ?: return
-        val decision = decideRestore(sub, episode, a.episodes.get(remote.slug, remote.guid))
-        when (decision) {
-            RestoreDecision.RESTORE_PAUSED -> {
-                loadEpisode(
-                    c, sub, episode,
-                    a.episodes.get(remote.slug, remote.guid)?.positionMs ?: 0L,
-                    startPlayback = false
-                )
-                // loadEpisode cleared it; set AFTER the load so it survives.
-                val restoredPos = a.episodes.get(remote.slug, remote.guid)?.positionMs ?: 0L
-                if (restoredPos > 0) {
-                    syncedRemotePosition = restoredPos to state.device.ifBlank { "another device" }
-                }
-                Telemetry.event(
-                    "remote_current_restore",
-                    mapOf(
-                        "slug" to remote.slug,
-                        "device" to state.device,
-                        "decision" to decision.name
+        scope.launch {
+            // Main from here. Live speed adopt, whatever else happens below.
+            _controller.value?.let { it.playbackParameters = PlaybackParameters(a.settings.playbackSpeed.value) }
+            val c = _controller.value ?: return@launch // fresh process: normal restore path
+            if (c.isPlaying) return@launch              // audible playback: never yank
+            if (currentKey == (remote.slug to remote.guid)) return@launch // already on it
+            val sub = a.subs.bySlug(remote.slug) ?: return@launch
+            // Memory hit, else the loader's parse (bounded), off main —
+            // never a cold file read on main below.
+            val episode = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                a.feeds.getOrLoad(remote.slug)?.episodes?.firstOrNull { it.guid == remote.guid }
+            } ?: return@launch
+            // The live player may have moved on while the cache was consulted.
+            if (c.isPlaying || _controller.value !== c) return@launch
+            if (currentKey == (remote.slug to remote.guid)) return@launch
+            val position = a.episodes.get(remote.slug, remote.guid)
+            when (decideRestore(sub, episode, position)) {
+                RestoreDecision.RESTORE_PAUSED -> {
+                    loadEpisode(c, sub, episode, position?.positionMs ?: 0L, startPlayback = false)
+                    // loadEpisode cleared it; set AFTER the load so it survives.
+                    val restoredPos = a.episodes.get(remote.slug, remote.guid)?.positionMs ?: 0L
+                    if (restoredPos > 0) {
+                        syncedRemotePosition = restoredPos to state.device.ifBlank { "another device" }
+                    }
+                    Telemetry.event(
+                        "remote_current_restore",
+                        mapOf(
+                            "slug" to remote.slug,
+                            "device" to state.device,
+                            "decision" to RestoreDecision.RESTORE_PAUSED.name
+                        )
                     )
-                )
+                }
+                RestoreDecision.SKIP_FINISHED -> Unit
+                RestoreDecision.UNRESTORABLE_CLEAR -> Unit
             }
-            RestoreDecision.SKIP_FINISHED -> Unit
-            RestoreDecision.UNRESTORABLE_CLEAR -> Unit
         }
     }
 

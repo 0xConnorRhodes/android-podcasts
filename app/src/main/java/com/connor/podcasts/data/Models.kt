@@ -1,7 +1,12 @@
 package com.connor.podcasts.data
 
+import android.util.JsonReader
+import android.util.JsonToken
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.File
+import java.io.FileReader
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -173,21 +178,126 @@ fun enclosureTransportUrl(url: String): String {
     return "https://" + url.removePrefix("http://")
 }
 
-/** Parse an ISO-ish timestamp to epoch millis, tolerating RFC-822 pubDates. */
+/** Parse an ISO-ish timestamp to epoch millis, tolerating RFC-822 pubDates.
+ *  Every RSS pubDate in practice is RFC 1123 ("Mon, 02 Jan 2006 15:04:05
+ *  GMT"), so trying the ISO parser first made each one pay a
+ *  DateTimeParseException — a stack trace per episode — before the
+ *  fallback. Over the ~13k-episode large library that was seconds of the
+ *  New inbox's first build at cold start (thread dumps, 2026-11-27). The
+ *  weekday-comma prefix picks the order; a string that matches neither
+ *  still returns null as before. */
 fun parseDateMs(raw: String?): Long? {
     raw ?: return null
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return null
-    try {
-        return OffsetDateTime.parse(trimmed).toInstant().toEpochMilli()
-    } catch (_: DateTimeParseException) {
+    val rfc1123First = trimmed.length > 3 && trimmed[3] == ','
+    return if (rfc1123First) {
+        parseRfc1123Ms(trimmed) ?: parseIsoMs(trimmed)
+    } else {
+        parseIsoMs(trimmed) ?: parseRfc1123Ms(trimmed)
     }
-    return try {
+}
+
+private fun parseIsoMs(trimmed: String): Long? =
+    try {
+        OffsetDateTime.parse(trimmed).toInstant().toEpochMilli()
+    } catch (_: DateTimeParseException) {
+        null
+    }
+
+private fun parseRfc1123Ms(trimmed: String): Long? =
+    // runCatching: a malformed string may end mid-field (index past the end).
+    runCatching { parseRfc1123FastMs(trimmed) }.getOrNull() ?: try {
         DateTimeFormatter.RFC_1123_DATE_TIME.parse(trimmed, OffsetDateTime::from)
             .toInstant().toEpochMilli()
     } catch (_: DateTimeParseException) {
         null
     }
+
+/** The standard RSS pubDate, "Mon, 02 Jan 2006 15:04:05 GMT" (also a
+ *  one-digit day, +HHmm / -HHmm numeric zones, UT/UTC/Z), without a
+ *  DateTimeFormatter: the inbox's first build parses ~13k of these at cold
+ *  start, in a process that is still interpreting, and the formatter
+ *  round-trip (parse context, resolved temporal, OffsetDateTime, Instant)
+ *  was seconds there (v305 bench: build #1 +8.5 s). Anything that is not
+ *  exactly this shape falls back to the formatter. */
+private fun parseRfc1123FastMs(s: String): Long? {
+    // weekday ',' ' ' d or dd ' ' MMM ' ' yyyy ' ' HH ':' mm ':' ss ' ' zone
+    if (s.length < 25 || s[3] != ',' || s[4] != ' ') return null
+    if (!s[0].isLetter() || !s[1].isLetter() || !s[2].isLetter()) return null
+    var i = 5
+    if (!s[i].isDigit()) return null
+    var day = s[i] - '0'
+    i++
+    if (s[i].isDigit()) {
+        day = day * 10 + (s[i] - '0')
+        i++
+    }
+    if (s[i] != ' ') return null
+    i++
+    val month = when (s.substring(i, i + 3)) {
+        "Jan" -> 1; "Feb" -> 2; "Mar" -> 3; "Apr" -> 4; "May" -> 5; "Jun" -> 6
+        "Jul" -> 7; "Aug" -> 8; "Sep" -> 9; "Oct" -> 10; "Nov" -> 11; "Dec" -> 12
+        else -> return null
+    }
+    i += 3
+    if (s[i] != ' ') return null
+    i++
+    var year = 0
+    repeat(4) {
+        if (!s[i].isDigit()) return null
+        year = year * 10 + (s[i] - '0')
+        i++
+    }
+    if (s[i] != ' ') return null
+    i++
+    var hour = 0
+    repeat(2) {
+        if (!s[i].isDigit()) return null
+        hour = hour * 10 + (s[i] - '0')
+        i++
+    }
+    if (s[i] != ':') return null
+    i++
+    var minute = 0
+    repeat(2) {
+        if (!s[i].isDigit()) return null
+        minute = minute * 10 + (s[i] - '0')
+        i++
+    }
+    if (s[i] != ':') return null
+    i++
+    var second = 0
+    repeat(2) {
+        if (!s[i].isDigit()) return null
+        second = second * 10 + (s[i] - '0')
+        i++
+    }
+    if (s[i] != ' ') return null
+    i++
+    if (month !in 1..12 || day !in 1..31 || hour > 23 || minute > 59 || second > 60) return null
+    val offsetSeconds = when (val zone = s.substring(i)) {
+        "GMT", "UT", "UTC", "Z" -> 0
+        else -> {
+            if (zone.length != 5) return null
+            val sign = when (zone[0]) {
+                '+' -> 1
+                '-' -> -1
+                else -> return null
+            }
+            if (!zone[1].isDigit() || !zone[2].isDigit() || !zone[3].isDigit() || !zone[4].isDigit()) return null
+            sign * ((zone[1] - '0') * 10 + (zone[2] - '0')) * 3600 +
+                sign * ((zone[3] - '0') * 10 + (zone[4] - '0')) * 60
+        }
+    }
+    // Days since 1970-01-01 from a civil date (Howard Hinnant's algorithm).
+    val y = if (month <= 2) year - 1 else year
+    val era = (if (y >= 0) y else y - 399) / 400
+    val yoe = y - era * 400
+    val doy = (153 * (if (month > 2) month - 3 else month + 9) + 2) / 5 + day - 1
+    val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    val days = era.toLong() * 146097 + doe - 719468
+    return (days * 86400 + hour * 3600L + minute * 60L + second - offsetSeconds) * 1000
 }
 
 /** Per-podcast episode list sort order. "newest" / "oldest" order by
@@ -317,6 +427,90 @@ fun feedFromJson(o: JSONObject): FeedSnapshot = FeedSnapshot(
     },
     fetchedAtMs = o.optLong("fetchedAtMs", System.currentTimeMillis())
 )
+
+/** Parse a cached feed file (FeedCache's on-disk form, [FeedSnapshot.toJson]).
+ *  Streams it with android.util.JsonReader instead of reading it into one
+ *  String and building a JSONObject tree: a 5 MB cache used to cost ~3x
+ *  its size in transient objects per parse (the bytes, a 10 MB UTF-16
+ *  String for a file with any non-ASCII shownotes, plus the parsed tree)
+ *  on top of the ~70 MB the whole large library occupies once warm — the
+ *  transient headroom every concurrent parse ate before the v305 OOM. The
+ *  stream holds only the Episode strings it builds, i.e. the result, so
+ *  steady state is unchanged and the parse allocates ~1x instead. */
+fun readFeed(file: File): FeedSnapshot =
+    JsonReader(BufferedReader(FileReader(file), 1 shl 16)).use { reader ->
+        var title = ""
+        var coverUrl: String? = null
+        var fetchedAtMs: Long? = null
+        val episodes = ArrayList<Episode>()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "title" -> title = reader.nextString()
+                "coverUrl" -> coverUrl = reader.nextStringOrNull()
+                "fetchedAtMs" -> fetchedAtMs = reader.nextStringOrNull()?.toLongOrNull()
+                "episodes" -> {
+                    reader.beginArray()
+                    while (reader.hasNext()) episodes.add(readEpisode(reader))
+                    reader.endArray()
+                }
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        FeedSnapshot(
+            title = title,
+            coverUrl = coverUrl,
+            episodes = episodes,
+            fetchedAtMs = fetchedAtMs ?: System.currentTimeMillis()
+        )
+    }
+
+/** Same defaults as [episodeFromJson]: a blank guid falls back to the
+ *  enclosure URL, a blank title to the guid, absent/null fields to null. */
+private fun readEpisode(reader: JsonReader): Episode {
+    var guid = ""
+    var title = ""
+    var pubDate: String? = null
+    var durationSec: Long? = null
+    var enclosureUrl = ""
+    var enclosureType: String? = null
+    var sizeBytes: Long? = null
+    var description: String? = null
+    var chaptersUrl: String? = null
+    reader.beginObject()
+    while (reader.hasNext()) {
+        when (reader.nextName()) {
+            "guid" -> guid = reader.nextString()
+            "title" -> title = reader.nextString()
+            "pubDate" -> pubDate = reader.nextStringOrNull()
+            "durationSec" -> durationSec = reader.nextStringOrNull()?.toLongOrNull()
+            "enclosureUrl" -> enclosureUrl = reader.nextString()
+            "enclosureType" -> enclosureType = reader.nextStringOrNull()
+            "sizeBytes" -> sizeBytes = reader.nextStringOrNull()?.toLongOrNull()
+            "description" -> description = reader.nextStringOrNull()
+            "chaptersUrl" -> chaptersUrl = reader.nextStringOrNull()
+            else -> reader.skipValue()
+        }
+    }
+    reader.endObject()
+    return Episode(
+        guid = guid,
+        title = title.ifBlank { guid },
+        pubDate = pubDate,
+        durationSec = durationSec,
+        enclosureUrl = enclosureUrl,
+        enclosureType = enclosureType,
+        sizeBytes = sizeBytes,
+        description = description,
+        chaptersUrl = chaptersUrl
+    )
+}
+
+/** A JSON string or number as text, a JSON null as Kotlin null.
+ *  (JsonReader.nextString reads NUMBER tokens too.) */
+private fun JsonReader.nextStringOrNull(): String? =
+    if (peek() == JsonToken.NULL) { nextNull(); null } else nextString()
 
 fun EpisodeState.toJson(): JSONObject = JSONObject().apply {
     put("slug", slug); put("guid", guid); put("positionMs", positionMs)
