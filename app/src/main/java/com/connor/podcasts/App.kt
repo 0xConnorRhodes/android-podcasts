@@ -63,6 +63,7 @@ class App : Application() {
     lateinit var chapters: com.connor.podcasts.player.ChaptersStore
         private set
     lateinit var homeRows: com.connor.podcasts.data.HomeRowModel
+    lateinit var folders: com.connor.podcasts.data.FolderStore
         private set
 
     override fun onCreate() {
@@ -119,7 +120,7 @@ class App : Application() {
             )
         }
 
-        trace("stores.settings", { settings = com.connor.podcasts.data.SettingsStore(this) })
+        trace("stores.settings", { settings = com.connor.podcasts.data.SettingsStore(this); folders = com.connor.podcasts.data.FolderStore(this) })
         trace("stores.subs", { subs = SubsStore(this) })
         trace("stores.episodes", { episodes = EpisodeStore(this) })
         trace("stores.feeds+downloads+queue+lastplayed+seek", {
