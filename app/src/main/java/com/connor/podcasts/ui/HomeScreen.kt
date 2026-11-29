@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -84,6 +85,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private data class ExpandState(val folder: PodcastFolder, val source: Rect, val members: List<Subscription>)
+
+/** Tile grid columns for a window width: 3 folded (phone width), 6 unfolded. Shared by DragGrid and ExpandOverlay so the expand animation targets the real grid. */
+internal fun gridColumnsForWidth(widthDp: Float): Int = if (widthDp >= 600f) 6 else 3
+
+/** Cell width of the tile grid: window width minus its 12dp horizontal padding on both sides and the 12dp gaps between columns. */
+internal fun gridCellWidthPx(containerWidthPx: Float, columns: Int, paddingPx: Float, spacingPx: Float): Float = (containerWidthPx - 2 * paddingPx - (columns - 1) * spacingPx) / columns
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -256,8 +263,11 @@ private fun DragGrid(items: List<HomeItem>, bySlug: Map<String, Subscription>, r
     var fileTarget by remember { mutableStateOf<String?>(null) }
     val bounds = remember { mutableMapOf<String, Rect>() }
     val haptics = LocalHapticFeedback.current
+    val gridState = rememberLazyGridState()
     LaunchedEffect(items) { if (dragKey == null) display = items }
-    LazyVerticalGrid(columns = GridCells.Fixed(3), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val columns = gridColumnsForWidth(maxWidth.value)
+    LazyVerticalGrid(columns = GridCells.Fixed(columns), state = gridState, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
         gridItems(display, key = { it.key }) { item ->
             val isDrag = dragKey == item.key
             val isTarget = fileTarget == item.key
@@ -299,6 +309,7 @@ private fun DragGrid(items: List<HomeItem>, bySlug: Map<String, Subscription>, r
             }
         }
     }
+    }
 }
 
 @Composable
@@ -334,7 +345,8 @@ private fun ExpandOverlay(state: ExpandState, rowInfo: Map<String, com.connor.po
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val wPx = with(density) { maxWidth.toPx() }; val p = progress.value
-        val cellW = (wPx - with(density) { 48.dp.toPx() }) / 3f
+        val cols = gridColumnsForWidth(maxWidth.value)
+        val cellW = gridCellWidthPx(wPx, cols, with(density) { 12.dp.toPx() }, with(density) { 12.dp.toPx() })
         val top0 = with(density) { 72.dp.toPx() }
         val titleH = with(density) { 28.dp.toPx() }
         Text(state.folder.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.offset { IntOffset(with(density) { 16.dp.toPx() }.roundToInt(), with(density) { 20.dp.toPx() }.roundToInt()) }.graphicsLayer { alpha = p })
@@ -342,8 +354,8 @@ private fun ExpandOverlay(state: ExpandState, rowInfo: Map<String, com.connor.po
             val m = state.members.getOrNull(i) ?: continue
             val sw = state.source.width / 2f; val sh = state.source.width / 2f
             val sx = state.source.left + (i % 2) * sw; val sy = state.source.top + (i / 2) * sh
-            val tx = with(density) { 12.dp.toPx() } + (i % 3) * (cellW + with(density) { 12.dp.toPx() })
-            val ty = top0 + (i / 3) * (cellW + titleH + with(density) { 12.dp.toPx() })
+            val tx = with(density) { 12.dp.toPx() } + (i % cols) * (cellW + with(density) { 12.dp.toPx() })
+            val ty = top0 + (i / cols) * (cellW + titleH + with(density) { 12.dp.toPx() })
             val left = sx + (tx - sx) * p; val top = sy + (ty - sy) * p; val size = sw + (cellW - sw) * p
             PodcastArtwork(coverUrl = rowInfo[m.slug]?.coverUrl, title = m.title, contentDescription = m.title, cornerRadius = 10.dp, modifier = Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }.size(with(density) { size.toDp() }))
             Text(m.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.offset { IntOffset(tx.roundToInt(), (top + size + with(density) { 4.dp.toPx() }).roundToInt()) }.size(with(density) { cellW.toDp() }).graphicsLayer { alpha = p })
