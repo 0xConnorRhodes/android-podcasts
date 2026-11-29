@@ -57,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,7 +109,8 @@ fun HomeScreen(onOpenPodcast: (String) -> Unit, onOpenSettings: () -> Unit, onOp
     var showViewMenu by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showNewFolder by remember { mutableStateOf(false) }
-    var openFolderId by remember { mutableStateOf<String?>(null) }
+    // rememberSaveable: fold/unfold recreates the activity (no configChanges in the manifest), and the open folder must survive it.
+    var openFolderId by rememberSaveable { mutableStateOf<String?>(null) }
     var menuSlug by remember { mutableStateOf<String?>(null) }
     var expand by remember { mutableStateOf<ExpandState?>(null) }
     val live = subs.filter { !it.deleted && !it.archived }
