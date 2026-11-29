@@ -1,3 +1,12 @@
+* v309 — Tile grid: 3 columns folded, 6 columns unfolded
+<2026-11-28 Sat>
+
+The tile grids (the home grid of folder + unfiled podcast tiles, and the grid inside an open folder; both are the one DragGrid composable, the only tile grid in the app) now size their columns from the window width: 3 columns below 600dp, 6 at or above it, switching live on fold/unfold. The grid keeps an explicit rememberLazyGridState, so scroll position survives the column change. List views are unchanged.
+
+The folder-open proportional expand no longer hardcodes 3 columns: DragGrid and ExpandOverlay share the same helpers (gridColumnsForWidth, gridCellWidthPx: window width minus 12dp padding each side and 12dp gaps), so the morph targets the rects the opened folder grid actually uses at 6 columns unfolded as well as 3 folded. One bug the new coverage exposed and this version fixes: the open folder was plain remember state, and fold/unfold recreates the activity (no configChanges in the manifest), so folding with a folder open dropped back to the home grid. openFolderId is now rememberSaveable and the folder stays open across fold/unfold.
+
+New e2e scenario 83-grid-columns (7 home tiles, 6 folder members) counts tiles in the first row in each posture (3 folded, 6 unfolded, on both grids), hold-drag reorders in both postures, checks order and the open folder survive fold/unfold, the expand landing on the unfolded folder grid, and persistence across a force-stop relaunch, with status-bar legibility on every screenshot. It passes, and its folded/unfolded screenshots were read: 6 tiles across unfolded with the 7th wrapped, 3 across folded, no overlap or clipping. Existing 82-folders passes (its drag-onto-folder leg flaked once under concurrent e2e load and passed on the re-run). New GridColumnsTest covers the width breakpoint (including the 692dp e2e unfolded override and the 852dp Pixel 9 Pro Fold inner width) and the cell-width formula; GridColumnsTest and FolderLogicTest pass on the build host (:app:testDebugUnitTest, BUILD SUCCESSFUL).
+
 * v308 — Folders on the home screen (approved Podcasts Folders Mockup v3)
 <2026-11-28 Sat>
 
