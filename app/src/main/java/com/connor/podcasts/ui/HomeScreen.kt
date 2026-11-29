@@ -1,5 +1,6 @@
 package com.connor.podcasts.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -109,6 +110,7 @@ fun HomeScreen(onOpenPodcast: (String) -> Unit, onOpenSettings: () -> Unit, onOp
     val homeItems = orderedHomeItems(liveSlugs, fstate.folders, fstate.assignments, fstate.homeOrder)
     val membersOf: (String) -> List<Subscription> = { fid -> orderedFolderSlugs(fid, liveSlugs, fstate.assignments, fstate.folderOrders[fid] ?: emptyList()).mapNotNull { bySlug[it] } }
     val openFolder = fstate.folders.firstOrNull { it.id == openFolderId }
+    BackHandler(enabled = openFolder != null) { openFolderId = null }
     if (openFolder != null) {
         FolderScreen(folder = openFolder, members = membersOf(openFolder.id), rowInfo = rowInfo, showTitle = gridShowTitles, onBack = { openFolderId = null }, onOpenPodcast = onOpenPodcast, onOpenPlayer = onOpenPlayer, onOpenQueue = onOpenQueue, onCommitOrder = { slugs -> app.folders.setFolderOrder(openFolder.id, slugs) }, onMenu = { menuSlug = it })
     } else {
