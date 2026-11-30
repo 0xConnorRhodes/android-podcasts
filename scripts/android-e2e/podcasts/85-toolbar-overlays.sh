@@ -34,20 +34,21 @@ print(m.group(1) if m else "")'
 # First SeekBar in the dump is the open overlay's slider (it renders
 # above the seek slider). Assert its top is above LABEL's top.
 assert_slider_above() { # LABEL
-    e2e_dump | E2E_LABEL="$1" python3 -c '
-import os, re, sys
-xml = sys.stdin.read()
-label = os.environ["E2E_LABEL"]
+    e2e_dump > "$E2E_OUT/toolbar-dump.xml"
+    python3 - "$E2E_OUT/toolbar-dump.xml" "$1" <<'PYEOF' || { echo "e2e: FAIL - overlay slider is not above its toolbar button ($1)" >&2; exit 1; }
+import re, sys
+xml = open(sys.argv[1]).read()
+label = sys.argv[2]
 seek_tops = []
 label_top = None
 for node in re.finditer(r"<node [^>]*>", xml):
     tag = node.group(0)
-    bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\", tag)
+    bm = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tag)
     if not bm:
         continue
     if "android.widget.SeekBar" in tag:
         seek_tops.append(int(bm.group(2)))
-    tm = re.search(r"text=\"([^\"]*)\"", tag)
+    tm = re.search(r'text="([^"]*)"', tag)
     if tm and tm.group(1) == label and label_top is None:
         label_top = int(bm.group(2))
 if not seek_tops:
@@ -57,7 +58,7 @@ if label_top is None:
 if not seek_tops[0] < label_top:
     sys.exit(f"slider top {seek_tops[0]} is not above {label} top {label_top}")
 print(f"slider top {seek_tops[0]} above {label} top {label_top}")
-' || { echo "e2e: FAIL - overlay slider is not above its toolbar button ($1)" >&2; exit 1; }
+PYEOF
 }
 
 tap_cover_art() {
