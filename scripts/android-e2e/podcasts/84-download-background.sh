@@ -65,13 +65,16 @@ class H(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body); return
         name = self.path.lstrip("/")
         data = open(os.path.join(d, name), "rb").read()
-        attempts[name] = attempts.get(name, 0) + 1
         start = 0
         if rng:
             m = re.match(r"bytes=(\d+)-", rng)
             if m: start = int(m.group(1))
-        # Episode two, first attempt only: drop the connection at ~40%.
-        if name == "e2e-dl2.mp3" and attempts[name] == 1 and start == 0:
+        # Episode two, first FULL download only: drop the connection at
+        # ~40%. Full = no Range header. (Opening the episode sheet first
+        # makes a bounded probe request, Range bytes=0-6291455, from the
+        # player stack; that is not the download and must not eat the drop.)
+        if rng is None: attempts[name] = attempts.get(name, 0) + 1
+        if name == "e2e-dl2.mp3" and attempts.get(name, 0) == 1 and rng is None:
             cut = int(len(data) * 0.4)
             self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers()
             self.wfile.write(data[:cut]); self.wfile.flush()
@@ -173,7 +176,7 @@ if ! e2e_wait_text "Retry" 90; then      # fixture drops ep2 at ~40% -> FAILED
     adb_e shell "run-as $PKG cat shared_prefs/downloads.xml" >&2 2>&1 || true
     echo "e2e: DEBUG requests:" >&2; cat "$FIXTURE_DIR/requests.log" >&2 || true
     echo "e2e: DEBUG files:" >&2
-    adb_e shell "find /sdcard/Android/data/$PKG/files/Podcasts -type f -exec ls -l {} \;" >&2 2>&1 || true
+    adb_e shell "ls -lR /sdcard/Android/data/$PKG/files/Podcasts" >&2 2>&1 || true
     exit 1
 fi
 note "first ep2 attempt dropped as designed; retrying"
