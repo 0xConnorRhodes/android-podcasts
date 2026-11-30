@@ -158,7 +158,27 @@ private const val SPEED_STEP = 0.05f
  * the seek-history dropdown) and the show-notes pane swap are not panels
  * of this kind and keep their own state.
  */
-private enum class PlayerOverlay { Speed, Preamp, Clip }
+internal enum class PlayerOverlay { Speed, Preamp, Clip }
+
+/** The buttons in the player's pill toolbar row. */
+internal enum class ToolbarButton { Shownotes, Speed, Preamp }
+
+/**
+ * Exclusive takeover in the pill toolbar, mirroring the audiobook
+ * player's ToolRow: while the Speed or Preamp overlay is expanded, only
+ * that overlay's own button stays in the row (the expanded overlay alone
+ * occupies the toolbar area) and the other buttons fold away. Dismissing
+ * the overlay (openOverlay back to null) restores every button. The Clip
+ * panel is not a toolbar overlay: it sits below the playback controls,
+ * so it leaves the pill row alone, exactly as the audiobook player's
+ * clip sheet leaves its SpeedRow alone.
+ */
+internal fun toolbarButtonVisible(button: ToolbarButton, openOverlay: PlayerOverlay?): Boolean =
+    when (openOverlay) {
+        PlayerOverlay.Speed -> button == ToolbarButton.Speed
+        PlayerOverlay.Preamp -> button == ToolbarButton.Preamp
+        null, PlayerOverlay.Clip -> true
+    }
 
 private const val TOOL_ANIMATION_MILLIS = 220
 
@@ -187,7 +207,9 @@ private val ART_PANE_MIN = 96.dp
 /**
  * AntennaPod-style now playing screen: collapse chevron up top, big rounded
  * cover art (swappable for a shownotes pane), episode metadata, a pill row of
- * Shownotes / speed / dB (speed expands into chevrons + slider), the seek bar,
+ * Shownotes / speed / dB (an expanded overlay's slider renders above the
+ * row and takes the row over exclusively: chevrons + its own pill only),
+ * the seek bar,
  * and the controls row of prev-chapter / rewind / big play-pause / forward /
  * next-chapter centered with next episode at the right edge.
  *
@@ -726,60 +748,12 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             }
             Spacer(Modifier.height(12.dp))
 
-            // AntennaPod's pill row: Shownotes / speed / dB (preamp, the
-            // app's per-podcast volume control). Tapping speed expands
-            // into the audiobook player's speed tool: the pill centers
-            // itself flanked by ± chevrons for fine stepping while the
-            // slider below opens; Shownotes folds away until it collapses
-            // again. The dB pill stays visible while speed is open: the
-            // panels are mutually exclusive (single openOverlay state), so
-            // tapping dB must be able to switch straight from speed to
-            // preamp, and tapping speed from preamp likewise.
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Spacer(Modifier.weight(1f))
-                ToolPillVisibility(visible = !speedExpanded) {
-                    OutlinedButton(onClick = {
-                        if (episode?.description != null) showNotes = !showNotes
-                    }) {
-                        Icon(Icons.Filled.Info, contentDescription = null,
-                            modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Shownotes")
-                    }
-                }
-                ToolPillVisibility(visible = speedExpanded) {
-                    OutlinedIconButton(onClick = {
-                        onSpeedChange((speed - SPEED_STEP).coerceAtLeast(MIN_SPEED))
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                            contentDescription = "Decrease speed")
-                    }
-                }
-                OutlinedButton(onClick = { toggleOverlay(PlayerOverlay.Speed) }) {
-                    Text("${"%.2f".format(speed)}x")
-                }
-                ToolPillVisibility(visible = speedExpanded) {
-                    OutlinedIconButton(onClick = {
-                        onSpeedChange((speed + SPEED_STEP).coerceAtMost(MAX_SPEED))
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Increase speed")
-                    }
-                }
-                OutlinedButton(onClick = { toggleOverlay(PlayerOverlay.Preamp) }) {
-                    Text("dB")
-                }
-                Spacer(Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(8.dp))
-
-            // Variable speed slider, hosted right under the pill that
-            // toggles it. Expanding takes height from the weighted cover
-            // pane above, so the controls below never move.
+            // Sliders render ABOVE the pill toolbar row, mirroring the
+            // audiobook player (its SpeedSlider sits above its SpeedRow):
+            // the speed slider and the preamp slider each open in the
+            // slot over the row that toggles them. Expanding takes height
+            // from the weighted cover pane above, so the controls below
+            // never move.
             PanelSurface(panelOpen) {
                 SpeedSlider(
                     speed = speed,
@@ -812,8 +786,8 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     value = value,
                     onValueChange = { value = it },
                     onValueChangeFinished = {
-                        // Preamp itself is pushed by updateSubscription —
-                        // same path Use default takes, so both write
+                        // Preamp itself is pushed by updateSubscription.
+                        // Same path Use default takes, so both write
                         // shapes land the identical session gain.
                         app.updateSubscription(sub.copy(gainDb = value, updatedAt = nowIso()))
                     },
@@ -822,6 +796,61 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 }
                 }
             }
+
+            // AntennaPod's pill row: Shownotes / speed / dB (preamp, the
+            // app's per-podcast volume control). Exclusive takeover
+            // (toolbarButtonVisible, mirroring the audiobook player's
+            // ToolRow): while speed is expanded the pill centers itself
+            // flanked by ± chevrons for fine stepping and Shownotes and
+            // dB fold away; while preamp is expanded only the dB pill
+            // stays. Switching tools goes through dismissing the open
+            // overlay first (its own pill, or a void/artwork tap), which
+            // restores the full row.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Spacer(Modifier.weight(1f))
+                ToolPillVisibility(visible = toolbarButtonVisible(ToolbarButton.Shownotes, openOverlay)) {
+                    OutlinedButton(onClick = {
+                        if (episode?.description != null) showNotes = !showNotes
+                    }) {
+                        Icon(Icons.Filled.Info, contentDescription = null,
+                            modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Shownotes")
+                    }
+                }
+                ToolPillVisibility(visible = speedExpanded) {
+                    OutlinedIconButton(onClick = {
+                        onSpeedChange((speed - SPEED_STEP).coerceAtLeast(MIN_SPEED))
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Decrease speed")
+                    }
+                }
+                ToolPillVisibility(visible = toolbarButtonVisible(ToolbarButton.Speed, openOverlay)) {
+                    OutlinedButton(onClick = { toggleOverlay(PlayerOverlay.Speed) }) {
+                        Text("${"%.2f".format(speed)}x")
+                    }
+                }
+                ToolPillVisibility(visible = speedExpanded) {
+                    OutlinedIconButton(onClick = {
+                        onSpeedChange((speed + SPEED_STEP).coerceAtMost(MAX_SPEED))
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Increase speed")
+                    }
+                }
+                ToolPillVisibility(visible = toolbarButtonVisible(ToolbarButton.Preamp, openOverlay)) {
+                    OutlinedButton(onClick = { toggleOverlay(PlayerOverlay.Preamp) }) {
+                        Text("dB")
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
 
             // Seek
             var scrub by remember(now?.guid) { mutableFloatStateOf(Float.MIN_VALUE) }
@@ -1506,8 +1535,8 @@ private fun PanelSurface(panelOpen: Boolean, content: @Composable () -> Unit) {
 }
 
 /**
- * Pill slot that folds away while the speed tool is expanded (and vice
- * versa), ported from the audiobook player's tool-row animation.
+ * Pill slot that folds away while another toolbar tool is expanded (and
+ * vice versa), ported from the audiobook player's tool-row animation.
  */
 @Composable
 private fun ToolPillVisibility(visible: Boolean, content: @Composable () -> Unit) {

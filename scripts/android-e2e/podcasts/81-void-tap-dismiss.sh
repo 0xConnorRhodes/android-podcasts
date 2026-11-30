@@ -13,7 +13,12 @@
 #      each dismiss leaves playback paused
 #   4. mutual exclusivity (single openOverlay state): preamp -> speed,
 #      speed -> preamp, preamp -> clip, clip -> speed; each switch
-#      asserts the first panel closed as the second opened
+#      asserts the first panel closed as the second opened. Since the
+#      toolbar takeover (85-toolbar-overlays), the speed and preamp
+#      pills hide each other while one is open, so those two switches
+#      go through a dismiss tap first; clip is a header button and
+#      still switches straight from preamp, and the speed pill stays
+#      visible under the clip panel.
 #   5. unfolded (2076x2152 @ 480dpi): speed panel opens and an artwork
 #      tap dismisses it; status bar legible in both postures
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
@@ -162,19 +167,25 @@ e2e_assert_text "Play"
 note "void tap below the panel dismissed it, still paused"
 
 # --- 4. mutual exclusivity -------------------------------------------------------
-# preamp -> speed
+# preamp -> speed (dismiss preamp first: the speed pill is hidden
+# while the preamp overlay takes over the toolbar)
 e2e_tap_text "dB"
 e2e_wait_text "Preamp" 10
 if e2e_text_on_screen "Increase speed"; then
     echo "e2e: FAIL - speed panel still open under preamp" >&2; exit 1
 fi
+tap_cover_art
+e2e_wait_gone "Preamp" 10
 SPD=$(speed_label)
 e2e_tap_text "$SPD"
 e2e_wait_text "Increase speed" 10
 e2e_wait_gone "Preamp" 10
 note "preamp -> speed: preamp closed, speed opened"
 e2e_screenshot 03-switched-to-speed
-# speed -> preamp (the dB pill stays visible while speed is open)
+# speed -> preamp (dismiss speed first: the dB pill is hidden while
+# the speed overlay takes over the toolbar)
+tap_cover_art
+e2e_wait_gone "Increase speed" 10
 e2e_tap_text "dB"
 e2e_wait_text "Preamp" 10
 e2e_wait_gone "Increase speed" 10
