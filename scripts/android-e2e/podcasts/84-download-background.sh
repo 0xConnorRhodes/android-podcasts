@@ -168,7 +168,14 @@ e2e_wait_text "DL Episode Two" 30
 e2e_tap_text "DL Episode Two"
 e2e_wait_text "Download" 15
 e2e_tap_text "Download"
-e2e_wait_text "Retry" 90                 # fixture drops ep2 at ~40% -> FAILED
+if ! e2e_wait_text "Retry" 90; then      # fixture drops ep2 at ~40% -> FAILED
+    echo "e2e: DEBUG downloads prefs:" >&2
+    adb_e shell "run-as $PKG cat shared_prefs/downloads.xml" >&2 2>&1 || true
+    echo "e2e: DEBUG requests:" >&2; cat "$FIXTURE_DIR/requests.log" >&2 || true
+    echo "e2e: DEBUG files:" >&2
+    adb_e shell "find /sdcard/Android/data/$PKG/files/Podcasts -type f -exec ls -l {} \;" >&2 2>&1 || true
+    exit 1
+fi
 note "first ep2 attempt dropped as designed; retrying"
 e2e_tap_text "Retry"
 e2e_wait_text "Downloaded" 120
