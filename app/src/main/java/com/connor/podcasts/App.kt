@@ -171,6 +171,10 @@ class App : Application() {
             queue.onChanged = { playerSync.onLocalChange() }
             settings.onPlayerStateChanged = { playerSync.onLocalChange() }
             downloadManager = DownloadManager(this, client, downloads, fetcher)
+            // Re-arm downloads a dead process left QUEUED/RUNNING (e.g. the
+            // pre-v310 in-process transfer killed by sleep/Doze). Progress
+            // is re-derived from the .part files; the worker resumes them.
+            downloadManager.resumePending()
         })
         trace("player.connect", {
             player = PlayerConnection(this, sync)

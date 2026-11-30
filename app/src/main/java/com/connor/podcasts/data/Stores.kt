@@ -388,6 +388,13 @@ data class DownloadRecord(
     val totalBytes: Long = 0,
     /** Relative file name under the Podcasts dir, e.g. "slug/guid.m4a". */
     val fileName: String = "",
+    /** Enclosure URL, persisted so a download can resume after process
+     *  death / reboot without resolving the feed again. Blank on records
+     *  written before v310 (filled in on the next manual retry). */
+    val enclosureUrl: String = "",
+    /** Last ETag seen for the enclosure; sent as If-Range on resume so a
+     *  changed file is never spliced onto a stale partial. */
+    val etag: String? = null,
     val error: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
@@ -433,6 +440,8 @@ class DownloadStore(context: Context) {
                         bytes = o.optLong("bytes"),
                         totalBytes = o.optLong("totalBytes"),
                         fileName = o.optString("fileName"),
+                        enclosureUrl = o.optString("enclosureUrl"),
+                        etag = if (o.isNull("etag")) null else o.optString("etag"),
                         error = if (o.isNull("error")) null else o.optString("error"),
                         updatedAtMs = o.optLong("updatedAtMs")
                     )
@@ -449,6 +458,8 @@ class DownloadStore(context: Context) {
                 put("slug", r.slug); put("guid", r.guid); put("state", r.state.name)
                 put("bytes", r.bytes); put("totalBytes", r.totalBytes)
                 put("fileName", r.fileName)
+                put("enclosureUrl", r.enclosureUrl)
+                put("etag", r.etag ?: JSONObject.NULL)
                 put("error", r.error ?: JSONObject.NULL)
                 put("updatedAtMs", r.updatedAtMs)
             })

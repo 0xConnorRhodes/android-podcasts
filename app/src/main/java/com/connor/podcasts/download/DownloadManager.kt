@@ -1,44 +1,42 @@
 package com.connor.podcasts.download
 
 import android.content.Context
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
 import com.connor.podcasts.data.DownloadRecord
 import com.connor.podcasts.data.DownloadState
 import com.connor.podcasts.data.DownloadStore
 import com.connor.podcasts.data.Episode
 import com.connor.podcasts.data.Subscription
 import com.connor.podcasts.net.FeedFetcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
-import java.io.IOException
 
 /**
- * Serial download queue for episode enclosures into the app-private
- * Podcasts dir (no permissions needed). Two transports, one code path:
- * public feeds stream straight from the host; /feeds enclosures may reply
- * 202 + Retry-While while the server yt-dlps the video, so the worker polls
- * until the file is ready. Partial downloads resume via Range on retry.
+ * Download queue front-end: persists a [DownloadRecord] (now including the
+ * enclosure URL, so the transfer survives process death) and hands the
+ * actual transfer to [DownloadWorker] (WorkManager, expedited, foreground
+ * dataSync service). This class owns no transfer and no coroutine scope:
+ * before v310 the transfer ran on a SupervisorJob in the app process and
+ * died when the phone slept / Doze froze the process.
+ *
+ * [client] and [fetcher] are retained constructor parameters for call-site
+ * compatibility; the worker builds its own client.
  */
 class DownloadManager(
     context: Context,
-    private val client: OkHttpClient,
+    @Suppress("unused") private val client: OkHttpClient,
     private val store: DownloadStore,
-    private val fetcher: FeedFetcher
+    @Suppress("unused") private val fetcher: FeedFetcher
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val gate = Semaphore(1) // one transfer at a time
-    private val running = mutableMapOf<String, Job>()
-    private val rootDir: File = context.applicationContext
+    private val appContext = context.applicationContext
+    private val rootDir: File = appContext
         .getExternalFilesDir(null)?.resolve("Podcasts")
-        ?: context.applicationContext.filesDir.resolve("Podcasts")
+        ?: appContext.filesDir.resolve("Podcasts")
 
     fun root(): File = rootDir
 
@@ -55,40 +53,48 @@ class DownloadManager(
 
     fun enqueue(sub: Subscription, episode: Episode) {
         val existing = store.get(sub.slug, episode.guid)
-        if (existing?.state == DownloadState.RUNNING || existing?.state == DownloadState.QUEUED) return
+        if (existing?.state == DownloadState.RUNNING || existing?.state == DownloadState.QUEUED) {
+            // A live or queued record is already owned by the worker. A
+            // stale RUNNING record (dead process) is re-armed by
+            // resumePending() at process start and by the drain itself.
+            if (existing.enclosureUrl.isNotBlank()) return
+        }
         if (fileFor(sub, episode) != null) return
-        store.upsert(
-            DownloadRecord(
-                slug = sub.slug,
-                guid = episode.guid,
-                state = DownloadState.QUEUED,
-                fileName = "${sub.slug}/${fileNameFor(episode)}"
-            )
-        )
-        start(sub, episode)
+        queueRecord(sub, episode)
     }
 
-    fun retry(sub: Subscription, episode: Episode) {
+    fun retry(sub: Subscription, episode: Episode) = queueRecord(sub, episode)
+
+    private fun queueRecord(sub: Subscription, episode: Episode) {
+        val fileName = "${sub.slug}/${fileNameFor(episode)}"
+        val part = rootDir.resolve(fileName + ".part")
+        val existing = store.get(sub.slug, episode.guid)
         store.upsert(
             DownloadRecord(
                 slug = sub.slug,
                 guid = episode.guid,
                 state = DownloadState.QUEUED,
-                fileName = "${sub.slug}/${fileNameFor(episode)}"
+                bytes = if (part.isFile) part.length() else 0L,
+                totalBytes = existing?.totalBytes ?: 0L,
+                fileName = existing?.fileName?.ifBlank { fileName } ?: fileName,
+                enclosureUrl = episode.enclosureUrl,
+                // Keep the ETag only for the same URL: If-Range guards the resume.
+                etag = if (existing?.enclosureUrl == episode.enclosureUrl) existing.etag else null,
+                updatedAtMs = System.currentTimeMillis()
             )
         )
-        start(sub, episode)
+        schedule()
     }
 
     fun delete(sub: Subscription, episode: Episode) {
-        val key = sub.slug to episode.guid
-        running[key.second]?.cancel()
         val rec = store.get(sub.slug, episode.guid) ?: return
+        // Removing the record is the cancellation signal: the worker polls
+        // for it per chunk, aborts, and leaves no record behind.
+        store.remove(sub.slug, episode.guid)
         if (rec.fileName.isNotBlank()) {
             rootDir.resolve(rec.fileName).delete()
             rootDir.resolve(rec.fileName + ".part").delete()
         }
-        store.remove(sub.slug, episode.guid)
     }
 
     /** Delete a whole podcast's folder + records (local unsubscribe). */
@@ -99,128 +105,48 @@ class DownloadManager(
         rootDir.resolve(slug).deleteRecursively()
     }
 
-    private fun start(sub: Subscription, episode: Episode) {
-        val key = episode.guid
-        synchronized(running) {
-            if (running.containsKey(key)) return
-            val job = scope.launch {
-                gate.withPermit {
-                    runDownload(sub, episode)
-                }
-                synchronized(running) { running.remove(key) }
+    /**
+     * Process-start recovery: records left QUEUED or RUNNING by a dead
+     * process are re-armed with progress taken from the .part on disk, and
+     * the drain worker is scheduled. WorkManager also re-runs a worker
+     * that was active at death; the unique APPEND policy makes the two
+     * paths converge instead of racing.
+     */
+    fun resumePending() {
+        var any = false
+        for (rec in store.records.value.values) {
+            if (rec.state != DownloadState.QUEUED && rec.state != DownloadState.RUNNING) continue
+            any = true
+            if (rec.state == DownloadState.RUNNING) {
+                val part = rootDir.resolve(rec.fileName + ".part")
+                store.upsert(
+                    rec.copy(
+                        state = DownloadState.QUEUED,
+                        bytes = if (part.isFile) part.length() else rec.bytes,
+                        error = null,
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                )
             }
-            running[key] = job
         }
+        if (any) schedule()
     }
 
-    private suspend fun runDownload(sub: Subscription, episode: Episode) {
-        val url = com.connor.podcasts.data.enclosureTransportUrl(episode.enclosureUrl)
-        val apiKey = if (FeedFetcher.isApiUrl(url)) com.connor.podcasts.BuildConfig.SERVER_API_KEY else null
-        var target = rootDir.resolve("${sub.slug}/${fileNameFor(episode)}")
-        val initialPart = File(target.path + ".part")
-        target.parentFile?.mkdirs()
-
-        var record = store.get(sub.slug, episode.guid)?.copy(state = DownloadState.RUNNING, error = null)
-            ?: DownloadRecord(slug = sub.slug, guid = episode.guid, state = DownloadState.RUNNING, fileName = "${sub.slug}/${fileNameFor(episode)}")
-        store.upsert(record)
-
-        try {
-            // 202-poll loop: the server may still be yt-dlp-ing the file.
-            var attempts = 0
-            while (true) {
-                attempts++
-                val resumeFrom = if (initialPart.isFile) initialPart.length() else 0
-                val builder = Request.Builder().url(url).get()
-                apiKey?.let { builder.header("x-api-key", it) }
-                if (resumeFrom > 0) builder.header("Range", "bytes=$resumeFrom-")
-
-                client.newCall(builder.build()).execute().use { resp ->
-                    when {
-                        resp.code == 202 -> {
-                            if (attempts >= 90) throw IOException("server never produced the file")
-                            val wait = (resp.header("Retry-After")?.toIntOrNull() ?: 10).coerceIn(3, 30)
-                            store.upsert(record.copy(state = DownloadState.RUNNING, bytes = 0, totalBytes = 0))
-                            delay(wait * 1000L)
-                        }
-                        !resp.isSuccessful && resp.code != 206 -> throw IOException("HTTP ${resp.code}")
-                        else -> {
-                            // The server names the file (Content-Disposition,
-                            // e.g. feeds "<videoId>.m4a") — adopt its extension
-                            // when the URL didn't already give us one.
-                            resp.header("Content-Disposition")
-                                ?.let { CD_FILENAME.find(it)?.groupValues?.get(1) }
-                                ?.let { name ->
-                                    val clean = name.substringAfterLast('/').substringAfterLast('\\')
-                                    if (clean.isNotBlank() && clean != target.name &&
-                                        target.name.substringBeforeLast('.') == clean.substringBeforeLast('.')) {
-                                        val promoted = target.parentFile!!.resolve(clean)
-                                        if (!promoted.isFile) {
-                                            target = promoted
-                                            record = record.copy(fileName = "${sub.slug}/${target.name}")
-                                        }
-                                    }
-                                }
-                            val part = File(target.path + ".part")
-                            val appending = resumeFrom > 0 && resp.code == 206 && part.path == initialPart.path
-                            val body = resp.body ?: throw IOException("empty body")
-                            val total = if (appending) resumeFrom + (body.contentLength()) else body.contentLength()
-                            val out = java.io.RandomAccessFile(part, "rw").apply {
-                                seek(if (appending) resumeFrom else 0)
-                                setLength(if (appending) resumeFrom else 0)
-                            }
-                            var written = if (appending) resumeFrom else 0
-                            try {
-                                val buf = ByteArray(64 * 1024)
-                                val input = body.byteStream()
-                                while (true) {
-                                    val n = input.read(buf)
-                                    if (n < 0) break
-                                    out.write(buf, 0, n)
-                                    written += n
-                                    store.upsert(
-                                        record.copy(
-                                            state = DownloadState.RUNNING,
-                                            bytes = written,
-                                            totalBytes = if (total > 0) total else 0,
-                                            fileName = "${sub.slug}/${target.name}"
-                                        )
-                                    )
-                                }
-                            } finally {
-                                out.close()
-                            }
-                            if (part.renameTo(target)) {
-                                store.upsert(
-                                    record.copy(
-                                        state = DownloadState.DONE,
-                                        bytes = target.length(),
-                                        totalBytes = target.length(),
-                                        fileName = "${sub.slug}/${target.name}"
-                                    )
-                                )
-                                return
-                            } else {
-                                throw IOException("rename failed")
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            val cancelled = e is kotlinx.coroutines.CancellationException
-            store.upsert(
-                record.copy(
-                    state = if (cancelled) DownloadState.PAUSED else DownloadState.FAILED,
-                    error = if (cancelled) null else (e.message ?: e.javaClass.simpleName)
-                )
+    private fun schedule() {
+        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setConstraints(
+                Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
             )
-            if (cancelled) throw e
-        }
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .build()
+        WorkManager.getInstance(appContext).enqueueUniqueWork(
+            DownloadWorker.UNIQUE_WORK,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            request
+        )
     }
 
     companion object {
-        private val CD_FILENAME = Regex("filename=\"([^\"]+)\"")
-
         /** File name for an episode: guid (sanitized) + extension from the
          *  enclosure URL or type; falls back to .mp3. */
         fun fileNameFor(episode: Episode): String {
