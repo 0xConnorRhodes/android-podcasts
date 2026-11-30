@@ -1,3 +1,12 @@
+* v311 — Player toolbar overlays take over the toolbar, sliders above the buttons
+<2026-11-30 Mon>
+
+The player pill toolbar (Shownotes / speed / dB) now mirrors the audiobook player's ToolRow. When the playback speed overlay is expanded, the dB and Shownotes pills fold away and only the speed pill remains, centered and flanked by its step chevrons. When the dB preamp overlay is expanded, the speed and Shownotes pills fold away and only the dB pill remains. Dismissing an overlay (its own pill, or a tap on the cover artwork or void space, as before) restores the full toolbar. The Clip panel is not a toolbar overlay and leaves the pill row alone, as the audiobook player's clip sheet leaves its speed row alone. Switching between speed and preamp now goes through dismissing the open overlay first. The old direct switch, tapping dB while speed was open, is gone because the button is hidden.
+
+Both sliders moved above the toolbar row, again mirroring the audiobook player, whose SpeedSlider sits above its SpeedRow. The speed slider and the preamp slider (with its label and Use default button) render in the slot above the pill row instead of below it. Speed steps, the speed range, and the preamp dB values are unchanged.
+
+The takeover rule is a pure function, toolbarButtonVisible in PlayerScreen, driven by the existing single openOverlay state. New ToolbarOverlayTest covers it: no overlay shows every button, Speed shows only Speed, Preamp shows only Preamp, Clip shows every button. The full unit suite passes on the build host (:app:testDebugUnitTest, BUILD SUCCESSFUL). New e2e scenario 85-toolbar-overlays passes folded and unfolded: it asserts the other buttons are gone from the dump while each overlay is open, asserts from dump bounds that the first SeekBar (the overlay slider) sits above its toolbar button (folded slider top 1367 against pill top 1532; unfolded 390 against 570 for speed, 450 against 630 for preamp), and checks artwork-tap dismissal restores the full row, with status-bar legibility on every screenshot. All five screenshots from that run were read: each expanded state shows only its own pill under a slider, with no overlap or clipping in either posture. Scenario 81-void-tap-dismiss was updated for the new switching flow (dismiss, then open the other tool, for speed and preamp; the clip legs still switch directly) and passes, and 70-skip-and-speed passes.
+
 * v310 — Downloads keep going when the phone sleeps
 <2026-11-30 Mon>
 
