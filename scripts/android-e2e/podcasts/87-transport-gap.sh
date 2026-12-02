@@ -126,7 +126,19 @@ for feed in plain chap; do
     e2e_wait_text "Add podcast" 10
     e2e_tap_text "Add podcast"
     e2e_wait_text "Paste an RSS feed URL" 15
-    adb_e shell "input text 'http://127.0.0.1:8131/$feed.xml'"
+    # 'input text' races the field's focus on a cold emulator (80's
+    # discipline): verify the typed URL landed, clear and retype if not.
+    typed=0
+    for i in 1 2 3 4 5; do
+        adb_e shell "input text 'http://127.0.0.1:8131/'"
+        sleep 1
+        adb_e shell "input text '$feed.xml'"
+        sleep 1
+        if e2e_dump | grep -q "8131/$feed.xml"; then typed=1; break; fi
+        adb_e shell input keyevent 123
+        for k in $(seq 1 40); do adb_e shell input keyevent 67; done
+    done
+    [ "$typed" = 1 ] || { echo "e2e: FAIL - could not type feed URL for $feed" >&2; exit 1; }
     e2e_tap_text "Subscribe"
     if [ "$feed" = plain ]; then e2e_wait_text "Plain Show" 30; else e2e_wait_text "Chapter Show" 30; fi
     e2e_tap_text "Back"
