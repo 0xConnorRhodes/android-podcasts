@@ -39,7 +39,7 @@ center_retry() { # DESC
 check_gap() {
     local a="$1" b="$2" want="$3" label="$4" ac bc ax bx
     ac=$(center_retry "$a") || { echo "e2e: FAIL - $label: no node $a" >&2; return 1; }
-    bc=$(center_retry "$b") || { echo "e2e: FAIL - $label: no node $b" >&2; return 1; }
+    bc=$(center_retry "$b") || { e2e_dump > "$E2E_OUT/dump-fail-$label.xml" 2>/dev/null || true; echo "e2e: FAIL - $label: no node $b (dump saved)" >&2; return 1; }
     ax=$(echo "$ac" | cut -d" " -f1); bx=$(echo "$bc" | cut -d" " -f1)
     python3 - "$ax" "$bx" "$DENSITY" "$want" "$label" "$a" "$b" <<'PY'
 import sys
