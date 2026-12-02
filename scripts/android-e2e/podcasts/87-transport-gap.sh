@@ -42,32 +42,45 @@ PY
 
 play_desc() { if e2e_text_on_screen "Pause"; then echo "Pause"; else echo "Play"; fi; }
 
-check_centered() { # LABEL
-    local label="$1" pb x1 x2 w cx
-    pb=$(e2e_node_bounds "$(play_desc)") || { echo "e2e: FAIL - $label: no play/pause node" >&2; return 1; }
-    read -r x1 _ x2 _ <<< "$pb"
-    w=$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | head -1 | cut -dx -f1)
-    cx=$(( (x1 + x2) / 2 ))
-    echo "$label: play center x=$cx, screen width=$w"
-    if [ $(( cx > w/2 ? cx - w/2 : w/2 - cx )) -gt 6 ]; then
-        echo "e2e: FAIL - $label: play not centered (center $cx vs $((w/2)))" >&2; return 1
+check_centered() { # LABEL [screen]
+    # Symmetry: play center must equal the midpoint of the Back/Forward
+    # centers (equal gaps and equal 52.dp skip buttons). In the stacked
+    # portrait layout it must also sit at the screen midpoint; unfolded
+    # is side-by-side, so play centers in the controls column instead.
+    local label="$1" mode="${2:-}" pc bc fc cx bx fx w
+    pc=$(e2e_node_center "$(play_desc)") || { echo "e2e: FAIL - $label: no play/pause node" >&2; return 1; }
+    bc=$(e2e_node_center "Back 30s") || return 1
+    fc=$(e2e_node_center "Forward 30s") || return 1
+    cx=$(echo "$pc" | cut -d" " -f1); bx=$(echo "$bc" | cut -d" " -f1); fx=$(echo "$fc" | cut -d" " -f1)
+    echo "$label: play center x=$cx, back/forward midpoint=$(( (bx + fx) / 2 ))"
+    if [ $(( cx > (bx+fx)/2 ? cx - (bx+fx)/2 : (bx+fx)/2 - cx )) -gt 6 ]; then
+        echo "e2e: FAIL - $label: play not symmetric between skip buttons" >&2; return 1
+    fi
+    if [ "$mode" = "screen" ]; then
+        # tail: with a wm override in force, wm size prints Physical
+        # first and Override last; the override is the live width.
+        w=$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | cut -dx -f1)
+        echo "$label: screen width=$w"
+        if [ $(( cx > w/2 ? cx - w/2 : w/2 - cx )) -gt 6 ]; then
+            echo "e2e: FAIL - $label: play not at screen center (center $cx vs $((w/2)))" >&2; return 1
+        fi
     fi
 }
 
-check_no_chapters() { # LABEL
+check_no_chapters() { # LABEL [screen]
     local label="$1" p; p=$(play_desc)
     check_gap "Back 30s" "$p" 80 "$label" || return 1
     check_gap "$p" "Forward 30s" 80 "$label" || return 1
-    check_centered "$label" || return 1
+    check_centered "$label" "$2" || return 1
 }
 
-check_chapters() { # LABEL
+check_chapters() { # LABEL [screen]
     local label="$1" p; p=$(play_desc)
     check_gap "Previous chapter" "Back 30s" 64 "$label" || return 1
     check_gap "Back 30s" "$p" 80 "$label" || return 1
     check_gap "$p" "Forward 30s" 80 "$label" || return 1
     check_gap "Forward 30s" "Next chapter" 64 "$label" || return 1
-    check_centered "$label" || return 1
+    check_centered "$label" "$2" || return 1
 }
 
 FIXTURE_DIR="$(mktemp -d)"
@@ -161,7 +174,7 @@ open_episode() { # SHOW EPISODE
 open_episode "Plain Show" "E2E Plain Episode"
 e2e_screenshot 01-player-plain-folded
 e2e_assert_status_bar_legible "$E2E_OUT/01-player-plain-folded.png"
-check_no_chapters "plain-folded"
+check_no_chapters "plain-folded" screen
 adb_e shell wm size 2076x2152; adb_e shell wm density 480; sleep 3
 DENSITY=480
 e2e_wait_text "Forward 30s" 20
@@ -179,7 +192,7 @@ open_episode "Chapter Show" "E2E Chapter Episode"
 e2e_wait_text "Previous chapter" 20
 e2e_screenshot 03-player-chapters-folded
 e2e_assert_status_bar_legible "$E2E_OUT/03-player-chapters-folded.png"
-check_chapters "chapters-folded"
+check_chapters "chapters-folded" screen
 adb_e shell wm size 2076x2152; adb_e shell wm density 480; sleep 3
 DENSITY=480
 e2e_wait_text "Previous chapter" 20
