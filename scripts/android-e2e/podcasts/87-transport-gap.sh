@@ -71,7 +71,7 @@ check_no_chapters() { # LABEL [screen]
     local label="$1" p; p=$(play_desc)
     check_gap "Back 30s" "$p" 80 "$label" || return 1
     check_gap "$p" "Forward 30s" 80 "$label" || return 1
-    check_centered "$label" "$2" || return 1
+    check_centered "$label" "${2:-}" || return 1
 }
 
 check_chapters() { # LABEL [screen]
@@ -80,7 +80,7 @@ check_chapters() { # LABEL [screen]
     check_gap "Back 30s" "$p" 80 "$label" || return 1
     check_gap "$p" "Forward 30s" 80 "$label" || return 1
     check_gap "Forward 30s" "Next chapter" 64 "$label" || return 1
-    check_centered "$label" "$2" || return 1
+    check_centered "$label" "${2:-}" || return 1
 }
 
 FIXTURE_DIR="$(mktemp -d)"
