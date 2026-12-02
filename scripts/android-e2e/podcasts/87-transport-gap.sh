@@ -23,11 +23,23 @@ adb_e shell wm density reset >/dev/null 2>&1 || true
 DENSITY=$(adb_e shell wm density | grep -oE '[0-9]+' | head -1)
 [ -n "$DENSITY" ] || DENSITY=420
 
+# uiautomator dumps can come back empty under load (lib.sh e2e_dump
+# retries internally but still returns empty on failure): retry a
+# missing node a few times before failing.
+center_retry() { # DESC
+    local i c
+    for i in 1 2 3 4 5; do
+        c=$(e2e_node_center "$1" 2>/dev/null) && { echo "$c"; return 0; }
+        sleep 1
+    done
+    return 1
+}
+
 # check_dist A_DESC B_DESC EXPECTED_CENTER_DIST_DP LABEL
 check_gap() {
     local a="$1" b="$2" want="$3" label="$4" ac bc ax bx
-    ac=$(e2e_node_center "$a") || { echo "e2e: FAIL - $label: no node $a" >&2; return 1; }
-    bc=$(e2e_node_center "$b") || { echo "e2e: FAIL - $label: no node $b" >&2; return 1; }
+    ac=$(center_retry "$a") || { echo "e2e: FAIL - $label: no node $a" >&2; return 1; }
+    bc=$(center_retry "$b") || { echo "e2e: FAIL - $label: no node $b" >&2; return 1; }
     ax=$(echo "$ac" | cut -d" " -f1); bx=$(echo "$bc" | cut -d" " -f1)
     python3 - "$ax" "$bx" "$DENSITY" "$want" "$label" "$a" "$b" <<'PY'
 import sys
@@ -48,9 +60,9 @@ check_centered() { # LABEL [screen]
     # portrait layout it must also sit at the screen midpoint; unfolded
     # is side-by-side, so play centers in the controls column instead.
     local label="$1" mode="${2:-}" pc bc fc cx bx fx w
-    pc=$(e2e_node_center "$(play_desc)") || { echo "e2e: FAIL - $label: no play/pause node" >&2; return 1; }
-    bc=$(e2e_node_center "Back 30s") || return 1
-    fc=$(e2e_node_center "Forward 30s") || return 1
+    pc=$(center_retry "$(play_desc)") || { echo "e2e: FAIL - $label: no play/pause node" >&2; return 1; }
+    bc=$(center_retry "Back 30s") || return 1
+    fc=$(center_retry "Forward 30s") || return 1
     cx=$(echo "$pc" | cut -d" " -f1); bx=$(echo "$bc" | cut -d" " -f1); fx=$(echo "$fc" | cut -d" " -f1)
     echo "$label: play center x=$cx, back/forward midpoint=$(( (bx + fx) / 2 ))"
     if [ $(( cx > (bx+fx)/2 ? cx - (bx+fx)/2 : (bx+fx)/2 - cx )) -gt 6 ]; then
