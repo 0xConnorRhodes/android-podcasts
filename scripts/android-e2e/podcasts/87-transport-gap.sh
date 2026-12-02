@@ -4,10 +4,13 @@
 # The gaps adjacent to the 76.dp play/pause button widened from 12.dp to
 # 16.dp (12 x 1.3, rounded) on both sides, symmetric so play stays exactly
 # mid-screen. Gaps next to the chapter buttons (episodes with chapters
-# only) stay 12.dp. Asserts from uiautomator dump bounds in folded
-# (default) and unfolded (wm override) postures, for an episode without
-# chapters and for an episode with chapters, with status-bar legibility
-# on every screenshot.
+# only) stay 12.dp. Asserted via center-to-center distances in the
+# uiautomator dump (the content-desc node is the icon, centered in its
+# button, so center distance = half-widths + gap: pause-adjacent
+# 26+16+38 = 80.dp, chapter 26+12+26 = 64.dp), in folded (default) and
+# unfolded (wm override) postures, for an episode without chapters and
+# for an episode with chapters, with status-bar legibility on every
+# screenshot.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 note() { echo "scenario: $*" >&2; }
@@ -20,22 +23,20 @@ adb_e shell wm density reset >/dev/null 2>&1 || true
 DENSITY=$(adb_e shell wm density | grep -oE '[0-9]+' | head -1)
 [ -n "$DENSITY" ] || DENSITY=420
 
-# gap_dp A_DESC B_DESC EXPECTED LABEL: horizontal gap between A's right
-# edge and B's left edge, converted px -> dp via the current density.
+# check_dist A_DESC B_DESC EXPECTED_CENTER_DIST_DP LABEL
 check_gap() {
-    local a="$1" b="$2" want="$3" label="$4" ab bb ax1 ax2 bx1 bx2
-    ab=$(e2e_node_bounds "$a") || { echo "e2e: FAIL - $label: no node $a" >&2; return 1; }
-    bb=$(e2e_node_bounds "$b") || { echo "e2e: FAIL - $label: no node $b" >&2; return 1; }
-    read -r _ _ ax2 _ <<< "$ab"; read -r bx1 _ _ _ <<< "$bb"
-    read -r ax1 _ _ _ <<< "$ab"; read -r _ _ bx2 _ <<< "$bb"
-    python3 - "$ax2" "$bx1" "$DENSITY" "$want" "$label" "$a" "$b" <<'PY'
+    local a="$1" b="$2" want="$3" label="$4" ac bc ax bx
+    ac=$(e2e_node_center "$a") || { echo "e2e: FAIL - $label: no node $a" >&2; return 1; }
+    bc=$(e2e_node_center "$b") || { echo "e2e: FAIL - $label: no node $b" >&2; return 1; }
+    ax=$(echo "$ac" | cut -d" " -f1); bx=$(echo "$bc" | cut -d" " -f1)
+    python3 - "$ax" "$bx" "$DENSITY" "$want" "$label" "$a" "$b" <<'PY'
 import sys
-ax2, bx1, density, want = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
+ax, bx, density, want = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
 label, a, b = sys.argv[5], sys.argv[6], sys.argv[7]
-gap_dp = (bx1 - ax2) * 160.0 / density
-print(f"{label}: gap {a} -> {b} = {gap_dp:.1f} dp (want {want})")
-if abs(gap_dp - want) > 2.0:
-    sys.exit(f"e2e: FAIL - {label}: gap {gap_dp:.1f} dp, want {want}")
+dist_dp = (bx - ax) * 160.0 / density
+print(f"{label}: center distance {a} -> {b} = {dist_dp:.1f} dp (want {want})")
+if abs(dist_dp - want) > 2.0:
+    sys.exit(f"e2e: FAIL - {label}: center distance {dist_dp:.1f} dp, want {want}")
 PY
 }
 
@@ -55,17 +56,17 @@ check_centered() { # LABEL
 
 check_no_chapters() { # LABEL
     local label="$1" p; p=$(play_desc)
-    check_gap "Back 30s" "$p" 16 "$label" || return 1
-    check_gap "$p" "Forward 30s" 16 "$label" || return 1
+    check_gap "Back 30s" "$p" 80 "$label" || return 1
+    check_gap "$p" "Forward 30s" 80 "$label" || return 1
     check_centered "$label" || return 1
 }
 
 check_chapters() { # LABEL
     local label="$1" p; p=$(play_desc)
-    check_gap "Previous chapter" "Back 30s" 12 "$label" || return 1
-    check_gap "Back 30s" "$p" 16 "$label" || return 1
-    check_gap "$p" "Forward 30s" 16 "$label" || return 1
-    check_gap "Forward 30s" "Next chapter" 12 "$label" || return 1
+    check_gap "Previous chapter" "Back 30s" 64 "$label" || return 1
+    check_gap "Back 30s" "$p" 80 "$label" || return 1
+    check_gap "$p" "Forward 30s" 80 "$label" || return 1
+    check_gap "Forward 30s" "Next chapter" 64 "$label" || return 1
     check_centered "$label" || return 1
 }
 
@@ -188,4 +189,4 @@ check_chapters "chapters-unfolded"
 adb_e shell wm size reset >/dev/null 2>&1 || true
 adb_e shell wm density reset >/dev/null 2>&1 || true
 
-echo "e2e: PASS - pause-adjacent gaps 16 dp and play centered without chapters; chapter gaps 12 dp with chapters; both postures" >&2
+echo "e2e: PASS - pause-adjacent center distance 80 dp (16 dp gap) and play centered without chapters; chapter center distance 64 dp (12 dp gap) with chapters; both postures" >&2
