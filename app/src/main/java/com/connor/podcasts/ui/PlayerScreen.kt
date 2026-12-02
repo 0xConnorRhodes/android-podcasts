@@ -886,12 +886,14 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             Box(Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Chapter skips, only when the episode has chapters.
                     // Back: restart the chapter, or the previous one when
                     // already near its start (chapterBackTarget).
+                    // Gaps: 12.dp next to chapter buttons, 16.dp next to
+                    // play/pause (12 x 1.3, rounded), symmetric so play
+                    // stays exactly mid-screen.
                     if (chapters.isNotEmpty()) {
                         ControlsButton(onClick = {
                             chapterBackTarget(chapters, position)?.let { app.player.seekTo(it) }
@@ -900,11 +902,13 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                 contentDescription = "Previous chapter",
                                 modifier = Modifier.size(30.dp))
                         }
+                        Spacer(Modifier.width(12.dp))
                     }
                     ControlsButton(onClick = { app.player.skip(-30) }) {
                         Icon(Icons.Filled.Replay30, contentDescription = "Back 30s",
                             modifier = Modifier.size(32.dp))
                     }
+                    Spacer(Modifier.width(16.dp))
                     FilledIconButton(
                         onClick = { app.player.togglePlayPause() },
                         modifier = Modifier.size(76.dp),
@@ -920,11 +924,13 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                             modifier = Modifier.size(44.dp)
                         )
                     }
+                    Spacer(Modifier.width(16.dp))
                     ControlsButton(onClick = { app.player.skip(30) }) {
                         Icon(Icons.Filled.Forward30, contentDescription = "Forward 30s",
                             modifier = Modifier.size(32.dp))
                     }
                     if (chapters.isNotEmpty()) {
+                        Spacer(Modifier.width(12.dp))
                         ControlsButton(onClick = {
                             chapterForwardTarget(chapters, position)?.let { app.player.seekTo(it) }
                         }) {
