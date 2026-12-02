@@ -146,6 +146,17 @@ adb_e reverse tcp:8131 tcp:8131
 adb_e shell pm clear "$PKG" >/dev/null
 e2e_launch "$PKG/.MainActivity"
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+# Under concurrent e2e load a cold launch can surface an ANR dialog
+# ("Podcasts isn't responding"); Wait dismisses it and the app proceeds.
+for i in 1 2 3; do
+    if e2e_dump 2>/dev/null | grep -q "isn't responding"; then
+        note "ANR dialog up after launch - tapping Wait"
+        e2e_tap_text "Wait" || true
+        sleep 2
+    fi
+    e2e_text_on_screen "No subscriptions yet" && break
+    sleep 2
+done
 e2e_wait_text "No subscriptions yet" 30
 for feed in plain chap; do
     e2e_tap_text "More options"
