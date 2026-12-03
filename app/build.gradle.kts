@@ -50,6 +50,15 @@ android {
             "COUCH_URL",
             if (e2e) "\"http://127.0.0.1:5984\"" else "\"https://db.example.com\""
         )
+        // CouchDB database names. Production reads/writes podcasts-sync and
+        // podcasts-telemetry; the e2etest build type (below) points
+        // at test-named databases so a device run can never write real sync
+        // state or real telemetry (scripts/android-e2e/podcasts/
+        // 89-transition-focus-stop.sh). Read at runtime, not hardcoded:
+        // net/SyncApi.kt and telemetry/Telemetry.kt build their endpoints
+        // from these.
+        buildConfigField("String", "SYNC_DB_NAME", "\"podcasts-sync\"")
+        buildConfigField("String", "TELEMETRY_DB_NAME", "\"podcasts-telemetry\"")
         buildConfigField(
             "String",
             "COUCH_USER",
@@ -86,6 +95,27 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+        }
+        // Device e2e variant: `android-e2e podcasts --serial <adb serial>
+        // --build-type e2etest`. The production code under its own
+        // applicationId (separate data, no production install to clobber),
+        // test-named databases, and a loopback-only Couch URL reached over
+        // `adb reverse` — the host's fixture proxy
+        // (scripts/android-e2e/podcasts/transition-fixture.py) serves the
+        // synthesized test episodes and forwards to the real CouchDB with
+        // injectable latency/failures. Test-only code (command receiver,
+        // audio-focus probe) lives in src/e2etest and is in no other
+        // variant. Never released.
+        create("e2etest") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".e2etest"
+            versionNameSuffix = "-e2etest"
+            matchingFallbacks += listOf("debug")
+            buildConfigField("String", "COUCH_URL", "\"http://127.0.0.1:5999\"")
+            buildConfigField("String", "SYNC_DB_NAME", "\"podcasts-sync-test\"")
+            buildConfigField(
+                "String", "TELEMETRY_DB_NAME", "\"podcasts-telemetry-test\""
+            )
         }
     }
 

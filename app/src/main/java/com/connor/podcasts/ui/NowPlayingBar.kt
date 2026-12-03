@@ -154,7 +154,7 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                                 )
                             }
                         }
-                        IconButton(onClick = { app.player.togglePlayPause() }) {
+                        IconButton(onClick = { app.player.togglePlayPause("mini_bar") }) {
                             Icon(
                                 if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = if (now.isPlaying) "Pause" else "Play"

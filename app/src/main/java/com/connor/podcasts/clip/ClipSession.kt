@@ -27,6 +27,33 @@ sealed interface ClipViewEffect {
 private const val DEFAULT_PREVIEW_SPEED = 2f
 
 /**
+ * Why an armed preview stops at this tick: "episode" (the player moved to
+ * another episode), "end" (the playhead reached the clip end), "paused"
+ * (the listener paused — playWhenReady went false), or null (keep going).
+ *
+ * The old rule also stopped on `isPlaying != true`. isPlaying drops for a
+ * transient audio-focus loss and for a buffering stall while playWhenReady
+ * stays set — playback the listener expects to come back on its own. A
+ * preview tick landing in that window (the seek to the clip start on a
+ * streaming episode goes through BUFFERING; a skip from the notification
+ * during a call moves the playhead) ended the preview with an unconditional
+ * pause(): a programmatic `setPlayWhenReady(false)`, reported as
+ * USER_REQUEST, that turned the auto-resuming interruption into a permanent
+ * stop. playWhenReady is the listener's intent; only its fall ends the
+ * preview. Unit-tested in ClipPreviewStopTest.
+ */
+internal fun clipPreviewStopReason(
+    switchedEpisode: Boolean,
+    playWhenReady: Boolean,
+    endReached: Boolean
+): String? = when {
+    switchedEpisode -> "episode"
+    endReached -> "end"
+    !playWhenReady -> "paused"
+    else -> null
+}
+
+/**
  * Selection state for the clip being cut from the current episode. Null
  * values mean "not set yet"; [startMs]/[endMs] are always within the episode.
  */
@@ -183,16 +210,40 @@ class ClipSession(
         // back) and must not pollute the previous-positions list.
         app.player.seekTo(state.startMs, recordHistory = false)
         app.player.setSpeed(state.previewSpeed)
+        Telemetry.event(
+            "clip_preview_start",
+            mapOf(
+                "slug" to now.slug,
+                "guid" to now.guid,
+                "startMs" to state.startMs,
+                "endMs" to endMs,
+                "fromMs" to prePreviewPosition
+            )
+        )
         app.player.play()
     }
 
-    fun stopPreview() = stopPreview(restore = true)
+    fun stopPreview() = stopPreview(restore = true, reason = "user")
 
-    private fun stopPreview(restore: Boolean) {
+    private fun stopPreview(restore: Boolean, reason: String) {
         val state = _clipState.value ?: return
         if (!state.previewing) return
         _clipState.value = state.copy(previewing = false)
-        app.player.pause()
+        Telemetry.event(
+            "clip_preview_stop",
+            mapOf(
+                "slug" to state.slug,
+                "guid" to state.guid,
+                "reason" to reason,
+                // playWhenReady is the intent to play. False here means
+                // something already paused (the user, focus, the episode's
+                // end); the old unconditional pause() then logged a second
+                // "USER_REQUEST" stop for an already-stopped player.
+                "wasPlaying" to (app.player.controller.value?.playWhenReady == true),
+                "positionMs" to app.player.positionMs.value
+            )
+        )
+        if (app.player.controller.value?.playWhenReady == true) app.player.pause()
         if (restore) {
             prePreviewPosition?.let { app.player.seekTo(it, recordHistory = false) }
             prePreviewSpeed?.let { app.player.setSpeed(it) }
@@ -216,10 +267,12 @@ class ClipSession(
             (it.slug to it.guid) != prePreviewKey
         } ?: true
         val endReached = endMs != null && pos >= endMs
-        if (switchedEpisode || app.player.nowPlaying.value?.isPlaying != true || endReached) {
+        val playWhenReady = app.player.controller.value?.playWhenReady == true
+        val stopFor = clipPreviewStopReason(switchedEpisode, playWhenReady, endReached)
+        if (stopFor != null) {
             // Restoring the old position after the user moved to another
             // episode mid-preview would yank playback back; just stop.
-            stopPreview(restore = !switchedEpisode)
+            stopPreview(restore = !switchedEpisode, reason = stopFor)
         }
     }
 

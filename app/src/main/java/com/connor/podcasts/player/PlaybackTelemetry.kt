@@ -26,8 +26,21 @@ import com.connor.podcasts.telemetry.Telemetry
  * This class stays passive: it never calls play or pause.
  *
  * Events:
- *  - `play_when_ready`: every play/pause change with its reason
- *    (USER_REQUEST, AUDIO_FOCUS_LOSS, AUDIO_BECOMING_NOISY, ...).
+ *  - `play_when_ready`: every playWhenReady callback with its reason
+ *    (USER_REQUEST, AUDIO_FOCUS_LOSS, AUDIO_BECOMING_NOISY, ...), plus
+ *    `valueChanged` and `origin`. media3 1.5.1 also fires the callback when
+ *    only the stored REASON changes (the prepare() after the end-of-item
+ *    pause, a focus gain): valueChanged=false marks those. origin says who
+ *    moved playWhenReady when it did change — `app:<control>` (recorded by
+ *    PlayerConnection.commandPlay/commandPause and attributed on the
+ *    service side by WearSkipPlayer), `external_controller` (a notification
+ *    / headset / watch / assistant command reached the session player),
+ *    `unattributed` (a USER_REQUEST change with no command seen — should
+ *    not happen), or `player_internal` (audio focus, becoming noisy, end of
+ *    media item). `foreground` and `screenInteractive` record whether an
+ *    in-app control could even have been touched at that instant. Before
+ *    this, the 2026-12-03 background stop left a bare `USER_REQUEST` and
+ *    the source could not be named. See PlaybackCommands.
  *  - `playback_focus`: a focus-loss pause (decision=paused_focus_loss),
  *    with the position and how many audio players are active elsewhere.
  *    Covers the playWhenReady-level AUDIO_FOCUS_LOSS reason — with the
@@ -47,19 +60,38 @@ import com.connor.podcasts.telemetry.Telemetry
 class PlaybackTelemetry(
     context: Context,
     private val player: Player,
-    // Test seam: production logs through Telemetry; tests pass a recorder.
-    private val onEvent: (String, Map<String, Any?>) -> Unit = Telemetry::event
+    // Test seams: production logs through Telemetry, reads the clock and the
+    // activity/screen state from the app; tests pass a recorder and fakes.
+    private val onEvent: (String, Map<String, Any?>) -> Unit = Telemetry::event,
+    private val nowElapsedMs: () -> Long = android.os.SystemClock::elapsedRealtime,
+    private val foreground: () -> Boolean = {
+        (context.applicationContext as? com.connor.podcasts.App)?.uiResumed == true
+    },
+    private val screenInteractive: () -> Boolean = {
+        (context.applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
+            ?.isInteractive == true
+    }
 ) {
     private val audioManager =
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
+    /** playWhenReady as this listener last saw it (start() seeds it): media3
+     *  1.5.1 calls onPlayWhenReadyChanged for a reason-only change too. */
+    private var lastPlayWhenReady = false
+
     val listener = object : Player.Listener {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            val valueChanged = playWhenReady != lastPlayWhenReady
+            lastPlayWhenReady = playWhenReady
             onEvent(
                 "play_when_ready",
                 mapOf(
                     "playWhenReady" to playWhenReady,
                     "reason" to playWhenReadyReason(reason),
+                    "valueChanged" to valueChanged,
+                    "origin" to originOf(playWhenReady, reason, valueChanged),
+                    "foreground" to foreground(),
+                    "screenInteractive" to screenInteractive(),
                     "positionMs" to player.currentPosition
                 )
             )
@@ -125,7 +157,22 @@ class PlaybackTelemetry(
     }
 
     fun start() {
+        lastPlayWhenReady = player.playWhenReady
         player.addListener(listener)
+    }
+
+    /** Who moved playWhenReady. A reason-only change is `reason_only`; a
+     *  value change with a USER_REQUEST reason is attributed to the session
+     *  command the service side just saw (PlaybackCommands); every other
+     *  reason is ExoPlayer's own doing. */
+    private fun originOf(playWhenReady: Boolean, reason: Int, valueChanged: Boolean): String {
+        if (!valueChanged) return "reason_only"
+        if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+            return PlaybackCommands.INTERNAL
+        }
+        val cmd = if (playWhenReady) PlaybackCommands.Cmd.PLAY else PlaybackCommands.Cmd.PAUSE
+        return PlaybackCommands.sessionOriginFor(cmd, nowElapsedMs())
+            ?: PlaybackCommands.UNATTRIBUTED
     }
 
     fun stop() {

@@ -641,7 +641,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                             )
                                         ) {
                                             coverPulseKey += 1
-                                            app.player.togglePlayPause()
+                                            app.player.togglePlayPause("two_finger_tap")
                                         }
                                     }
                                 }
@@ -655,7 +655,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                                 coverUrl = now.coverUrl,
                                 title = now.podcast,
                                 playing = now.isPlaying,
-                                onPlayPause = { app.player.togglePlayPause() },
+                                onPlayPause = { app.player.togglePlayPause("cover_double_tap") },
                                 coverPulseKey = coverPulseKey,
                                 modifier = Modifier.aspectRatio(1f)
                             )
@@ -1013,7 +1013,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     }
                     Spacer(Modifier.width(playGap))
                     FilledIconButton(
-                        onClick = { app.player.togglePlayPause() },
+                        onClick = { app.player.togglePlayPause("player_button") },
                         modifier = Modifier.size(playButton),
                         shape = CircleShape,
                         colors = IconButtonDefaults.filledIconButtonColors(

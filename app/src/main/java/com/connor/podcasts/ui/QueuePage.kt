@@ -224,7 +224,7 @@ fun QueuePage() {
                         )
                     }
                 }
-                IconButton(onClick = { app.player.togglePlayPause() }) {
+                IconButton(onClick = { app.player.togglePlayPause("queue_page") }) {
                     Icon(
                         if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (now.isPlaying) "Pause" else "Play"

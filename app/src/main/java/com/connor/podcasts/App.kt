@@ -220,6 +220,31 @@ class App : Application() {
         }
     }
 
+    /** True while MainActivity is resumed (between onResume and onPause):
+     *  the only state in which an in-app control can be touched. Written
+     *  on the main thread by [onActivityResumed] / [onActivityPaused]; read
+     *  by playback telemetry (`player_command`, `play_when_ready`), which
+     *  needs it to tell a UI press from something else. */
+    @Volatile
+    var uiResumed = false
+        private set
+
+    fun onActivityResumed() {
+        uiResumed = true
+        // The counterpart of app_background: the 2026-12-03 analysis could
+        // not say when the activity had last come to the foreground.
+        Telemetry.event("app_foreground", mapOf("screenInteractive" to screenInteractive()))
+    }
+
+    fun onActivityPaused() {
+        uiResumed = false
+    }
+
+    /** PowerManager.isInteractive: the screen is on (an in-app control can
+     *  only be touched while this AND [uiResumed] hold). */
+    fun screenInteractive(): Boolean =
+        (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive == true
+
     /** App came to the foreground: pull (so a web-player listen or another
      *  device's queue/speed changes land without waiting for the next
      *  open), then flush anything local written while backgrounded. Same

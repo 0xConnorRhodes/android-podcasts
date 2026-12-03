@@ -546,7 +546,7 @@ class PlayerConnection(
                 // episode. Loading over it would restart it PAUSED (the
                 // v211 cold-play regression): skip the restore entirely.
                 if (c.currentMediaItem != null) {
-                    if (startPlayback && !c.isPlaying) c.play()
+                    if (startPlayback && !c.isPlaying) commandPlay("restore_card_press")
                     return@let
                 }
                 // Whatever the decision, the live state is authoritative
@@ -672,7 +672,7 @@ class PlayerConnection(
             kotlinx.coroutines.withTimeoutOrNull(4_000) {
                 while (c.currentMediaItem == null) kotlinx.coroutines.delay(100)
             } ?: return@launch
-            c.play()
+            commandPlay("session_resumption")
         }
         Telemetry.event(
             "playback_resumption",
@@ -847,7 +847,7 @@ class PlayerConnection(
         _controller.value?.playbackParameters = PlaybackParameters(speed)
     }
 
-    fun togglePlayPause() {
+    fun togglePlayPause(control: String = "unknown") {
         // Play/pause on the cold-start card: the live player does not hold the
         // episode yet, so a controller call would be a no-op on an empty
         // player (a swallowed press). Remember the intent — the restore then
@@ -859,16 +859,51 @@ class PlayerConnection(
             return
         }
         val c = _controller.value ?: return
-        if (c.isPlaying) c.pause() else c.play()
+        if (c.isPlaying) commandPause(control) else commandPlay(control)
     }
 
-    /** Direct play/pause, for the clip preview restore path. */
-    fun play() {
-        _controller.value?.play()
+    /** Direct play, for the clip preview path. */
+    fun play() = commandPlay("clip_preview_play")
+
+    /** Direct pause, for the clip preview's auto-stop. */
+    fun pause() = commandPause("clip_preview_stop")
+
+    /**
+     * The two choke points for every play/pause this app issues. Each
+     * records the command and its [origin] in [PlaybackCommands] (the
+     * service-side session player attributes the binder command that
+     * follows to it) and emits `player_command` with the activity and
+     * screen state at the press, so the telemetry stream can say WHO
+     * stopped playback — the question the 2026-12-03 background stop left
+     * open (`play_when_ready false USER_REQUEST`, nothing else: see
+     * PlaybackCommands for why the reason alone cannot answer it).
+     */
+    private fun commandPause(origin: String) {
+        val c = _controller.value ?: return
+        PlaybackCommands.record(PlaybackCommands.Cmd.PAUSE, origin)
+        Telemetry.event("player_command", commandPayload("pause", origin, c))
+        c.pause()
     }
 
-    fun pause() {
-        _controller.value?.pause()
+    private fun commandPlay(origin: String) {
+        val c = _controller.value ?: return
+        PlaybackCommands.record(PlaybackCommands.Cmd.PLAY, origin)
+        Telemetry.event("player_command", commandPayload("play", origin, c))
+        c.play()
+    }
+
+    private fun commandPayload(cmd: String, origin: String, c: MediaController): Map<String, Any?> {
+        val app = app.applicationContext as? App
+        return mapOf(
+            "cmd" to cmd,
+            "origin" to origin,
+            "via" to "app",
+            "positionMs" to positionTracker.effectivePositionMs(c.currentPosition),
+            "playWhenReady" to c.playWhenReady,
+            "isPlaying" to c.isPlaying,
+            "foreground" to (app?.uiResumed == true),
+            "screenInteractive" to (app?.screenInteractive() == true)
+        )
     }
 
     /** Hold-to-mark-played (player header): mark the loaded episode played
@@ -877,13 +912,13 @@ class PlayerConnection(
      *  finished episode (skip-last's end-of-queue behavior). Returns true
      *  if a queued episode started. */
     fun markPlayedAndAdvance(): Boolean {
-        val c = _controller.value ?: return false
+        if (_controller.value == null) return false
         val key = currentKey ?: return false
         markPlayedKey = key
         saveCurrent(finished = true)
         pushCurrent(finished = true)
         return if (advanceToQueueHead()) true else {
-            c.pause()
+            commandPause("mark_played_queue_empty")
             false
         }
     }
@@ -919,6 +954,7 @@ class PlayerConnection(
 
     private fun startTicker() {
         ticker?.cancel()
+        val stallWatch = StallWatch()
         ticker = scope.launch {
             while (true) {
                 val c = _controller.value
@@ -927,6 +963,26 @@ class PlayerConnection(
                 // empty player's 0.
                 if (c?.currentMediaItem != null) _positionMs.value = c.currentPosition
                 checkSkipLast()
+                if (c != null && c.currentMediaItem?.mediaId?.startsWith(SENTINEL_MEDIA_ID_PREFIX) != true) {
+                    // Sink stall: READY + isPlaying, but the playhead crawls (no
+                    // BUFFERING event exists for it). Reported once per stall and
+                    // once on recovery — the 2026-12-03 stop ran on 16 s of media
+                    // in 54 s of wall time and nothing recorded that.
+                    stallWatch.onTick(c.currentPosition, c.isPlaying, c.playbackParameters.speed, SystemClock.elapsedRealtime())
+                        ?.let { s ->
+                            Telemetry.event(
+                                "playback_stall",
+                                mapOf(
+                                    "phase" to s.event.name.lowercase(),
+                                    "windowMs" to s.windowMs,
+                                    "expectedMs" to s.expectedMs,
+                                    "advancedMs" to s.advancedMs,
+                                    "positionMs" to c.currentPosition,
+                                    "speed" to c.playbackParameters.speed
+                                )
+                            )
+                        }
+                }
                 delay(500)
             }
         }
@@ -956,7 +1012,7 @@ class PlayerConnection(
             // to the dim arrows this state always had. Already paused on the
             // END_OF_MEDIA_ITEM path; the pause covers the transition
             // fallback, where playWhenReady would still be set.
-            c.pause()
+            commandPause("ended_queue_empty")
             lastEpisodeItem?.let { c.setMediaItem(it) }
         }
     }
@@ -990,7 +1046,7 @@ class PlayerConnection(
         )
         saveCurrent(finished = true)
         pushCurrent(finished = true)
-        if (!advanceToQueueHead()) c.pause()
+        if (!advanceToQueueHead()) commandPause("skip_last_queue_empty")
     }
 
     private fun saveCurrent(finished: Boolean, mutate: (com.connor.podcasts.data.EpisodeState) -> com.connor.podcasts.data.EpisodeState = { it }) {
