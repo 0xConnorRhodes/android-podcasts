@@ -1,7 +1,9 @@
 package com.connor.podcasts.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationEndReason
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -9,14 +11,15 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.graphics.ExperimentalAnimationGraphicsApi
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -244,8 +247,13 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
     val setOpenOverlay: (PlayerOverlay?) -> Unit = { openOverlayName = it?.name }
     val toggleOverlay: (PlayerOverlay) -> Unit =
         { setOpenOverlay(if (openOverlay == it) null else it) }
-    val speedExpanded = openOverlay == PlayerOverlay.Speed
-    val showPreamp = openOverlay == PlayerOverlay.Preamp
+    // The overlay the pill row and the slider slot above it show, if any.
+    // Clip is not a toolbar overlay (its panel sits below the controls),
+    // so while it is open the toolbar looks exactly as it does closed.
+    val toolbarOverlay = when (openOverlay) {
+        PlayerOverlay.Speed, PlayerOverlay.Preamp -> openOverlay
+        null, PlayerOverlay.Clip -> null
+    }
     val panelOpen = openOverlay != null
     val onDismissPanel: () -> Unit = { setOpenOverlay(null) }
     // Previous-positions dropdown contents; null = closed (audiobook's
@@ -755,46 +763,68 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             // slot over the row that toggles them. Expanding takes height
             // from the weighted cover pane above, so the controls below
             // never move.
-            PanelSurface(panelOpen) {
-                SpeedSlider(
-                    speed = speed,
-                    expanded = speedExpanded,
-                    onSpeedChange = onSpeedChange
-                )
-            }
-
-            if (showPreamp && sub != null) {
-                var value by remember(sub.slug, sub.gainDb) {
-                    mutableFloatStateOf(sub.gainDb ?: defaultGain)
-                }
+            //
+            // Show and hide are one motion on the toolbar's one clock:
+            // this slot grows and shrinks toward the row on the
+            // same 220 ms tween as the row's swap below, and its
+            // content crossfades on that clock too. Before, the speed
+            // slider ran AnimatedVisibility's default spring, the preamp
+            // panel popped in with no animation at all, and every pill
+            // animated by itself.
+            AnimatedVisibility(
+                visible = toolbarOverlay != null,
+                enter = fadeIn(tween(TOOL_ANIMATION_MILLIS)) +
+                    expandVertically(tween(TOOL_ANIMATION_MILLIS), expandFrom = Alignment.Bottom),
+                exit = shrinkVertically(tween(TOOL_ANIMATION_MILLIS), shrinkTowards = Alignment.Bottom) +
+                    fadeOut(tween(TOOL_ANIMATION_MILLIS))
+            ) {
                 PanelSurface(panelOpen) {
-                Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (sub.gainDb != null)
-                            "Preamp ${"%.0f".format(sub.gainDb)} dB"
-                        else "Preamp ${"%.0f".format(value)} dB (default)",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    Spacer(Modifier.weight(1f))
-                    if (sub.gainDb != null) {
-                        TextButton(onClick = {
-                            app.updateSubscription(sub.copy(gainDb = null, updatedAt = nowIso()))
-                        }) { Text("Use default") }
+                    Crossfade(
+                        targetState = toolbarOverlay,
+                        animationSpec = tween(TOOL_ANIMATION_MILLIS),
+                        label = "toolbarPanel"
+                    ) { overlay ->
+                        when (overlay) {
+                            PlayerOverlay.Speed -> SpeedSlider(
+                                speed = speed,
+                                onSpeedChange = onSpeedChange
+                            )
+                            PlayerOverlay.Preamp -> if (sub != null) {
+                                var value by remember(sub.slug, sub.gainDb) {
+                                    mutableFloatStateOf(sub.gainDb ?: defaultGain)
+                                }
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            if (sub.gainDb != null)
+                                                "Preamp ${"%.0f".format(sub.gainDb)} dB"
+                                            else "Preamp ${"%.0f".format(value)} dB (default)",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        Spacer(Modifier.weight(1f))
+                                        if (sub.gainDb != null) {
+                                            TextButton(onClick = {
+                                                app.updateSubscription(sub.copy(gainDb = null, updatedAt = nowIso()))
+                                            }) { Text("Use default") }
+                                        }
+                                    }
+                                    Slider(
+                                        value = value,
+                                        onValueChange = { value = it },
+                                        onValueChangeFinished = {
+                                            // Preamp itself is pushed by updateSubscription.
+                                            // Same path Use default takes, so both write
+                                            // shapes land the identical session gain.
+                                            app.updateSubscription(sub.copy(gainDb = value, updatedAt = nowIso()))
+                                        },
+                                        valueRange = -25f..25f
+                                    )
+                                }
+                            }
+                            // Closed, or the clip panel: no toolbar slider.
+                            null, PlayerOverlay.Clip -> Unit
+                        }
                     }
-                }
-                Slider(
-                    value = value,
-                    onValueChange = { value = it },
-                    onValueChangeFinished = {
-                        // Preamp itself is pushed by updateSubscription.
-                        // Same path Use default takes, so both write
-                        // shapes land the identical session gain.
-                        app.updateSubscription(sub.copy(gainDb = value, updatedAt = nowIso()))
-                    },
-                    valueRange = -25f..25f
-                )
-                }
                 }
             }
 
@@ -807,49 +837,73 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             // stays. Switching tools goes through dismissing the open
             // overlay first (its own pill, or a void/artwork tap), which
             // restores the full row.
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Spacer(Modifier.weight(1f))
-                ToolPillVisibility(visible = toolbarButtonVisible(ToolbarButton.Shownotes, openOverlay)) {
-                    OutlinedButton(onClick = {
-                        if (episode?.description != null) showNotes = !showNotes
-                    }) {
-                        Icon(Icons.Filled.Info, contentDescription = null,
-                            modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Shownotes")
+            //
+            // One swap between the row's layouts, on the same clock as the
+            // slider slot. Until this change each pill had its own
+            // AnimatedVisibility with scale-only enter/exit: scale never
+            // changes layout, so a folding pill kept its slot until its
+            // fade ended and the row then snapped into place, and on
+            // hide the returning pills plus the still-fading chevrons
+            // made the row wider than the screen for those 220 ms, which
+            // squeezed the last pill (dB) into an empty outline.
+            AnimatedContent(
+                targetState = toolbarOverlay,
+                // The outgoing row clears in half the time the incoming
+                // one takes to appear (AnimatedContent's own default
+                // ratio). The speed pill sits at a different x in the
+                // two layouts; with equal fades its two "1.00x" labels
+                // linger side by side for most of the swap.
+                transitionSpec = {
+                    fadeIn(tween(TOOL_ANIMATION_MILLIS)) togetherWith
+                        fadeOut(tween(TOOL_ANIMATION_MILLIS / 2))
+                },
+                contentAlignment = Alignment.Center,
+                label = "toolbar"
+            ) { overlay ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Spacer(Modifier.weight(1f))
+                    if (toolbarButtonVisible(ToolbarButton.Shownotes, overlay)) {
+                        OutlinedButton(onClick = {
+                            if (episode?.description != null) showNotes = !showNotes
+                        }) {
+                            Icon(Icons.Filled.Info, contentDescription = null,
+                                modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Shownotes")
+                        }
                     }
-                }
-                ToolPillVisibility(visible = speedExpanded) {
-                    OutlinedIconButton(onClick = {
-                        onSpeedChange((speed - SPEED_STEP).coerceAtLeast(MIN_SPEED))
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                            contentDescription = "Decrease speed")
+                    if (overlay == PlayerOverlay.Speed) {
+                        OutlinedIconButton(onClick = {
+                            onSpeedChange((speed - SPEED_STEP).coerceAtLeast(MIN_SPEED))
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Decrease speed")
+                        }
                     }
-                }
-                ToolPillVisibility(visible = toolbarButtonVisible(ToolbarButton.Speed, openOverlay)) {
-                    OutlinedButton(onClick = { toggleOverlay(PlayerOverlay.Speed) }) {
-                        Text("${"%.2f".format(speed)}x")
+                    if (toolbarButtonVisible(ToolbarButton.Speed, overlay)) {
+                        OutlinedButton(onClick = { toggleOverlay(PlayerOverlay.Speed) }) {
+                            Text("${"%.2f".format(speed)}x")
+                        }
                     }
-                }
-                ToolPillVisibility(visible = speedExpanded) {
-                    OutlinedIconButton(onClick = {
-                        onSpeedChange((speed + SPEED_STEP).coerceAtMost(MAX_SPEED))
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Increase speed")
+                    if (overlay == PlayerOverlay.Speed) {
+                        OutlinedIconButton(onClick = {
+                            onSpeedChange((speed + SPEED_STEP).coerceAtMost(MAX_SPEED))
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Increase speed")
+                        }
                     }
-                }
-                ToolPillVisibility(visible = toolbarButtonVisible(ToolbarButton.Preamp, openOverlay)) {
-                    OutlinedButton(onClick = { toggleOverlay(PlayerOverlay.Preamp) }) {
-                        Text("dB")
+                    if (toolbarButtonVisible(ToolbarButton.Preamp, overlay)) {
+                        OutlinedButton(onClick = { toggleOverlay(PlayerOverlay.Preamp) }) {
+                            Text("dB")
+                        }
                     }
+                    Spacer(Modifier.weight(1f))
                 }
-                Spacer(Modifier.weight(1f))
             }
             Spacer(Modifier.height(8.dp))
 
@@ -1562,59 +1616,40 @@ private fun PanelSurface(panelOpen: Boolean, content: @Composable () -> Unit) {
     }
 }
 
-/**
- * Pill slot that folds away while another toolbar tool is expanded (and
- * vice versa), ported from the audiobook player's tool-row animation.
- */
-@Composable
-private fun ToolPillVisibility(visible: Boolean, content: @Composable () -> Unit) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = scaleIn(tween(TOOL_ANIMATION_MILLIS)) + fadeIn(tween(TOOL_ANIMATION_MILLIS)),
-        exit = scaleOut(targetScale = 0f, animationSpec = tween(TOOL_ANIMATION_MILLIS)) +
-            fadeOut(tween(TOOL_ANIMATION_MILLIS))
-    ) {
-        content()
-    }
-}
-
 private fun speedNow(app: App): Float =
     app.player.controller.value?.playbackParameters?.speed
         ?: app.settings.playbackSpeed.value
 
 /**
- * Variable playback speed slider that animates in and out with [expanded],
- * ported from the audiobook player's SpeedSlider: local value while dragging
- * so the thumb tracks the finger, applied speed otherwise.
+ * Variable playback speed slider, ported from the audiobook player's
+ * SpeedSlider: local value while dragging so the thumb tracks the finger,
+ * applied speed otherwise. It does not animate itself: its show/hide is the
+ * toolbar slider slot's AnimatedVisibility in PlayerScreen.
  */
 @Composable
 private fun SpeedSlider(
     speed: Float,
-    expanded: Boolean,
-    onSpeedChange: (Float) -> Unit,
-    modifier: Modifier = Modifier
+    onSpeedChange: (Float) -> Unit
 ) {
-    AnimatedVisibility(visible = expanded, modifier = modifier) {
-        var localValue by remember { mutableFloatStateOf(speed) }
-        val interactionSource = remember { MutableInteractionSource() }
-        val dragging by interactionSource.collectIsDraggedAsState()
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            Slider(
-                modifier = Modifier.fillMaxWidth(),
-                interactionSource = interactionSource,
-                steps = ((MAX_SPEED - MIN_SPEED) / SPEED_STEP).toInt() - 1,
-                valueRange = MIN_SPEED..MAX_SPEED,
-                value = if (dragging) localValue else speed.coerceIn(MIN_SPEED, MAX_SPEED),
-                onValueChange = {
-                    localValue = it
-                    onSpeedChange(it)
-                }
-            )
-        }
+    var localValue by remember { mutableFloatStateOf(speed) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val dragging by interactionSource.collectIsDraggedAsState()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Slider(
+            modifier = Modifier.fillMaxWidth(),
+            interactionSource = interactionSource,
+            steps = ((MAX_SPEED - MIN_SPEED) / SPEED_STEP).toInt() - 1,
+            valueRange = MIN_SPEED..MAX_SPEED,
+            value = if (dragging) localValue else speed.coerceIn(MIN_SPEED, MAX_SPEED),
+            onValueChange = {
+                localValue = it
+                onSpeedChange(it)
+            }
+        )
     }
 }
 

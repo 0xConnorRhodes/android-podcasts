@@ -127,8 +127,10 @@ for feed in skip speed; do
     e2e_wait_text "Add podcast" 10
     e2e_tap_text "Add podcast"
     e2e_wait_text "Paste an RSS feed URL" 15
-    adb_e shell "input text 'http://127.0.0.1:8125/$feed.xml'"
-    e2e_tap_text "Subscribe"
+    # Typed through the verifying helper: under concurrent e2e load the IME
+    # drops characters (2026-12-02: the field read "htt", subscribe never
+    # completed; same flake as v312's changelog notes for this scenario).
+    e2e_subscribe_feed_url "http://127.0.0.1:8125/$feed.xml"
     if [ "$feed" = skip ]; then e2e_wait_text "Skip Show" 30; else e2e_wait_text "Speed Show" 30; fi
     e2e_tap_text "Back"
     e2e_wait_text "More options" 15

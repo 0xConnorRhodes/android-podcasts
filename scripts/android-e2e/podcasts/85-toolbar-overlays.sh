@@ -155,8 +155,10 @@ e2e_tap_text "More options"
 e2e_wait_text "Add podcast" 10
 e2e_tap_text "Add podcast"
 e2e_wait_text "Paste an RSS feed URL" 15
-adb_e shell "input text 'http://127.0.0.1:$PORT/feed.xml'"
-e2e_tap_text "Subscribe"
+# Typed through the verifying helper: under concurrent e2e load the IME
+# drops characters (2026-12-02: field read ".../feed" without ".xml",
+# subscribe never completed) and the bare input text below timed out.
+e2e_subscribe_feed_url "http://127.0.0.1:$PORT/feed.xml"
 e2e_wait_text "Toolbar Show" 30
 e2e_tap_text "Toolbar Show"
 e2e_wait_text "Toolbar Episode One" 30
