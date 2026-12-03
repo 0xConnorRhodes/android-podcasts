@@ -1,4 +1,4 @@
-* Player speed and preamp panels open and close as one motion
+* Player speed and preamp panels open and close as one motion (v316)
 <2026-12-02 Wed>
 
 Connor's recording (2026-12-02, Podcasts next to the Audiobook player): tapping the speed pill to show or hide the variable-speed slider ran as several things in sequence. The Shownotes and dB pills folded away on their own timing, the chevron steppers appeared separately, the slider opened in its slot as its own event, and on hide the pills popped back in stages, one frame showing the dB pill as an empty outline. In Audiobooks the same action is one motion. Both toolbar panels now change as one, on one clock.
