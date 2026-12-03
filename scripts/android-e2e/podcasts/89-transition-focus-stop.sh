@@ -1,0 +1,432 @@
+#!/usr/bin/env bash
+# podcasts: playback across an episode transition with the screen off, a
+# transient audio-focus loss right after it, and slow/failing sync pushes —
+# the conditions of the 2026-12-03 background stop (the foldable,
+# telemetry session bae1375f: episode 2 of The Weekly Loop loaded,
+# played, then stopped at position 16287 and never resumed).
+#
+# A REAL-DEVICE scenario on the e2etest build type (own applicationId, test
+# databases, test-only command receiver and focus probe; no emulator):
+#
+#   scripts/bin/android-e2e podcasts 89-transition-focus-stop \
+#       --serial <adb serial> --build-type e2etest
+#
+# Everything the app can reach is loopback through `adb reverse`: the
+# fixture proxy (transition-fixture.py, started here) serves the synthesized
+# test library (N tone episodes of a known duration — a transition happens
+# on demand, nothing real is ever played) and forwards to the real CouchDB's
+# TEST databases with latency/failures injected on cue. Telemetry is read
+# back from what the proxy forwarded. The device's stay-awake setting and
+# media volume are saved, set for the run and restored in the exit trap;
+# the screen is off from leg 1 on and `dumpsys media_session` (which works
+# with the screen off) is the state source, sampled into monitor.log.
+#
+# Legs:
+#   1  seed the test library + queue, start playback, screen off
+#   2  first transition: END_OF_MEDIA_ITEM, the next episode auto-advances
+#      and plays; no playWhenReady=false of any kind besides the item end
+#   3  5 s after the transition: sync pushes slowed to 20 s and half failed,
+#      a transient audio-focus claim (the app's own probe, like a second
+#      media app) held 15 s — suppression, then the gain auto-resumes the
+#      SAME episode with playWhenReady true throughout
+#   4  during a 40 s transient loss another device's player:state (a
+#      different current episode) is pulled in — the loaded episode must
+#      NOT be replaced. This is the leg that failed before the
+#      remoteAdoptDecision fix (the guard tested isPlaying, which a
+#      transient loss and a buffering stall clear while playWhenReady stays
+#      set). See $home_repo/apps/android/learnings/
+#      transition-stop-pause-origin-and-remote-adopt.md.
+#   5  a second transition still auto-advances under the slow-sync regime
+#   6  attribution calibration — the evidence the incident analysis rests
+#      on: a pause from an EXTERNAL controller (cmd media_session) and one
+#      from the app's own controller (the e2e command) each produce a
+#      play_when_ready event whose origin says which, and the final
+#      sync_push_rollup lands AFTER the first and BEFORE the second (the
+#      media3 controller-masking signature that identified the 17:20:24
+#      pause as app-issued).
+#
+# Evidence lands in $E2E_OUT: telemetry-excerpt.txt (every event of the
+# run, compact), pause-signatures.txt (leg 6), sync-injections.txt (what
+# the proxy did to sync writes), requests.jsonl, monitor.log, legs.txt. A
+# leg failure is recorded in legs.txt and the scenario goes on (one run =
+# complete before/after evidence); the exit status is non-zero if any leg
+# failed.
+. "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+
+note() { echo "scenario: $*" >&2; }
+PKG="${E2E_PKG:?}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FIXTURE="$HERE/transition-fixture.py"
+PORT=5999
+EPISODES="${E2E_EPISODES:-5}"
+EP_SEC="${E2E_EPISODE_SEC:-50}"
+FX="$E2E_OUT/fixture"
+ACTION="com.connor.podcasts.e2e.COMMAND"
+mkdir -p "$FX"
+
+case "$PKG" in
+    *.e2etest) ;;
+    *) echo "e2e: FAIL - $PKG is not the e2etest build type (run with --build-type e2etest)" >&2; exit 1 ;;
+esac
+adb_e shell dumpsys package "$PKG" | grep -q "com.connor.podcasts.e2e.E2eReceiver" || {
+    echo "e2e: FAIL - E2eReceiver not installed in $PKG (src/e2etest is only in the e2etest build type)" >&2
+    exit 1
+}
+
+# ---- saved device state, restored on every exit path -----------------------
+STAY_ON_WAS="$(adb_e shell settings get global stay_on_while_plugged_in | tr -d '\r')"
+VOL_WAS="$(adb_e shell cmd media_session volume --stream 3 --get 2>/dev/null | tr -d '\r' | grep -oE 'volume is [0-9]+' | grep -oE '[0-9]+' | head -1)"
+FX_PID=""
+MONITOR_PID=""
+cleanup() {
+    [ -n "$MONITOR_PID" ] && kill "$MONITOR_PID" 2>/dev/null
+    [ -n "$FX_PID" ] && kill "$FX_PID" 2>/dev/null
+    adb_e reverse --remove "tcp:$PORT" >/dev/null 2>&1 || true
+    adb_e shell settings put global stay_on_while_plugged_in "${STAY_ON_WAS:-0}" >/dev/null 2>&1 || true
+    [ -n "$VOL_WAS" ] && adb_e shell cmd media_session volume --stream 3 --set "$VOL_WAS" >/dev/null 2>&1 || true
+    adb_e shell input keyevent 224 >/dev/null 2>&1 || true   # WAKEUP: leave the device usable
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# ---- helpers ---------------------------------------------------------------
+fx() { python3 "$FIXTURE" "$@"; }
+# Every command rewrites files/e2e/state.json (read back with run-as: the
+# build is debuggable). `am broadcast -W` returns when the receiver is done
+# or when the system's broadcast budget runs out; the scenario always polls
+# state.json for the effect instead of trusting -W. String extras with
+# spaces go pre-quoted for the device shell ("'two words'").
+cmd() { adb_e shell am broadcast -W -n "$PKG/com.connor.podcasts.e2e.E2eReceiver" -a "$ACTION" "$@" >/dev/null 2>&1 || true; }
+state() { adb_e shell run-as "$PKG" cat files/e2e/state.json 2>/dev/null | tr -d '\r'; }
+jget() { # JSON KEY [SUBKEY...] — the value as JSON (true / 3 / "x"), "" when absent
+    python3 - "${@:2}" <<'PY'
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print(""); sys.exit(0)
+for k in sys.argv[2:]:
+    d = d.get(k) if isinstance(d, dict) else None
+    if d is None: break
+print("" if d is None else json.dumps(d))
+PY
+}
+sess_state() {
+    adb_e shell dumpsys media_session | grep -m1 "state=PlaybackState" |
+        sed -E 's/.*state=([A-Z_]+\([0-9]\)).*/\1/' | tr -d '\r'
+}
+wait_state_json() { # PYTHON_EXPR(on the state dict) TIMEOUT_S LABEL
+    local expr="$1" timeout="$2" label="$3" t=0 s
+    while [ "$t" -lt "$timeout" ]; do
+        s="$(state)"
+        if printf '%s' "$s" | python3 -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if ($expr) else 1)" 2>/dev/null; then
+            note "$label after ${t}s"
+            return 0
+        fi
+        sleep 2; t=$((t + 2))
+    done
+    echo "e2e: FAIL - $label: not reached within ${timeout}s (last: $(printf '%s' "$s" | head -c 300))" >&2
+    return 1
+}
+wait_tel() { # TYPE COUNT TIMEOUT_S [FIELD k=v ...] — since the run began
+    local type="$1" count="$2" timeout="$3"; shift 3
+    local args=() kv
+    for kv in "$@"; do args+=(--field "$kv"); done
+    fx wait-telemetry "$FX" --type "$type" --count "$count" --timeout "$timeout" --since "$SINCE" "${args[@]}" > /dev/null
+}
+wait_tel_since() { # SINCE TYPE TIMEOUT_S [FIELD k=v ...] — one event after SINCE
+    local since="$1" type="$2" timeout="$3"; shift 3
+    local args=() kv
+    for kv in "$@"; do args+=(--field "$kv"); done
+    fx wait-telemetry "$FX" --type "$type" --count 1 --timeout "$timeout" --since "$since" "${args[@]}" > /dev/null
+}
+# play_when_ready events since SINCE that CHANGED playWhenReady to false.
+false_pauses_since() { # SINCE — a JSON list of "time reason=... origin=..."
+    python3 - "$FIXTURE" "$FX" "$1" <<'PY'
+import json, subprocess, sys
+fx, out, since = sys.argv[1:4]
+rows = [json.loads(l) for l in subprocess.run(
+    [sys.executable, fx, "telemetry", out, "--since", since, "--json", "--types", "play_when_ready"],
+    capture_output=True, text=True).stdout.splitlines() if l.strip()]
+print(json.dumps([f"{r['ts'][11:23]} reason={r['payload'].get('reason')} origin={r['payload'].get('origin')}"
+                  for r in rows if r["payload"].get("valueChanged") and r["payload"].get("playWhenReady") is False]))
+PY
+}
+utc_now() { date -u +%FT%T; }
+
+LEGS="$E2E_OUT/legs.txt"; : > "$LEGS"
+leg_ok() { echo "PASS $1 — $2" | tee -a "$LEGS" >&2; }
+leg_fail() { echo "FAIL $1 — $2" | tee -a "$LEGS" >&2; }
+
+# ---- 0: device + fixture ----------------------------------------------------
+note "device: $(adb_e shell getprop ro.product.model | tr -d '\r'), Android $(adb_e shell getprop ro.build.version.release | tr -d '\r')"
+adb_e shell settings put global stay_on_while_plugged_in 0
+adb_e shell cmd media_session volume --stream 3 --set 0 >/dev/null   # the test tones are loud; playback does not need to be
+fx write-control "$FX" delay_ms=0 fail_ratio=0.0 down=0 >/dev/null
+python3 "$FIXTURE" serve "$FX" --port "$PORT" --episodes "$EPISODES" --episode-sec "$EP_SEC" > "$E2E_OUT/fixture.log" 2>&1 &
+FX_PID=$!
+for _ in $(seq 1 60); do
+    curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break
+    sleep 1
+done
+curl -sf "http://127.0.0.1:$PORT/health" >/dev/null || { echo "e2e: FAIL - fixture proxy did not come up (fixture.log)" >&2; exit 1; }
+adb_e reverse "tcp:$PORT" "tcp:$PORT"
+
+# ---- 1: seed, play, screen off --------------------------------------------
+adb_e shell pm clear "$PKG" >/dev/null
+e2e_launch "$PKG/.MainActivity"
+sleep 2
+adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+sleep 3
+cmd --es cmd seed --es feedUrl "http://127.0.0.1:$PORT/fixture/feed.xml" --es title "'E2E Transition Fixture'" --ei count "$EPISODES"
+wait_state_json "d.get('subs') == 1 and len(d.get('queue') or []) == $EPISODES" 60 "seeded library + queue" || {
+    leg_fail 1 "seed: $(state | head -c 300)"; exit 1; }
+
+SINCE="$(utc_now)"
+cmd --es cmd play --ei index 0
+wait_state_json "d.get('isPlaying') == True and d.get('nowPlaying', {}).get('guid') == 'e2e-trans-1'" 30 "episode 1 playing" || {
+    leg_fail 1 "play did not start: $(state | head -c 300)"; exit 1; }
+cmd --es cmd mark --es msg "'L1 playing, screen going off'"
+adb_e shell input keyevent 223       # SLEEP
+sleep 4
+WAKE="$(adb_e shell dumpsys power | grep -m1 "mWakefulness=" | tr -d '\r')"
+case "$WAKE" in *Asleep*) ;; *) note "warning: screen state is '$WAKE' (expected Asleep)" ;; esac
+if [ "$(sess_state)" != "PLAYING(3)" ]; then
+    leg_fail 1 "playback not playing with the screen off (state=$(sess_state))"; exit 1
+fi
+leg_ok 1 "seeded $EPISODES episodes, playing e2e-trans-1, screen off ($WAKE)"
+
+# monitor: session state/position + the audio focus stack every 2 s (works
+# with the screen off)
+(
+    while true; do
+        echo "$(date -u +%T) $(adb_e shell dumpsys media_session 2>/dev/null | grep -m1 'state=PlaybackState' | sed -E 's/^ *//' | tr -d '\r') | focus stack: $(adb_e shell dumpsys audio 2>/dev/null | sed -n '/Audio Focus stack entries/,/^$/p' | tail -n +2 | sed -E 's/^ *//' | cut -c1-110 | tr '\n' ';' | tr -d '\r')"
+        sleep 2
+    done
+) > "$E2E_OUT/monitor.log" 2>&1 &
+MONITOR_PID=$!
+
+# ---- 2: first transition auto-advances -----------------------------------
+T0="$(date +%s)"
+if wait_tel play_when_ready 1 $((EP_SEC + 45)) reason=END_OF_MEDIA_ITEM; then
+    note "transition 1 at +$(( $(date +%s) - T0 ))s"
+else
+    leg_fail 2 "no END_OF_MEDIA_ITEM within $((EP_SEC + 45))s"
+fi
+wait_state_json "d.get('isPlaying') == True and d.get('nowPlaying', {}).get('guid') == 'e2e-trans-2'" 25 "episode 2 playing after the transition" \
+    && leg_ok 2 "auto-advance: e2e-trans-2 playing, screen off" \
+    || leg_fail 2 "auto-advance: $(state | head -c 300)"
+BAD="$(false_pauses_since "$SINCE" | python3 -c '
+import json, sys
+print(json.dumps([r for r in json.load(sys.stdin) if "reason=END_OF_MEDIA_ITEM" not in r]))')"
+if [ "$BAD" = "[]" ]; then
+    leg_ok 2b "no playWhenReady=false besides the item end ($(false_pauses_since "$SINCE"))"
+else
+    leg_fail 2b "playWhenReady went false: $BAD"
+fi
+cmd --es cmd mark --es msg "'L2 transition 1 seen'"
+
+# ---- 3: transient focus loss 5 s after the transition, slow/failing sync --
+fx write-control "$FX" delay_ms=20000 fail_ratio=0.5 >/dev/null
+note "sync writes now delayed 20 s, half answered 503"
+sleep 5
+T3="$(utc_now)"
+cmd --es cmd focus --el holdMs 15000
+FOCUS_AT="$(date +%s)"
+wait_tel playback_suppression 1 20 suppression=TRANSIENT_AUDIO_FOCUS_LOSS \
+    && note "transient focus loss after $(( $(date +%s) - FOCUS_AT ))s" \
+    || leg_fail 3 "no TRANSIENT_AUDIO_FOCUS_LOSS within 20 s of the probe"
+SUP_PWR="$(false_pauses_since "$T3")"
+if [ "$SUP_PWR" = "[]" ]; then
+    note "playWhenReady never went false during the suppression"
+else
+    leg_fail 3 "playWhenReady went false during the transient loss: $SUP_PWR"
+fi
+wait_tel playback_suppression 2 40 suppression=NONE || leg_fail 3 "suppression never cleared (probe release)"
+sleep 3
+if [ "$(sess_state)" = "PLAYING(3)" ] && [ "$(state | jget - nowPlaying guid)" = '"e2e-trans-2"' ]; then
+    leg_ok 3 "auto-resumed e2e-trans-2 after the transient loss (playWhenReady true throughout)"
+else
+    leg_fail 3 "did not auto-resume the same episode: state=$(sess_state) now=$(state | jget - nowPlaying guid)"
+fi
+cmd --es cmd mark --es msg "'L3 transient loss + slow sync done'"
+
+# ---- 4: a pulled player:state during a transient loss must not replace the episode
+LEG4_BEFORE="$(state | jget - nowPlaying guid)"
+cmd --es cmd focus --el holdMs 40000
+wait_tel playback_suppression 3 20 suppression=TRANSIENT_AUDIO_FOCUS_LOSS || leg_fail 4 "probe: no transient loss"
+if fx last-player-doc "$FX" > "$E2E_OUT/player-state-device.json"; then
+    python3 - "$E2E_OUT/player-state-device.json" "$EPISODES" <<'PY' > "$E2E_OUT/player-state-remote.json"
+import json, sys
+from datetime import datetime, timedelta, timezone
+doc = json.load(open(sys.argv[1]))
+n = int(sys.argv[2])
+slug = (doc.get("queue") or [doc["current"]])[0]["slug"]
+doc["current"] = {"slug": slug, "guid": f"e2e-trans-{n}"}
+doc["updatedAt"] = (datetime.now(timezone.utc) + timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+doc["device"] = "e2e-other-device"
+print(json.dumps(doc))
+PY
+    # Written straight to the test database (the device's next pull reads it
+    # through the proxy): what Emacs / the web player / another phone does.
+    python3 - "$E2E_OUT/player-state-remote.json" <<'PY'
+import base64, json, sys, urllib.error, urllib.request
+body = json.load(open(sys.argv[1]))
+url = "http://127.0.0.1:5984/podcasts-sync-test/player%3Astate"
+auth = "Basic " + base64.b64encode(
+    f"connor:{open('/run/secrets/couchdb/adminPassword').read().strip()}".encode()).decode()
+req = urllib.request.Request(url, headers={"Authorization": auth})
+try:
+    with urllib.request.urlopen(req) as r:
+        body["_rev"] = json.load(r)["_rev"]
+except urllib.error.HTTPError:
+    pass
+req = urllib.request.Request(url, data=json.dumps(body).encode(), method="PUT",
+                             headers={"Authorization": auth, "Content-Type": "application/json"})
+with urllib.request.urlopen(req) as r:
+    print("remote player:state written:", r.status, "current ->", body["current"]["guid"], file=sys.stderr)
+PY
+    T4="$(utc_now)"
+    cmd --es cmd pull
+    wait_tel player_state_adopt 1 20 || note "no player_state_adopt event within 20 s (the fix: nothing was adopted)"
+    sleep 6
+    GUID_DURING="$(state | jget - nowPlaying guid)"
+    ADOPTED="$(fx telemetry "$FX" --since "$T4" --types player_state_adopt | wc -l)"
+    note "during suppression: loaded=$GUID_DURING, player_state_adopt events=$ADOPTED, state=$(state | jget - playbackState) pwr=$(state | jget - playWhenReady)"
+    if [ "$GUID_DURING" = "$LEG4_BEFORE" ]; then
+        leg_ok 4 "loaded episode unchanged by the pulled player:state during a transient loss ($GUID_DURING, adopt events=$ADOPTED)"
+    else
+        leg_fail 4 "pulled player:state REPLACED the loaded episode during a transient loss: $LEG4_BEFORE -> $GUID_DURING (adopt events=$ADOPTED)"
+    fi
+else
+    leg_fail 4 "the device never pushed a player:state to answer"
+fi
+cmd --es cmd focus_release
+wait_tel playback_suppression 4 40 suppression=NONE || leg_fail 4 "release: suppression never cleared"
+sleep 3
+GUID_AFTER="$(state | jget - nowPlaying guid)"
+if [ "$GUID_AFTER" = "$LEG4_BEFORE" ] && [ "$(sess_state)" = "PLAYING(3)" ]; then
+    leg_ok 4b "resumed $GUID_AFTER after the loss"
+else
+    leg_fail 4b "after the loss: playing=$(sess_state) loaded=$GUID_AFTER (was $LEG4_BEFORE)"
+fi
+cmd --es cmd mark --es msg "'L4 remote adopt during suppression done'"
+
+# ---- 5: a second transition under the slow-sync regime --------------------
+N_END="$(fx telemetry "$FX" --since "$SINCE" --types play_when_ready | grep -c "reason=END_OF_MEDIA_ITEM" || true)"
+T5="$(date +%s)"
+if wait_tel play_when_ready $((N_END + 1)) $((EP_SEC + 75)) reason=END_OF_MEDIA_ITEM; then
+    sleep 6
+    G5="$(state | jget - nowPlaying guid)"
+    if [ "$G5" != "$GUID_AFTER" ] && [ "$(state | jget - isPlaying)" = "true" ]; then
+        leg_ok 5 "second transition at +$(( $(date +%s) - T5 ))s auto-advanced to $G5 while sync writes were slow/failing"
+    else
+        leg_fail 5 "second transition: loaded=$G5 playing=$(state | jget - isPlaying)"
+    fi
+else
+    leg_fail 5 "no second END_OF_MEDIA_ITEM within $((EP_SEC + 75))s"
+fi
+cmd --es cmd mark --es msg "'L5 transition 2 seen'"
+fx write-control "$FX" delay_ms=0 fail_ratio=0.0 >/dev/null
+
+# ---- 6: attribution calibration -------------------------------------------
+# (a) EXTERNAL controller: the system's media session dispatch, i.e. what a
+#     notification / headset / watch press is. (b) the app's OWN controller,
+#     what a UI play/pause tap is (the e2e command calls the same
+#     PlayerConnection.togglePlayPause). Each must be named by the origin
+#     field of its play_when_ready event, and the final sync_push_rollup of
+#     (a) lands after its event while (b)'s lands before — the media3
+#     controller-masking signature of the incident analysis.
+T6="$(utc_now)"
+adb_e shell cmd media_session dispatch pause >/dev/null
+wait_tel_since "$T6" play_when_ready 15 playWhenReady=false origin=external_controller \
+    && leg_ok 6a "external pause reported origin=external_controller" \
+    || leg_fail 6a "external pause: no play_when_ready false origin=external_controller ($(false_pauses_since "$T6"))"
+sleep 3
+T6="$(utc_now)"
+adb_e shell cmd media_session dispatch play >/dev/null
+wait_tel_since "$T6" play_when_ready 15 playWhenReady=true >/dev/null || leg_fail 6b "external play: no event"
+sleep 3
+T6="$(utc_now)"
+cmd --es cmd pause_app
+wait_tel_since "$T6" play_when_ready 15 playWhenReady=false origin=app:e2e_command \
+    && leg_ok 6b "app-issued pause reported origin=app:e2e_command" \
+    || leg_fail 6b "app pause: no play_when_ready false origin=app:e2e_command ($(false_pauses_since "$T6"))"
+sleep 3
+adb_e shell cmd media_session dispatch play >/dev/null
+sleep 2
+python3 - "$FIXTURE" "$FX" "$SINCE" "$E2E_OUT/pause-signatures.txt" <<'PY'
+import json, subprocess, sys
+from datetime import datetime
+fx, out, since, dest = sys.argv[1:5]
+def ts(d): return datetime.fromisoformat(d["ts"].replace("Z", "+00:00"))
+ev = [json.loads(l) for l in subprocess.run(
+    [sys.executable, fx, "telemetry", out, "--since", since, "--json"],
+    capture_output=True, text=True).stdout.splitlines() if l.strip()]
+pwr = [d for d in ev if d["type"] == "play_when_ready" and d["payload"].get("valueChanged")]
+roll = [d for d in ev if d["type"] == "sync_push_rollup"]
+cmds = [d for d in ev if d["type"] == "player_command"]
+lines = [
+    "Every playWhenReady VALUE change of the run, with the final sync_push_rollup relative to it.",
+    "A pause issued by the app's own MediaController fires PlayerConnection's isPlaying listener first",
+    "(media3 masks the command locally), so its final rollup lands BEFORE the play_when_ready event;",
+    "a pause from any other controller reaches the ExoPlayer first and the app's listener a binder hop later.",
+]
+for d in pwr:
+    p = d["payload"]
+    if p["playWhenReady"]:
+        sig = "(play: no final rollup by definition)"
+    else:
+        before = [r for r in roll if 0 <= (ts(d) - ts(r)).total_seconds() <= 3]
+        after = [r for r in roll if 0 <= (ts(r) - ts(d)).total_seconds() <= 3]
+        sig = (f"final rollup {(ts(d) - ts(before[-1])).total_seconds() * 1000:.0f} ms BEFORE the event" if before
+               else f"final rollup {(ts(after[0]) - ts(d)).total_seconds() * 1000:.0f} ms AFTER the event" if after
+               else "no rollup within 3 s")
+    lines.append(f"{d['ts'][11:23]} playWhenReady={p['playWhenReady']} reason={p['reason']} origin={p['origin']} "
+                 f"foreground={p.get('foreground')} screenInteractive={p.get('screenInteractive')} | {sig}")
+lines.append("")
+lines.append("player_command events (via=app: recorded by the app before dispatch; via=session: what reached the session player):")
+for d in cmds:
+    p = d["payload"]
+    lines.append(f"{d['ts'][11:23]} {p.get('cmd')} via={p.get('via')} origin={p.get('origin')} "
+                 f"foreground={p.get('foreground')} screenInteractive={p.get('screenInteractive')}")
+text = "\n".join(lines)
+print(text)
+open(dest, "w").write(text + "\n")
+PY
+
+# ---- evidence + restore ----------------------------------------------------
+fx telemetry "$FX" --since "$SINCE" > "$E2E_OUT/telemetry-excerpt.txt"
+python3 - "$FX" > "$E2E_OUT/sync-injections.txt" <<'PY'
+import json, sys
+from collections import Counter
+fx = sys.argv[1]
+rows = [json.loads(l) for l in open(f"{fx}/requests.jsonl") if l.strip()]
+inj = Counter((r["method"], r["injected"], r["status"]) for r in rows if r["path"].startswith("/podcasts-sync-test"))
+print("sync requests through the proxy (method, injected, status) -> count")
+for k, v in sorted(inj.items(), key=lambda kv: -kv[1]):
+    print(f"  {k}: {v}")
+print("\nsync_push_rollup events (count ok fail avgMs maxMs):")
+for l in open(f"{fx}/telemetry.jsonl"):
+    if not l.strip():
+        continue
+    d = json.loads(l)
+    if d["type"] == "sync_push_rollup":
+        p = d["payload"]
+        print(f"  {d['ts'][11:23]} count={p['count']} ok={p['ok']} fail={p['fail']} avgMs={p['avgMs']} maxMs={p['maxMs']}")
+PY
+cp -f "$FX/requests.jsonl" "$E2E_OUT/requests.jsonl" 2>/dev/null || true
+kill "$MONITOR_PID" 2>/dev/null; MONITOR_PID=""
+cmd --es cmd mark --es msg "'L6 done'"
+adb_e shell input keyevent 224 >/dev/null 2>&1   # WAKEUP
+sleep 2
+adb_e shell wm dismiss-keyguard >/dev/null 2>&1 || true
+sleep 2
+e2e_screenshot 99-end || true
+
+if grep -q '^FAIL' "$LEGS"; then
+    echo "e2e: FAIL - $(grep -c '^FAIL' "$LEGS") leg(s) failed:" >&2
+    grep '^FAIL' "$LEGS" >&2
+    exit 1
+fi
+note "passed (evidence: $E2E_OUT/telemetry-excerpt.txt, pause-signatures.txt)"

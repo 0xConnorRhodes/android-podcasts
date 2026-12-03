@@ -342,8 +342,10 @@ class SyncApi(
 
     companion object {
         // Renamed from podcasts-sync_v2 (2026-11) when the v1 podcast_player
-        // history was merged in and the v1 database retired.
-        const val DB_NAME = "podcasts-sync"
+        // history was merged in and the v1 database retired. Build-variant
+        // dependent since the e2etest build type (device e2e runs against
+        // test-named databases; app/build.gradle.kts).
+        val DB_NAME: String = BuildConfig.SYNC_DB_NAME
         private const val BULK_CHUNK = 1000
     }
 }

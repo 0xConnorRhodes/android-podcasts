@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- e2etest build type ONLY (app/build.gradle.kts): the host-driven command
+     receiver for device e2e runs (scripts/android-e2e/podcasts/
+     89-transition-focus-stop.sh). exported so `adb shell am broadcast`
+     (uid shell) can reach it; this manifest is merged into no other
+     variant. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name=".e2e.E2eReceiver"
+            android:exported="true" />
+    </application>
+</manifest>

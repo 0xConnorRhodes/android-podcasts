@@ -56,15 +56,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        App.get().onActivityResumed()
         // Foreground pull: whatever the web player (or another device)
         // changed lands here, not only on the next cold open.
         App.get().onForeground()
     }
 
     override fun onPause() {
+        App.get().onActivityPaused()
         super.onPause()
         // Queue-only on the caller; the telemetry thread handles the rest.
-        com.connor.podcasts.telemetry.Telemetry.event("app_background")
+        com.connor.podcasts.telemetry.Telemetry.event(
+            "app_background", mapOf("screenInteractive" to App.get().screenInteractive())
+        )
     }
 
     private fun requestNotificationPermissionIfNeeded() {

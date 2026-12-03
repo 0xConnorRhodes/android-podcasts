@@ -52,7 +52,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object Telemetry {
     private const val TAG = "Telemetry"
-    private const val DB_NAME = "podcasts-telemetry"
+    // Build-variant dependent: the e2etest build type writes the test-named
+    // database (app/build.gradle.kts), never this one.
+    private val DB_NAME: String = BuildConfig.TELEMETRY_DB_NAME
     private const val CRASH_FILE = "last_crash.json"
     private const val ANR_FILE = "last_anr.json"
     private const val COALESCE_MS = 75L
@@ -112,6 +114,10 @@ object Telemetry {
         device = "${Build.MANUFACTURER}-${Build.MODEL}"
         startWorker()
     }
+
+    /** This process's telemetry session id (every doc's `session` field).
+     *  For tests and e2e scenarios that need to pull their own events. */
+    fun sessionId(): String = session
 
     fun ensureDb() {
         scope.launch { ensureDbBlocking() }

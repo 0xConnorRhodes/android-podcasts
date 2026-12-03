@@ -43,6 +43,28 @@ class WearSkipPlayer(
     private val skipSec: (Int) -> Unit
 ) : ForwardingPlayer(player) {
 
+    // Attribution hook (PlaybackCommands): the MediaSession drives THIS
+    // player for every controller command — the app's own MediaController
+    // (PlayerConnection, one binder hop after it recorded the command),
+    // the media notification, headset/AVRCP, watch, assistant. Recording
+    // here attributes each one; ExoPlayer's internal playWhenReady changes
+    // (audio focus, becoming noisy, end of item) never pass through a
+    // ForwardingPlayer and are labelled by their reason instead.
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        PlaybackCommands.onSessionPlayerCommand(if (playWhenReady) PlaybackCommands.Cmd.PLAY else PlaybackCommands.Cmd.PAUSE)
+        super.setPlayWhenReady(playWhenReady)
+    }
+
+    override fun play() {
+        PlaybackCommands.onSessionPlayerCommand(PlaybackCommands.Cmd.PLAY)
+        super.play()
+    }
+
+    override fun pause() {
+        PlaybackCommands.onSessionPlayerCommand(PlaybackCommands.Cmd.PAUSE)
+        super.pause()
+    }
+
     override fun seekToNext() = skipSec(30)
 
     override fun seekToNextMediaItem() = skipSec(30)
