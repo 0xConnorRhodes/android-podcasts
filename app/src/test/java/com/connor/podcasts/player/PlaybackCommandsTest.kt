@@ -33,7 +33,7 @@ class PlaybackCommandsTest {
         assertEquals(1, events.size)
         assertEquals("player_command", events[0].first)
         assertEquals("pause", events[0].second["cmd"])
-        assertEquals("via" to "session", events[0].second["via"])
+        assertEquals("session", events[0].second["via"])
     }
 
     @Test
