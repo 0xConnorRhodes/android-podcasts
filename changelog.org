@@ -1,3 +1,12 @@
+* Bigger 30-second skip buttons in the transport row
+<2026-12-02 Wed>
+
+The two 30-second skip buttons flanking play/pause doubled: buttons 52.dp -> 104.dp, icons 32.dp -> 64.dp. The gaps beside play/pause stay 16.dp: the size change ships without the spacing change. Play/pause (76.dp), the chapter buttons, and the skip-to-next button pinned at the right edge keep their sizes.
+
+Without chapters the row is 332.dp and play sits exactly mid-screen in both postures. With chapters the full-size row is 444.dp. In the stacked layout that still fits: everything stays full size and play stays exactly centered. In the narrow side-by-side column (unfolded two-pane) the full row does not fit, so there the chapter buttons shrink to 40.dp (24.dp icons, 6.dp gaps) and the skip buttons take the remaining width (78.dp in the scenario's column): every control stays fully visible and play stays centered in the row.
+
+Scenario 87-transport-gap updated to the new geometry and passing folded and unfolded, on an episode without chapters and an episode with chapters, with status-bar legibility on all four screenshots. Center distances asserted from uiautomator dump centers: full size 106.dp pause-adjacent and 90.dp chapter; tight column 93.dp pause-adjacent and 65.dp chapter.
+
 * v312 — Wider gaps around play/pause in the transport row
 <2026-12-02 Wed>
 
