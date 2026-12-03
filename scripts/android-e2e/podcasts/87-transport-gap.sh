@@ -100,10 +100,14 @@ check_chapters() { # LABEL [screen] [PREV_WANT] [SKIP_WANT]
     # Back -> play center distances. When the row fits at full size
     # they are 90 / 106 (52 dp chapter button, 12 dp gap, 104 dp
     # skip button, 16 dp gap). In the tight case (content width
-    # under 444 dp: folded, and the unfolded controls column) the
-    # chapter buttons shrink to 40 dp with 6 dp gaps and the skip
-    # buttons take the width that remains, so both distances shrink;
-    # the call sites pass the tight wants for their posture.
+    # under 444 dp) the chapter buttons shrink to 40 dp with 6 dp
+    # gaps and the skip buttons take the width that remains, so both
+    # distances shrink; the call sites pass the tight wants for
+    # their posture. On this AVD the folded leg is the wide stacked
+    # layout (full size); the tight case shows in the unfolded
+    # side-by-side controls column (~355 dp). A real folded phone
+    # (411 dp wide, 363 dp of content) is tight too, with the same
+    # geometry as the unfolded leg within a couple of dp.
     local label="$1" p; p=$(play_desc)
     check_gap "Previous chapter" "Back 30s" "${3:-90}" "$label" || return 1
     check_gap "Back 30s" "$p" "${4:-106}" "$label" || return 1
@@ -231,7 +235,7 @@ open_episode "Chapter Show" "E2E Chapter Episode"
 e2e_wait_text "Previous chapter" 20
 e2e_screenshot 03-player-chapters-folded
 e2e_assert_status_bar_legible "$E2E_OUT/03-player-chapters-folded.png"
-check_chapters "chapters-folded" screen 67 95
+check_chapters "chapters-folded" screen 90 106
 adb_e shell wm size 2076x2152; adb_e shell wm density 480; sleep 3
 DENSITY=480
 e2e_wait_text "Previous chapter" 20
@@ -241,4 +245,4 @@ check_chapters "chapters-unfolded" "" 65 93
 adb_e shell wm size reset >/dev/null 2>&1 || true
 adb_e shell wm density reset >/dev/null 2>&1 || true
 
-echo "e2e: PASS - skip buttons doubled (104 dp, 64 dp icons) with the 16 dp play gaps kept: pause-adjacent center distance 106 dp and play centered without chapters; with chapters, tight-case distances (67/95 folded, 65/93 unfolded) and play centered; both postures" >&2
+echo "e2e: PASS - skip buttons doubled (104 dp, 64 dp icons) with the 16 dp play gaps kept: pause-adjacent center distance 106 dp and play centered without chapters; with chapters, 90/106 dp at full size (folded) and tight-case 65/93 dp in the unfolded column, play centered; both postures" >&2
