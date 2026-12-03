@@ -191,7 +191,12 @@ def reset_databases(args, auth):
 # ----------------------------------------------------------------- server
 
 class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
+    # HTTP/1.0 semantics: one request per connection, Content-Length on
+    # every response. Same as the `python -m http.server` the other
+    # scenarios stream through adb reverse; ExoPlayer's keep-alive reuse
+    # over the reverse tunnel stalled at ~100 KB buffered with a 1.1
+    # server (first device run, 2026-12-03).
+    protocol_version = "HTTP/1.0"
     out = None
     args = None
 

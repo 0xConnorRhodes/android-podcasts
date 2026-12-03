@@ -82,6 +82,7 @@ state | grep -q '"session"' || {
 
 # ---- saved device state, restored on every exit path -----------------------
 STAY_ON_WAS="$(adb_e shell settings get global stay_on_while_plugged_in | tr -d '\r')"
+TIMEOUT_WAS="$(adb_e shell settings get system screen_off_timeout | tr -d '\r')"
 VOL_WAS="$(adb_e shell cmd media_session volume --stream 3 --get 2>/dev/null | tr -d '\r' | grep -oE 'volume is [0-9]+' | grep -oE '[0-9]+' | head -1)"
 FX_PID=""
 MONITOR_PID=""
@@ -91,6 +92,7 @@ cleanup() {
     [ -n "$FX_PID" ] && kill "$FX_PID" 2>/dev/null
     adb_e reverse --remove "tcp:$PORT" >/dev/null 2>&1 || true
     adb_e shell settings put global stay_on_while_plugged_in "${STAY_ON_WAS:-0}" >/dev/null 2>&1 || true
+    adb_e shell settings put system screen_off_timeout "${TIMEOUT_WAS:-30000}" >/dev/null 2>&1 || true
     [ -n "$VOL_WAS" ] && adb_e shell cmd media_session volume --stream 3 --set "$VOL_WAS" >/dev/null 2>&1 || true
     adb_e shell input keyevent 224 >/dev/null 2>&1 || true   # WAKEUP: leave the device usable
 }
@@ -166,7 +168,13 @@ leg_fail() { echo "FAIL $1 — $2" | tee -a "$LEGS" >&2; }
 
 # ---- 0: device + fixture ----------------------------------------------------
 note "device: $(adb_e shell getprop ro.product.model | tr -d '\r'), Android $(adb_e shell getprop ro.build.version.release | tr -d '\r')"
+# Dropping stay-on turns the screen off at once when the last real user
+# activity is older than the timeout (a desk phone that stayed awake only
+# because it was plugged in): wake it and give the run a timeout of its own.
 adb_e shell settings put global stay_on_while_plugged_in 0
+adb_e shell settings put system screen_off_timeout 900000
+adb_e shell input keyevent 224 >/dev/null 2>&1
+adb_e shell wm dismiss-keyguard >/dev/null 2>&1 || true
 adb_e shell cmd media_session volume --stream 3 --set 0 >/dev/null   # the test tones are loud; playback does not need to be
 # An APK installed over adb and never tapped by a user sits in the app-idle
 # bucket: the network is firewalled off once it leaves the top (blocked=
