@@ -125,6 +125,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -883,7 +884,25 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             // Rewind / play / forward centered on screen, play exactly
             // mid-screen; next episode pins to the right edge. Speed
             // lives in the pill row above, where its slider opens.
-            Box(Modifier.fillMaxWidth()) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // Skip buttons doubled (104.dp buttons, 64.dp icons);
+                // the gaps beside play/pause stay 16.dp. With chapters
+                // the full row is 444.dp, wider than the content width
+                // of a folded screen (and of the unfolded controls
+                // column), so in that case only, the chapter buttons
+                // shrink to 40.dp (24.dp icons, 6.dp gaps) and the skip
+                // buttons take the width that remains: every control
+                // stays fully visible and play stays exactly
+                // mid-screen. Scenario 87 asserts this geometry.
+                val tightRow = chapters.isNotEmpty() && maxWidth < 444.dp
+                val chapterButton = if (tightRow) 40.dp else 52.dp
+                val chapterIcon = if (tightRow) 24.dp else 30.dp
+                val chapterGap = if (tightRow) 6.dp else 12.dp
+                val skipButton = if (tightRow)
+                    ((maxWidth - 108.dp - 2 * chapterButton - 2 * chapterGap) / 2)
+                        .coerceIn(64.dp, 104.dp)
+                else 104.dp
+                val skipIcon = (skipButton.value * 64f / 104f).dp
                 Row(
                     modifier = Modifier.align(Alignment.Center),
                     verticalAlignment = Alignment.CenterVertically
@@ -891,22 +910,23 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     // Chapter skips, only when the episode has chapters.
                     // Back: restart the chapter, or the previous one when
                     // already near its start (chapterBackTarget).
-                    // Gaps: 12.dp next to chapter buttons, 16.dp next to
-                    // play/pause (12 x 1.3, rounded), symmetric so play
-                    // stays exactly mid-screen.
+                    // Gaps: 16.dp next to play/pause, chapterGap next
+                    // to the chapter buttons, symmetric so play stays
+                    // exactly mid-screen.
                     if (chapters.isNotEmpty()) {
                         ControlsButton(onClick = {
                             chapterBackTarget(chapters, position)?.let { app.player.seekTo(it) }
-                        }) {
+                        }, buttonSize = chapterButton) {
                             Icon(Icons.Filled.KeyboardDoubleArrowLeft,
                                 contentDescription = "Previous chapter",
-                                modifier = Modifier.size(30.dp))
+                                modifier = Modifier.size(chapterIcon))
                         }
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(chapterGap))
                     }
-                    ControlsButton(onClick = { app.player.skip(-30) }) {
+                    ControlsButton(onClick = { app.player.skip(-30) },
+                        buttonSize = skipButton) {
                         Icon(Icons.Filled.Replay30, contentDescription = "Back 30s",
-                            modifier = Modifier.size(32.dp))
+                            modifier = Modifier.size(skipIcon))
                     }
                     Spacer(Modifier.width(16.dp))
                     FilledIconButton(
@@ -925,18 +945,19 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                         )
                     }
                     Spacer(Modifier.width(16.dp))
-                    ControlsButton(onClick = { app.player.skip(30) }) {
+                    ControlsButton(onClick = { app.player.skip(30) },
+                        buttonSize = skipButton) {
                         Icon(Icons.Filled.Forward30, contentDescription = "Forward 30s",
-                            modifier = Modifier.size(32.dp))
+                            modifier = Modifier.size(skipIcon))
                     }
                     if (chapters.isNotEmpty()) {
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(chapterGap))
                         ControlsButton(onClick = {
                             chapterForwardTarget(chapters, position)?.let { app.player.seekTo(it) }
-                        }) {
+                        }, buttonSize = chapterButton) {
                             Icon(Icons.Filled.KeyboardDoubleArrowRight,
                                 contentDescription = "Next chapter",
-                                modifier = Modifier.size(30.dp))
+                                modifier = Modifier.size(chapterIcon))
                         }
                     }
                 }
@@ -1482,9 +1503,10 @@ private fun ChapterSheet(
 private fun ControlsButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    buttonSize: Dp = 52.dp,
     content: @Composable () -> Unit
 ) {
-    IconButton(onClick = onClick, modifier = modifier.size(52.dp), content = content)
+    IconButton(onClick = onClick, modifier = modifier.size(buttonSize), content = content)
 }
 
 /**

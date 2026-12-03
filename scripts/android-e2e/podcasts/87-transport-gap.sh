@@ -56,7 +56,7 @@ play_desc() { if e2e_text_on_screen "Pause"; then echo "Pause"; else echo "Play"
 
 check_centered() { # LABEL [screen]
     # Symmetry: play center must equal the midpoint of the Back/Forward
-    # centers (equal gaps and equal 52.dp skip buttons). In the stacked
+    # centers (equal gaps and equal skip buttons). In the stacked
     # portrait layout it must also sit at the screen midpoint; unfolded
     # is side-by-side, so play centers in the controls column instead.
     local label="$1" mode="${2:-}" pc bc fc cx bx fx w
@@ -81,25 +81,33 @@ check_centered() { # LABEL [screen]
 
 check_no_chapters() { # LABEL [screen]
     local label="$1" p; p=$(play_desc)
-    check_gap "Back 30s" "$p" 80 "$label" || return 1
-    check_gap "$p" "Forward 30s" 80 "$label" || return 1
+    check_gap "Back 30s" "$p" 106 "$label" || return 1
+    check_gap "$p" "Forward 30s" 106 "$label" || return 1
     check_centered "$label" "${2:-}" || return 1
 }
 
-check_chapters() { # LABEL [screen]
+check_chapters() { # LABEL [screen] [PREV_WANT] [SKIP_WANT]
     # The Forward->Next chapter gap is not asserted: whenever chapters
-    # exist, the centered row's Next chapter button sits almost exactly
-    # under the Next episode button pinned to the right edge (centers
-    # 6 px apart folded, 22 px unfolded in the dump), so uiautomator
+    # exist, the centered row's Next chapter button sits under the
+    # Next episode button pinned to the right edge (centers ~18 dp
+    # apart folded with the doubled skip buttons), so uiautomator
     # drops the occluded node and the screenshot shows the two icons
-    # drawn on top of each other. That overlap predates this change
-    # (with 12.dp gaps the centers were ~18/34 px apart, buttons are
-    # 52.dp wide). The row's two chapter spacers are the same 12.dp in
-    # code, and the Previous chapter gap measured here proves it.
+    # drawn on top of each other. That overlap predates the skip
+    # doubling (the old 52 dp row had it too). The row's two chapter
+    # spacers are the same width in code, and the Previous chapter
+    # gap measured here proves it.
+    # PREV_WANT / SKIP_WANT are the Previous chapter -> Back and
+    # Back -> play center distances. When the row fits at full size
+    # they are 90 / 106 (52 dp chapter button, 12 dp gap, 104 dp
+    # skip button, 16 dp gap). In the tight case (content width
+    # under 444 dp: folded, and the unfolded controls column) the
+    # chapter buttons shrink to 40 dp with 6 dp gaps and the skip
+    # buttons take the width that remains, so both distances shrink;
+    # the call sites pass the tight wants for their posture.
     local label="$1" p; p=$(play_desc)
-    check_gap "Previous chapter" "Back 30s" 64 "$label" || return 1
-    check_gap "Back 30s" "$p" 80 "$label" || return 1
-    check_gap "$p" "Forward 30s" 80 "$label" || return 1
+    check_gap "Previous chapter" "Back 30s" "${3:-90}" "$label" || return 1
+    check_gap "Back 30s" "$p" "${4:-106}" "$label" || return 1
+    check_gap "$p" "Forward 30s" "${4:-106}" "$label" || return 1
     check_centered "$label" "${2:-}" || return 1
 }
 
@@ -223,14 +231,14 @@ open_episode "Chapter Show" "E2E Chapter Episode"
 e2e_wait_text "Previous chapter" 20
 e2e_screenshot 03-player-chapters-folded
 e2e_assert_status_bar_legible "$E2E_OUT/03-player-chapters-folded.png"
-check_chapters "chapters-folded" screen
+check_chapters "chapters-folded" screen 67 95
 adb_e shell wm size 2076x2152; adb_e shell wm density 480; sleep 3
 DENSITY=480
 e2e_wait_text "Previous chapter" 20
 e2e_screenshot 04-player-chapters-unfolded
 e2e_assert_status_bar_legible "$E2E_OUT/04-player-chapters-unfolded.png"
-check_chapters "chapters-unfolded"
+check_chapters "chapters-unfolded" "" 65 93
 adb_e shell wm size reset >/dev/null 2>&1 || true
 adb_e shell wm density reset >/dev/null 2>&1 || true
 
-echo "e2e: PASS - pause-adjacent center distance 80 dp (16 dp gap) and play centered without chapters; chapter center distance 64 dp (12 dp gap) with chapters; both postures" >&2
+echo "e2e: PASS - skip buttons doubled (104 dp, 64 dp icons) with the 16 dp play gaps kept: pause-adjacent center distance 106 dp and play centered without chapters; with chapters, tight-case distances (67/95 folded, 65/93 unfolded) and play centered; both postures" >&2
