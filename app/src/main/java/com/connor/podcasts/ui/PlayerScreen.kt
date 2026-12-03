@@ -899,7 +899,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 val chapterIcon = if (tightRow) 24.dp else 30.dp
                 val chapterGap = if (tightRow) 6.dp else 12.dp
                 val skipButton = if (tightRow)
-                    ((maxWidth - 108.dp - 2 * chapterButton - 2 * chapterGap) / 2)
+                    ((maxWidth - 108.dp - chapterButton * 2 - chapterGap * 2) / 2)
                         .coerceIn(64.dp, 104.dp)
                 else 104.dp
                 val skipIcon = (skipButton.value * 64f / 104f).dp
