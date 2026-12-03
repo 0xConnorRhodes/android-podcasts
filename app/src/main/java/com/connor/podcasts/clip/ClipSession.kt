@@ -144,7 +144,7 @@ class ClipSession(
     }
 
     fun close() {
-        stopPreview(restore = true)
+        stopPreview(restore = true, reason = "close")
         _clipState.value = null
     }
 
