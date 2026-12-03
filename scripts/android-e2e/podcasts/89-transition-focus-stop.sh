@@ -68,8 +68,15 @@ case "$PKG" in
     *.e2etest) ;;
     *) echo "e2e: FAIL - $PKG is not the e2etest build type (run with --build-type e2etest)" >&2; exit 1 ;;
 esac
-adb_e shell dumpsys package "$PKG" | grep -q "com.connor.podcasts.e2e.E2eReceiver" || {
-    echo "e2e: FAIL - E2eReceiver not installed in $PKG (src/e2etest is only in the e2etest build type)" >&2
+# The receiver has no intent filter (explicit components only), so it is
+# not in dumpsys' resolver tables; a `state` command must answer instead.
+cmd() { adb_e shell am broadcast -W -n "$PKG/com.connor.podcasts.e2e.E2eReceiver" -a "$ACTION" "$@" >/dev/null 2>&1 || true; }
+state() { adb_e shell run-as "$PKG" cat files/e2e/state.json 2>/dev/null | tr -d '\r'; }
+cmd --es cmd state
+sleep 2
+state | grep -q '"session"' || {
+    echo "e2e: FAIL - the e2e command receiver did not answer in $PKG (src/e2etest is only in the e2etest build type; is it debuggable for run-as?)" >&2
+    adb_e logcat -d -s E2eReceiver:* AndroidRuntime:E | tail -20 >&2
     exit 1
 }
 
@@ -79,6 +86,7 @@ VOL_WAS="$(adb_e shell cmd media_session volume --stream 3 --get 2>/dev/null | t
 FX_PID=""
 MONITOR_PID=""
 cleanup() {
+    adb_e shell dumpsys deviceidle whitelist -"$PKG" >/dev/null 2>&1 || true
     [ -n "$MONITOR_PID" ] && kill "$MONITOR_PID" 2>/dev/null
     [ -n "$FX_PID" ] && kill "$FX_PID" 2>/dev/null
     adb_e reverse --remove "tcp:$PORT" >/dev/null 2>&1 || true
@@ -96,8 +104,6 @@ fx() { python3 "$FIXTURE" "$@"; }
 # or when the system's broadcast budget runs out; the scenario always polls
 # state.json for the effect instead of trusting -W. String extras with
 # spaces go pre-quoted for the device shell ("'two words'").
-cmd() { adb_e shell am broadcast -W -n "$PKG/com.connor.podcasts.e2e.E2eReceiver" -a "$ACTION" "$@" >/dev/null 2>&1 || true; }
-state() { adb_e shell run-as "$PKG" cat files/e2e/state.json 2>/dev/null | tr -d '\r'; }
 jget() { # JSON KEY [SUBKEY...] — the value as JSON (true / 3 / "x"), "" when absent
     python3 - "${@:2}" <<'PY'
 import json, sys
@@ -162,6 +168,14 @@ leg_fail() { echo "FAIL $1 — $2" | tee -a "$LEGS" >&2; }
 note "device: $(adb_e shell getprop ro.product.model | tr -d '\r'), Android $(adb_e shell getprop ro.build.version.release | tr -d '\r')"
 adb_e shell settings put global stay_on_while_plugged_in 0
 adb_e shell cmd media_session volume --stream 3 --set 0 >/dev/null   # the test tones are loud; playback does not need to be
+# An APK installed over adb and never tapped by a user sits in the app-idle
+# bucket: the network is firewalled off once it leaves the top (blocked=
+# APP_BACKGROUND), the app reads itself offline and never syncs. Lift that
+# for the run (reverted in cleanup): this scenario is about playback + sync,
+# not Doze.
+adb_e shell am set-standby-bucket "$PKG" active >/dev/null 2>&1 || true
+adb_e shell am set-inactive "$PKG" false >/dev/null 2>&1 || true
+adb_e shell dumpsys deviceidle whitelist +"$PKG" >/dev/null 2>&1 || true
 fx write-control "$FX" delay_ms=0 fail_ratio=0.0 down=0 >/dev/null
 python3 "$FIXTURE" serve "$FX" --port "$PORT" --episodes "$EPISODES" --episode-sec "$EP_SEC" > "$E2E_OUT/fixture.log" 2>&1 &
 FX_PID=$!

@@ -184,6 +184,9 @@ class E2eReceiver : BroadcastReceiver() {
     /** The player/controller state the scenario asserts on, read on main. */
     private suspend fun writeState(app: App, cmd: String, error: String?) {
         val state = withContext(Dispatchers.Main) {
+            // A device-side change (app-standby whitelist, Wi-Fi) does not
+            // re-announce itself to an already-running process: re-read.
+            app.network.refresh()
             val c = app.player.controller.value
             val np = app.player.nowPlaying.value
             JSONObject().apply {
