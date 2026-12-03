@@ -1,4 +1,4 @@
-* Bigger 30-second skip buttons in the transport row
+* Bigger 30-second skip buttons in the transport row (v313)
 <2026-12-02 Wed>
 
 The two 30-second skip buttons flanking play/pause doubled: buttons 52.dp -> 104.dp, icons 32.dp -> 64.dp. The gaps beside play/pause stay 16.dp: the size change ships without the spacing change. Play/pause (76.dp), the chapter buttons, and the skip-to-next button pinned at the right edge keep their sizes.
