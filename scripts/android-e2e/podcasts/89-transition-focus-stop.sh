@@ -334,9 +334,10 @@ PY
     sleep 6
     GUID_DURING="$(state | jget - nowPlaying guid)"
     ADOPTED="$(fx telemetry "$FX" --since "$T4" --types player_state_adopt | wc -l)"
-    note "during suppression: loaded=$GUID_DURING, player_state_adopt events=$ADOPTED, state=$(state | jget - playbackState) pwr=$(state | jget - playWhenReady)"
+    KEPT="$(fx telemetry "$FX" --since "$T4" --types remote_current_kept | wc -l)"
+    note "during suppression: loaded=$GUID_DURING, player_state_adopt events=$ADOPTED, remote_current_kept events=$KEPT, state=$(state | jget - playbackState) pwr=$(state | jget - playWhenReady)"
     if [ "$GUID_DURING" = "$LEG4_BEFORE" ]; then
-        leg_ok 4 "loaded episode unchanged by the pulled player:state during a transient loss ($GUID_DURING, adopt events=$ADOPTED)"
+        leg_ok 4 "loaded episode unchanged by the pulled player:state during a transient loss ($GUID_DURING, doc adopts=$ADOPTED, remote_current_kept=$KEPT)"
     else
         leg_fail 4 "pulled player:state REPLACED the loaded episode during a transient loss: $LEG4_BEFORE -> $GUID_DURING (adopt events=$ADOPTED)"
     fi
