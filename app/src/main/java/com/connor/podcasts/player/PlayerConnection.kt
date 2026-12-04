@@ -466,8 +466,46 @@ class PlayerConnection(
             // Main from here. Live speed adopt, whatever else happens below.
             _controller.value?.let { it.playbackParameters = PlaybackParameters(a.settings.playbackSpeed.value) }
             val c = _controller.value ?: return@launch // fresh process: normal restore path
-            if (c.isPlaying) return@launch              // audible playback: never yank
-            if (currentKey == (remote.slug to remote.guid)) return@launch // already on it
+            // The intent to play is playWhenReady, not isPlaying: a transient
+            // focus loss or a buffering stall reads isPlaying=false while the
+            // listener still expects this episode to come back. See
+            // remoteAdoptDecision (the 2026-12-03 device run: a pulled
+            // player:state replaced the loaded episode mid-suppression and
+            // the replacement started playing before the loss ended).
+            val decision = remoteAdoptDecision(remote.slug, remote.guid, currentKey, c.playWhenReady)
+            if (decision != RemoteAdoptDecision.ADOPT) {
+                // The listener keeps this episode, so the last-played pointer
+                // must keep it too: PlayerStateSync.onPulled already moved the
+                // pointer to the remote current, and saveProgress only
+                // follows the pointer — left alone, progress stops landing on
+                // the card and the next cold start restores the OTHER
+                // device's episode instead of the one being listened to.
+                // Re-point (card included) and republish: this device is the
+                // one playing, last writer wins.
+                if (decision == RemoteAdoptDecision.PLAYBACK_INTENDED && currentKey != null) {
+                    val key = currentKey!!
+                    a.lastPlayed.set(key.first, key.second)
+                    _nowPlaying.value?.takeIf { (it.slug to it.guid) == key }?.let {
+                        a.lastPlayed.setCard(
+                            it.slug, it.guid, it.title, it.podcast, it.coverUrl,
+                            _positionMs.value, it.durationMs
+                        )
+                    }
+                    a.playerSync.onLocalChange()
+                }
+                Telemetry.event(
+                    "remote_current_kept",
+                    mapOf(
+                        "decision" to decision.name,
+                        "remote" to remote.guid,
+                        "loaded" to currentKey?.second,
+                        "playWhenReady" to c.playWhenReady,
+                        "isPlaying" to c.isPlaying,
+                        "device" to state.device
+                    )
+                )
+                return@launch
+            }
             val sub = a.subs.bySlug(remote.slug) ?: return@launch
             // Memory hit, else the loader's parse (bounded), off main —
             // never a cold file read on main below.
@@ -475,8 +513,10 @@ class PlayerConnection(
                 a.feeds.getOrLoad(remote.slug)?.episodes?.firstOrNull { it.guid == remote.guid }
             } ?: return@launch
             // The live player may have moved on while the cache was consulted.
-            if (c.isPlaying || _controller.value !== c) return@launch
-            if (currentKey == (remote.slug to remote.guid)) return@launch
+            if (_controller.value !== c) return@launch
+            if (remoteAdoptDecision(remote.slug, remote.guid, currentKey, c.playWhenReady) !=
+                RemoteAdoptDecision.ADOPT
+            ) return@launch
             val position = a.episodes.get(remote.slug, remote.guid)
             when (decideRestore(sub, episode, position)) {
                 RestoreDecision.RESTORE_PAUSED -> {
