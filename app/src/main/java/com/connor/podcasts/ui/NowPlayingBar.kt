@@ -104,7 +104,7 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(76.dp)
+                            .height(91.dp)
                             .clickable(onClick = onOpenPlayer)
                             .expandPlayerOnDrag(onOpenPlayer)
                             .padding(horizontal = 12.dp)
