@@ -215,10 +215,19 @@ adb_e pull /data/local/tmp/e2e_swipeup.mp4 "$E2E_OUT/mini-player-swipe-up.mp4" >
 note "drag screenrecord saved: $E2E_OUT/mini-player-swipe-up.mp4"
 
 # --- 3b. the swipe-up-opened player collapses by the configured rule --------------
-# Short slow drag down (~80dp = 220px at 2.75 density): springs back at the
-# 150dp default. Then past 150dp: collapses to the bar.
+# Short slow drag down (~80dp): springs back at the 150dp default. Then a
+# long drag: collapses to the bar. The long drag is 240dp of travel, NOT a
+# hair past the rule: the 150dp rule judges the drag the app RECEIVES
+# (dragY), and injected drags on this rig deliver materially less than the
+# finger travel — measured on the fold AVD, a single-jump drag delivers
+# ~95% (only the touch slop is lost; the app accumulates faithfully), a
+# stepped injected stream ~50%. At the old 165dp the step needed >=91%
+# delivery to collapse, so it flipped on small perturbations (the mini
+# bar's move from 76dp to 91dp row height among them). 240dp keeps the
+# delivered drag comfortably past 150dp even on a lossy run; the drag
+# keeps the same (X, Y1) anchor as the other player drags here.
 SHORT=$(dp_px 80)
-LONG=$(dp_px 165)
+LONG=$(dp_px 240)
 adb_e shell input swipe $X $Y1 $X $((Y1 + SHORT)) 600
 sleep 2
 assert_player_open
@@ -227,7 +236,7 @@ e2e_screenshot 06-short-drag-down-springs-back
 adb_e shell input swipe $X $Y1 $X $((Y1 + LONG)) 600
 sleep 2
 assert_bar_docked
-note "slow drag down past 150dp collapses to the mini bar"
+note "long slow drag down (240dp travel) collapses to the mini bar"
 
 # --- 4. slow drag up just past birth, under commit: springs back ------------------
 # 27dp travel (past the 24dp birth, under the 40dp commit), 400ms: the
