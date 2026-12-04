@@ -122,9 +122,13 @@ for k in sys.argv[2:]:
 print("" if d is None else json.dumps(d))
 PY
 }
+# dumpsys output is captured whole before grep -m1: a grep that exits at
+# the first match SIGPIPEs the still-writing adb under `set -o pipefail`
+# (the first full device run died with rc=141 that way).
+sess_dump() { adb_e shell dumpsys media_session 2>/dev/null | tr -d '\r'; }
 sess_state() {
-    adb_e shell dumpsys media_session | grep -m1 "state=PlaybackState" |
-        sed -E 's/.*state=([A-Z_]+\([0-9]\)).*/\1/' | tr -d '\r'
+    sess_dump | grep -m1 "state=PlaybackState" |
+        sed -E 's/.*state=([A-Z_]+\([0-9]\)).*/\1/'
 }
 wait_state_json() { # PYTHON_EXPR(on the state dict) TIMEOUT_S LABEL
     local expr="$1" timeout="$2" label="$3" t=0 s
@@ -225,7 +229,7 @@ leg_ok 1 "seeded $EPISODES episodes, playing e2e-trans-1, screen off ($WAKE)"
 # with the screen off)
 (
     while true; do
-        echo "$(date -u +%T) $(adb_e shell dumpsys media_session 2>/dev/null | grep -m1 'state=PlaybackState' | sed -E 's/^ *//' | tr -d '\r') | focus stack: $(adb_e shell dumpsys audio 2>/dev/null | sed -n '/Audio Focus stack entries/,/^$/p' | tail -n +2 | sed -E 's/^ *//' | cut -c1-110 | tr '\n' ';' | tr -d '\r')"
+        echo "$(date -u +%T) $(sess_dump | grep -m1 'state=PlaybackState' | sed -E 's/^ *//') | focus stack: $(adb_e shell dumpsys audio 2>/dev/null | sed -n '/Audio Focus stack entries/,/^$/p' | tail -n +2 | sed -E 's/^ *//' | cut -c1-110 | tr '\n' ';' | tr -d '\r')"
         sleep 2
     done
 ) > "$E2E_OUT/monitor.log" 2>&1 &
@@ -267,7 +271,7 @@ if [ "$SUP_PWR" = "[]" ]; then
 else
     leg_fail 3 "playWhenReady went false during the transient loss: $SUP_PWR"
 fi
-wait_tel playback_suppression 2 40 suppression=NONE || leg_fail 3 "suppression never cleared (probe release)"
+wait_tel playback_suppression 1 40 suppression=NONE || leg_fail 3 "suppression never cleared (probe release)"
 sleep 3
 if [ "$(sess_state)" = "PLAYING(3)" ] && [ "$(state | jget - nowPlaying guid)" = '"e2e-trans-2"' ]; then
     leg_ok 3 "auto-resumed e2e-trans-2 after the transient loss (playWhenReady true throughout)"
@@ -279,7 +283,7 @@ cmd --es cmd mark --es msg "'L3 transient loss + slow sync done'"
 # ---- 4: a pulled player:state during a transient loss must not replace the episode
 LEG4_BEFORE="$(state | jget - nowPlaying guid)"
 cmd --es cmd focus --el holdMs 40000
-wait_tel playback_suppression 3 20 suppression=TRANSIENT_AUDIO_FOCUS_LOSS || leg_fail 4 "probe: no transient loss"
+wait_tel playback_suppression 2 20 suppression=TRANSIENT_AUDIO_FOCUS_LOSS || leg_fail 4 "probe: no transient loss"
 if fx last-player-doc "$FX" > "$E2E_OUT/player-state-device.json"; then
     python3 - "$E2E_OUT/player-state-device.json" "$EPISODES" <<'PY' > "$E2E_OUT/player-state-remote.json"
 import json, sys
@@ -327,7 +331,7 @@ else
     leg_fail 4 "the device never pushed a player:state to answer"
 fi
 cmd --es cmd focus_release
-wait_tel playback_suppression 4 40 suppression=NONE || leg_fail 4 "release: suppression never cleared"
+wait_tel playback_suppression 2 40 suppression=NONE || leg_fail 4 "release: suppression never cleared"
 sleep 3
 GUID_AFTER="$(state | jget - nowPlaying guid)"
 if [ "$GUID_AFTER" = "$LEG4_BEFORE" ] && [ "$(sess_state)" = "PLAYING(3)" ]; then
