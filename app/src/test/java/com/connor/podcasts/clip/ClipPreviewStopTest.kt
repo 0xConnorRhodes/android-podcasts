@@ -29,4 +29,15 @@ class ClipPreviewStopTest {
     fun `ends when the listener paused`() {
         assertEquals("paused", clipPreviewStopReason(false, playWhenReady = false, endReached = false))
     }
+
+    @Test
+    fun `the pre-preview position is restored only on the previewed episode`() {
+        val previewed = "show" to "ep-1"
+        // A pause mid-preview: the same episode is still loaded.
+        assertEquals(true, previewRestoreApplies(previewed, "show" to "ep-1"))
+        // The preview ran into the episode end and the queue advanced: the
+        // seek back would land on the next episode.
+        assertEquals(false, previewRestoreApplies(previewed, "show" to "ep-2"))
+        assertEquals(false, previewRestoreApplies(previewed, null))
+    }
 }
