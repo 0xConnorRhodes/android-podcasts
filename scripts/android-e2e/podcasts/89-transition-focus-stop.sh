@@ -39,7 +39,9 @@
 #   5  a second transition still auto-advances under the slow-sync regime
 #   7  a clip preview keeps running through a transient loss (the preview's
 #      auto-stop used to pause playback for good on any tick that saw
-#      isPlaying false, which a transient loss and a buffering stall clear)
+#      isPlaying false, which a transient loss and a buffering stall clear),
+#      and a preview that runs into the episode end does not leave its
+#      restore seek on the next episode when the queue advances
 #   6  attribution calibration — the evidence the incident analysis rests
 #      on: a pause from an EXTERNAL controller (cmd media_session) and one
 #      from the app's own controller (the e2e command) each produce a
@@ -409,8 +411,32 @@ if [ "$PWR_DURING" = "true" ] && [ "$STOP_EARLY" = "0" ] && [ "$(state | jget - 
 else
     leg_fail 7 "clip preview ended in the transient loss: playWhenReady during=$PWR_DURING clip_preview_stop events while suppressed=$STOP_EARLY playWhenReady after=$(state | jget - playWhenReady)"
 fi
-# The designed end: the preview reaches its clip end, pauses, restores.
+# The designed end: the clip end here is the episode's end, so the preview
+# runs into END_OF_MEDIA_ITEM and the queue advances while the preview is
+# still open. The preview's stop must not leave its "restore the pre-preview
+# position" seek on the NEXT episode (it used to: the stop tick runs inside
+# the advance's loadEpisode, before nowPlaying has switched, so the seek
+# landed on the new item and its first saved position was the old one).
 wait_tel clip_preview_stop 1 90 || leg_fail 7 "preview never reached its clip end"
+sleep 3
+read -r QA_POS GUARDED <<<"$(python3 - "$FIXTURE" "$FX" "$T7" <<'PY'
+import json, subprocess, sys
+fx, out, since = sys.argv[1:4]
+def tel(types):
+    rows = subprocess.run([sys.executable, fx, "telemetry", out, "--since", since, "--json", "--types", types],
+                          capture_output=True, text=True).stdout.splitlines()
+    return [json.loads(l) for l in rows if l.strip()]
+qa = [r["payload"].get("positionMs") for r in tel("player_command") if r["payload"].get("origin") == "queue_advance"]
+bad = [(r["payload"].get("keptMs"), r["payload"].get("controllerMs")) for r in tel("position_save_guarded")
+       if r["payload"].get("keptMs")]
+print(qa[-1] if qa else -1, json.dumps(bad))
+PY
+)"
+if [ "$QA_POS" -ge 0 ] && [ "$QA_POS" -lt 2000 ] && [ "$GUARDED" = "[]" ]; then
+    leg_ok 7b "the queue advance behind the preview started the next episode at its start (queue_advance positionMs=$QA_POS, no guarded save of a stale position)"
+else
+    leg_fail 7b "the preview's restore seek landed on the next episode: queue_advance positionMs=$QA_POS, guarded saves with a stale keptMs=$GUARDED"
+fi
 cmd --es cmd mark --es msg "'L7 clip preview done'"
 
 # ---- 6: attribution calibration -------------------------------------------
