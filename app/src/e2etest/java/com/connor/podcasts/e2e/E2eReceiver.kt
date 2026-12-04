@@ -56,6 +56,8 @@ import java.io.File
  *                                  open a ClipSession on the loaded episode
  *                                  and start its preview (PlayerScreen's
  *                                  Preview button, minus the UI)
+ *  seek positionMs=                seekTo (a paused or suppressed seek moves
+ *                                  the playhead without isPlaying)
  *  speed speed=                    set the playback speed
  *  mark msg=                       a logcat + telemetry marker
  *
@@ -166,6 +168,10 @@ class E2eReceiver : BroadcastReceiver() {
                 clip.adjustEnd(endDelta)
                 clip.preview()
                 lastClip = clip
+            }
+
+            "seek" -> withContext(Dispatchers.Main) {
+                app.player.seekTo(intent.getLongExtra("positionMs", 0L))
             }
 
             "speed" -> withContext(Dispatchers.Main) {

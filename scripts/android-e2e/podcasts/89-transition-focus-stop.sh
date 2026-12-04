@@ -37,6 +37,9 @@
 #      set). See $home_repo/apps/android/learnings/
 #      transition-stop-pause-origin-and-remote-adopt.md.
 #   5  a second transition still auto-advances under the slow-sync regime
+#   7  a clip preview keeps running through a transient loss (the preview's
+#      auto-stop used to pause playback for good on any tick that saw
+#      isPlaying false, which a transient loss and a buffering stall clear)
 #   6  attribution calibration — the evidence the incident analysis rests
 #      on: a pause from an EXTERNAL controller (cmd media_session) and one
 #      from the app's own controller (the e2e command) each produce a
@@ -47,7 +50,8 @@
 #
 # Evidence lands in $E2E_OUT: telemetry-excerpt.txt (every event of the
 # run, compact), pause-signatures.txt (leg 6), sync-injections.txt (what
-# the proxy did to sync writes), requests.jsonl, monitor.log, legs.txt. A
+# the proxy did to sync writes), requests.jsonl, monitor.log (session
+# state + focus stack every 2 s), logcat.txt, legs.txt. A
 # leg failure is recorded in legs.txt and the scenario goes on (one run =
 # complete before/after evidence); the exit status is non-zero if any leg
 # failed.
@@ -92,8 +96,10 @@ SYNC_KILL_WAS="$(adb_e shell settings get global podcasts_disable_sync 2>/dev/nu
 VOL_WAS="$(adb_e shell cmd media_session volume --stream 3 --get 2>/dev/null | tr -d '\r' | grep -oE 'volume is [0-9]+' | grep -oE '[0-9]+' | head -1)"
 FX_PID=""
 MONITOR_PID=""
+LOGCAT_PID=""
 cleanup() {
     adb_e shell dumpsys deviceidle whitelist -"$PKG" >/dev/null 2>&1 || true
+    [ -n "$LOGCAT_PID" ] && kill "$LOGCAT_PID" 2>/dev/null
     [ -n "$MONITOR_PID" ] && kill "$MONITOR_PID" 2>/dev/null
     [ -n "$FX_PID" ] && kill "$FX_PID" 2>/dev/null
     adb_e reverse --remove "tcp:$PORT" >/dev/null 2>&1 || true
@@ -247,6 +253,10 @@ leg_ok 1 "seeded $EPISODES episodes, playing e2e-trans-1, screen off ($WAKE)"
     done
 ) > "$E2E_OUT/monitor.log" 2>&1 &
 MONITOR_PID=$!
+# logcat from here to the end of the run (threadtime; the app's tags plus
+# the system's media session / audio focus lines)
+adb_e logcat -v threadtime -T 1 > "$E2E_OUT/logcat.txt" 2>&1 &
+LOGCAT_PID=$!
 
 # ---- 2: first transition auto-advances -----------------------------------
 T0="$(date +%s)"
@@ -372,6 +382,37 @@ fi
 cmd --es cmd mark --es msg "'L5 transition 2 seen'"
 fx write-control "$FX" delay_ms=0 fail_ratio=0.0 >/dev/null
 
+# ---- 7: a clip preview survives a transient loss ---------------------------
+# The preview's auto-stop used to end the preview (with an unconditional
+# pause) on any tick that saw isPlaying false. A transient loss clears
+# isPlaying while playWhenReady stays set, and a seek during the loss moves
+# the playhead, so the next tick lands in that window: pre-fix, the preview
+# stopped and paused playback for good (a programmatic USER_REQUEST pause,
+# no user action, and the suppression could not resume); post-fix the
+# preview runs on and the designed stop at the clip end follows.
+cmd --es cmd mark --es msg "'L7 clip preview starting'"
+T7="$(utc_now)"
+cmd --es cmd clip_preview --el startDeltaMs -10000 --el endDeltaMs 90000
+wait_tel_since "$T7" clip_preview_start 10 || leg_fail 7 "no clip_preview_start"
+sleep 4                                   # previewing at 2x
+cmd --es cmd focus --el holdMs 12000
+wait_tel playback_suppression 3 20 suppression=TRANSIENT_AUDIO_FOCUS_LOSS || leg_fail 7 "probe: no transient loss"
+cmd --es cmd seek --el positionMs 2000    # moves the playhead while suppressed
+sleep 3
+PWR_DURING="$(state | jget - playWhenReady)"
+STOP_EARLY="$(fx telemetry "$FX" --since "$T7" --types clip_preview_stop | wc -l)"
+cmd --es cmd focus_release
+wait_tel playback_suppression 3 30 suppression=NONE || leg_fail 7 "release: suppression never cleared"
+sleep 4
+if [ "$PWR_DURING" = "true" ] && [ "$STOP_EARLY" = "0" ] && [ "$(state | jget - playWhenReady)" = "true" ]; then
+    leg_ok 7 "clip preview survived the transient loss (playWhenReady true throughout, no stop while suppressed)"
+else
+    leg_fail 7 "clip preview ended in the transient loss: playWhenReady during=$PWR_DURING clip_preview_stop events while suppressed=$STOP_EARLY playWhenReady after=$(state | jget - playWhenReady)"
+fi
+# The designed end: the preview reaches its clip end, pauses, restores.
+wait_tel clip_preview_stop 1 90 || leg_fail 7 "preview never reached its clip end"
+cmd --es cmd mark --es msg "'L7 clip preview done'"
+
 # ---- 6: attribution calibration -------------------------------------------
 # (a) EXTERNAL controller: the system's media session dispatch, i.e. what a
 #     notification / headset / watch press is. (b) the app's OWN controller,
@@ -380,6 +421,8 @@ fx write-control "$FX" delay_ms=0 fail_ratio=0.0 >/dev/null
 #     field of its play_when_ready event, and the final sync_push_rollup of
 #     (a) lands after its event while (b)'s lands before — the media3
 #     controller-masking signature of the incident analysis.
+adb_e shell cmd media_session dispatch play >/dev/null   # leg 7 ended paused (by design)
+sleep 3
 T6="$(utc_now)"
 adb_e shell cmd media_session dispatch pause >/dev/null
 wait_tel_since "$T6" play_when_ready 15 playWhenReady=false origin=external_controller \
