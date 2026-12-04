@@ -71,7 +71,10 @@ esac
 # The receiver has no intent filter (explicit components only), so it is
 # not in dumpsys' resolver tables; a `state` command must answer instead.
 cmd() { adb_e shell am broadcast -W -n "$PKG/com.connor.podcasts.e2e.E2eReceiver" -a "$ACTION" "$@" >/dev/null 2>&1 || true; }
-state() { adb_e shell run-as "$PKG" cat files/e2e/state.json 2>/dev/null | tr -d '\r'; }
+# Every read re-queries: `state` is itself a command, so the file is never
+# staler than the read. (The first device run polled a file last written
+# by the `play` command itself — before playback became READY.)
+state() { cmd --es cmd state; sleep 0.3; adb_e shell run-as "$PKG" cat files/e2e/state.json 2>/dev/null | tr -d '\r'; }
 cmd --es cmd state
 sleep 2
 state | grep -q '"session"' || {

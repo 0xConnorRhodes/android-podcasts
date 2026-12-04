@@ -363,7 +363,8 @@ class PlayerConnection(
         loadEpisode(
             c, sub, episode, startPositionMs ?: startMs, startPlayback = true,
             applySkipFirst = startPositionMs == null,
-            coverUrl = a.feeds.peek(sub.slug)?.coverUrl
+            coverUrl = a.feeds.peek(sub.slug)?.coverUrl,
+            playOrigin = if (fromQueueAdvance) "queue_advance" else "play_pressed"
         )
     }
 
@@ -716,7 +717,10 @@ class PlayerConnection(
         applySkipFirst: Boolean = true,
         /** Cover art for the session metadata (Wear/lockscreen). Resolve
          *  off main before calling — callers on main pass [FeedCache.peek]. */
-        coverUrl: String? = null
+        coverUrl: String? = null,
+        /** Who asked for playback — the command ledger / telemetry origin
+         *  when [startPlayback] holds (PlaybackCommands). */
+        playOrigin: String = "load"
     ) {
         val a = app.applicationContext as App
         val file = a.downloadManager.fileFor(sub, episode)
@@ -806,7 +810,7 @@ class PlayerConnection(
         // what speed the previous episode was playing at.
         c.playbackParameters = PlaybackParameters(a.settings.playbackSpeed.value)
         c.prepare()
-        if (startPlayback) c.play()
+        if (startPlayback) commandPlay(playOrigin)
         publish()
 
         // Apply this subscription's preamp (also for a paused restore —
