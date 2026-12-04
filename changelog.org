@@ -1,4 +1,4 @@
-* Every pause is attributed in telemetry, the clip preview can no longer stop playback for good, a pulled player:state cannot replace the episode being listened to, device e2e on a real phone
+* Every pause is attributed in telemetry, the clip preview can no longer stop playback for good, a pulled player:state cannot replace the episode being listened to, device e2e on a real phone (v318)
 <2026-12-03 Thu>
 
 The report: on 2026-12-03 (the foldable, session bae1375f) an episode ended, the next one loaded and played, and 54 s later playback stopped at position 16287 and never resumed. Telemetry held `play_when_ready false USER_REQUEST`, then `app_background` 0.73 s later, then a transient audio focus loss 0.09 s after that which cleared 86 s on with playWhenReady still false. The pause could not be attributed from the stream, and a second look at the same stream showed every transition emitting a `play_when_ready false USER_REQUEST` of its own, which read as a programmatic pause at the auto-advance.
