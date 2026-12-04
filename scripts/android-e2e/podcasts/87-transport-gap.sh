@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
-# podcasts: transport row gaps next to play/pause are 16.dp, chapter gaps 12.dp.
+# podcasts: transport row - skip buttons 72.8 dp, tight gaps, no overlap.
 #
-# The gaps adjacent to the 76.dp play/pause button widened from 12.dp to
-# 16.dp (12 x 1.3, rounded) on both sides, symmetric so play stays exactly
-# mid-screen. Gaps next to the chapter buttons (episodes with chapters
-# only) stay 12.dp. Asserted via center-to-center distances in the
-# uiautomator dump (the content-desc node is the icon, centered in its
-# button, so center distance = half-widths + gap: pause-adjacent
-# 26+16+38 = 80.dp, chapter 26+12+26 = 64.dp), in folded (default) and
-# unfolded (wm override) postures, for an episode without chapters and
-# for an episode with chapters, with status-bar legibility on every
-# screenshot.
+# The two 30-second skip buttons are 72.8 dp (the doubled 104 dp less
+# 30 percent, icons in proportion), the gaps beside the 76 dp
+# play/pause button are 8 dp and the chapter gaps 6 dp. The centered
+# row is sized against the width left after reserving the pinned
+# next-episode button on both sides (the left reserve keeps play
+# exactly mid-screen), so the row can never slide under that button.
+# Where the full row does not fit the reserved width (this AVD's
+# 346 dp content, the unfolded side-by-side controls column) the row
+# tightens: chapter buttons 40 dp, play/pause 68 dp, the pinned
+# button 44 dp, and the skip buttons take the width that remains.
+# Asserted via center-to-center distances in the uiautomator dump
+# (center distance = half-widths + gap) plus bounds-intersection
+# checks that no two transport controls overlap, in folded (default)
+# and unfolded (wm override) postures, for an episode without
+# chapters and for an episode with chapters, with status-bar
+# legibility on every screenshot.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 note() { echo "scenario: $*" >&2; }
@@ -33,6 +39,35 @@ center_retry() { # DESC
         sleep 1
     done
     return 1
+}
+
+bounds_retry() { # DESC
+    local i b
+    for i in 1 2 3 4 5; do
+        b=$(e2e_node_bounds "$1" 2>/dev/null) && [ -n "$b" ] && { echo "$b"; return 0; }
+        sleep 1
+    done
+    return 1
+}
+
+# check_no_overlap A_DESC B_DESC LABEL: the two controls' dump bounds
+# must not intersect. A 2 px tolerance covers dp->px rounding where
+# the row's edge exactly meets the pinned button's edge. A node
+# missing from the dump fails: before the no-overlap fix the Next
+# chapter node vanished whenever chapters existed, because the
+# pinned next-episode button occluded it.
+check_no_overlap() {
+    local a="$1" b="$2" label="$3" ab bb ax1 ay1 ax2 ay2 bx1 by1 bx2 by2 ox oy
+    ab=$(bounds_retry "$a") || { echo "e2e: FAIL - $label: no node for '$a'" >&2; return 1; }
+    bb=$(bounds_retry "$b") || { echo "e2e: FAIL - $label: no node for '$b'" >&2; return 1; }
+    read -r ax1 ay1 ax2 ay2 <<< "$ab"
+    read -r bx1 by1 bx2 by2 <<< "$bb"
+    ox=$(( (ax2 < bx2 ? ax2 : bx2) - (ax1 > bx1 ? ax1 : bx1) ))
+    oy=$(( (ay2 < by2 ? ay2 : by2) - (ay1 > by1 ? ay1 : by1) ))
+    echo "$label: overlap '$a' vs '$b': x=$ox px, y=$oy px (bounds $ab | $bb)"
+    if [ "$ox" -gt 2 ] && [ "$oy" -gt 2 ]; then
+        echo "e2e: FAIL - $label: '$a' overlaps '$b' by ${ox}x${oy} px" >&2; return 1
+    fi
 }
 
 # check_dist A_DESC B_DESC EXPECTED_CENTER_DIST_DP LABEL
@@ -81,37 +116,35 @@ check_centered() { # LABEL [screen]
 
 check_no_chapters() { # LABEL [screen]
     local label="$1" p; p=$(play_desc)
-    check_gap "Back 30s" "$p" 106 "$label" || return 1
-    check_gap "$p" "Forward 30s" 106 "$label" || return 1
+    check_gap "Back 30s" "$p" 82 "$label" || return 1
+    check_gap "$p" "Forward 30s" 82 "$label" || return 1
+    check_no_overlap "Forward 30s" "Next episode" "$label" || return 1
     check_centered "$label" "${2:-}" || return 1
 }
 
 check_chapters() { # LABEL [screen] [PREV_WANT] [SKIP_WANT]
-    # The Forward->Next chapter gap is not asserted: whenever chapters
-    # exist, the centered row's Next chapter button sits under the
-    # Next episode button pinned to the right edge (centers ~18 dp
-    # apart folded with the doubled skip buttons), so uiautomator
-    # drops the occluded node and the screenshot shows the two icons
-    # drawn on top of each other. That overlap predates the skip
-    # doubling (the old 52 dp row had it too). The row's two chapter
-    # spacers are the same width in code, and the Previous chapter
-    # gap measured here proves it.
     # PREV_WANT / SKIP_WANT are the Previous chapter -> Back and
-    # Back -> play center distances. When the row fits at full size
-    # they are 90 / 106 (52 dp chapter button, 12 dp gap, 104 dp
-    # skip button, 16 dp gap). In the tight case (content width
-    # under 444 dp) the chapter buttons shrink to 40 dp with 6 dp
-    # gaps and the skip buttons take the width that remains, so both
-    # distances shrink; the call sites pass the tight wants for
-    # their posture. On this AVD the folded leg is the wide stacked
-    # layout (full size); the tight case shows in the unfolded
-    # side-by-side controls column (~355 dp). A real folded phone
-    # (411 dp wide, 363 dp of content) is tight too, with the same
-    # geometry as the unfolded leg within a couple of dp.
+    # Back -> play center distances for the call site's posture.
+    # Full size they are 68 / 82 (52 dp chapter button, 6 dp gap,
+    # 72.8 dp skip button, 8 dp gap, 76 dp play button). On this
+    # AVD both postures are the tight case: chapter buttons 40 dp,
+    # play/pause 68 dp, the pinned button 44 dp, and the skip
+    # buttons take the reserved width that remains (41 dp folded,
+    # 46 dp in the unfolded column), giving 46 / 62 folded and
+    # 49 / 65 unfolded. The Forward -> Next chapter spacing is
+    # asserted as non-overlap rather than a distance: the row's
+    # right edge now stops at the pinned next-episode button's
+    # left edge, so the Next chapter node is present in the dump
+    # (before this fix it sat under the pinned button, uiautomator
+    # dropped the occluded node, and the screenshot showed the two
+    # icons drawn on top of each other) and its bounds must not
+    # intersect the pinned button's.
     local label="$1" p; p=$(play_desc)
-    check_gap "Previous chapter" "Back 30s" "${3:-90}" "$label" || return 1
-    check_gap "Back 30s" "$p" "${4:-106}" "$label" || return 1
-    check_gap "$p" "Forward 30s" "${4:-106}" "$label" || return 1
+    check_gap "Previous chapter" "Back 30s" "${3:-68}" "$label" || return 1
+    check_gap "Back 30s" "$p" "${4:-82}" "$label" || return 1
+    check_gap "$p" "Forward 30s" "${4:-82}" "$label" || return 1
+    check_no_overlap "Forward 30s" "Next episode" "$label" || return 1
+    check_no_overlap "Next chapter" "Next episode" "$label" || return 1
     check_centered "$label" "${2:-}" || return 1
 }
 
@@ -235,14 +268,14 @@ open_episode "Chapter Show" "E2E Chapter Episode"
 e2e_wait_text "Previous chapter" 20
 e2e_screenshot 03-player-chapters-folded
 e2e_assert_status_bar_legible "$E2E_OUT/03-player-chapters-folded.png"
-check_chapters "chapters-folded" screen 90 106
+check_chapters "chapters-folded" screen 46 62
 adb_e shell wm size 2076x2152; adb_e shell wm density 480; sleep 3
 DENSITY=480
 e2e_wait_text "Previous chapter" 20
 e2e_screenshot 04-player-chapters-unfolded
 e2e_assert_status_bar_legible "$E2E_OUT/04-player-chapters-unfolded.png"
-check_chapters "chapters-unfolded" "" 65 93
+check_chapters "chapters-unfolded" "" 49 65
 adb_e shell wm size reset >/dev/null 2>&1 || true
 adb_e shell wm density reset >/dev/null 2>&1 || true
 
-echo "e2e: PASS - skip buttons doubled (104 dp, 64 dp icons) with the 16 dp play gaps kept: pause-adjacent center distance 106 dp and play centered without chapters; with chapters, 90/106 dp at full size (folded) and tight-case 65/93 dp in the unfolded column, play centered; both postures" >&2
+echo "e2e: PASS - skip buttons 72.8 dp (104 dp less 30 percent) with 8 dp play gaps and 6 dp chapter gaps: pause-adjacent center distance 82 dp and play centered without chapters; with chapters, tight-case 46/62 dp folded and 49/65 dp in the unfolded column, play centered, and no transport control overlapping the pinned next-episode button; both postures" >&2

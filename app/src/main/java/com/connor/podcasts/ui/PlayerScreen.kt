@@ -939,23 +939,52 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
             // mid-screen; next episode pins to the right edge. Speed
             // lives in the pill row above, where its slider opens.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                // Skip buttons doubled (104.dp buttons, 64.dp icons);
-                // the gaps beside play/pause stay 16.dp. With chapters
-                // the full row is 444.dp, wider than the content width
-                // of a folded screen (and of the unfolded controls
-                // column), so in that case only, the chapter buttons
-                // shrink to 40.dp (24.dp icons, 6.dp gaps) and the skip
-                // buttons take the width that remains: every control
-                // stays fully visible and play stays exactly
-                // mid-screen. Scenario 87 asserts this geometry.
-                val tightRow = chapters.isNotEmpty() && maxWidth < 444.dp
-                val chapterButton = if (tightRow) 40.dp else 52.dp
-                val chapterIcon = if (tightRow) 24.dp else 30.dp
-                val chapterGap = if (tightRow) 6.dp else 12.dp
-                val skipButton = if (tightRow)
-                    ((maxWidth - 108.dp - chapterButton * 2 - chapterGap * 2) / 2)
-                        .coerceIn(64.dp, 104.dp)
-                else 104.dp
+                // Skip buttons are 72.8.dp (the old doubled 104.dp less
+                // 30 percent; icons scale in proportion), the gaps beside
+                // play/pause are 8.dp and the chapter gaps 6.dp. The row
+                // is sized against the width left after reserving the
+                // pinned next-episode button on both sides (the left
+                // reserve is what keeps play exactly mid-screen), so the
+                // row can never slide under that button: at full size it
+                // is 237.6.dp wide without chapters, 353.6.dp with.
+                // Where the full row does not fit the reserved width (a
+                // folded phone, the unfolded controls column), it
+                // tightens instead: chapter buttons 40.dp (24.dp icons),
+                // play/pause 68.dp, the pinned button 44.dp, and the
+                // skip buttons take the width that remains; on the
+                // narrowest screens the chapter buttons shrink once
+                // more, to 32.dp (20.dp icons, 4.dp gaps). Every control
+                // stays fully visible and nothing overlaps. Scenario 87
+                // asserts this geometry.
+                val hasChapters = chapters.isNotEmpty()
+                val playGap = 8.dp
+                var nextButton = 52.dp
+                var nextIcon = 32.dp
+                var playButton = 76.dp
+                var playIcon = 44.dp
+                var chapterButton = 52.dp
+                var chapterIcon = 30.dp
+                var chapterGap = 6.dp
+                fun rowFixed() = playButton + playGap * 2 +
+                    (if (hasChapters) chapterButton * 2 + chapterGap * 2 else 0.dp)
+                var skipButton = 72.8.dp
+                if (rowFixed() + skipButton * 2 > maxWidth - nextButton * 2) {
+                    nextButton = 44.dp
+                    nextIcon = 28.dp
+                    playButton = 68.dp
+                    playIcon = 40.dp
+                    chapterButton = 40.dp
+                    chapterIcon = 24.dp
+                    skipButton = ((maxWidth - nextButton * 2 - rowFixed()) / 2)
+                        .coerceIn(40.dp, 72.8.dp)
+                    if (hasChapters && skipButton == 40.dp) {
+                        chapterButton = 32.dp
+                        chapterIcon = 20.dp
+                        chapterGap = 4.dp
+                        skipButton = ((maxWidth - nextButton * 2 - rowFixed()) / 2)
+                            .coerceIn(32.dp, 72.8.dp)
+                    }
+                }
                 val skipIcon = (skipButton.value * 64f / 104f).dp
                 Row(
                     modifier = Modifier.align(Alignment.Center),
@@ -964,7 +993,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     // Chapter skips, only when the episode has chapters.
                     // Back: restart the chapter, or the previous one when
                     // already near its start (chapterBackTarget).
-                    // Gaps: 16.dp next to play/pause, chapterGap next
+                    // Gaps: playGap next to play/pause, chapterGap next
                     // to the chapter buttons, symmetric so play stays
                     // exactly mid-screen.
                     if (chapters.isNotEmpty()) {
@@ -982,10 +1011,10 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                         Icon(Icons.Filled.Replay30, contentDescription = "Back 30s",
                             modifier = Modifier.size(skipIcon))
                     }
-                    Spacer(Modifier.width(16.dp))
+                    Spacer(Modifier.width(playGap))
                     FilledIconButton(
                         onClick = { app.player.togglePlayPause() },
-                        modifier = Modifier.size(76.dp),
+                        modifier = Modifier.size(playButton),
                         shape = CircleShape,
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -995,10 +1024,10 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                         Icon(
                             if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = if (now.isPlaying) "Pause" else "Play",
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(playIcon)
                         )
                     }
-                    Spacer(Modifier.width(16.dp))
+                    Spacer(Modifier.width(playGap))
                     ControlsButton(onClick = { app.player.skip(30) },
                         buttonSize = skipButton) {
                         Icon(Icons.Filled.Forward30, contentDescription = "Forward 30s",
@@ -1017,10 +1046,11 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 }
                 ControlsButton(
                     onClick = { app.player.skipToNext() },
-                    modifier = Modifier.align(Alignment.CenterEnd)
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    buttonSize = nextButton
                 ) {
                     Icon(Icons.Filled.SkipNext, contentDescription = "Next episode",
-                        modifier = Modifier.size(32.dp))
+                        modifier = Modifier.size(nextIcon))
                 }
             }
             Spacer(Modifier.height(12.dp))
