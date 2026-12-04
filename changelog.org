@@ -1,4 +1,4 @@
-* Transport row: skip buttons 30 percent smaller, nothing overlaps the next-episode button
+* Transport row: skip buttons 30 percent smaller, nothing overlaps the next-episode button (v317)
 <2026-12-03 Thu>
 
 Connor's screenshot: on his folded phone, on an episode with chapters, the forward-30 button ran into the next-episode button at the right edge of the transport row, and the next-chapter button sat under that pinned button entirely (the two icons drew on top of each other; uiautomator dropped the occluded node from the dump).
