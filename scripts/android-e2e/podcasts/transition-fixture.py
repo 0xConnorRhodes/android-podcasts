@@ -472,8 +472,8 @@ def main():
     l.add_argument("out")
 
     args = ap.parse_args()
-    {"serve": serve, "write-control": write_control, "telemetry": telemetry,
-     "wait-telemetry": wait_telemetry, "last-player-doc": last_player_doc}[args.cmd](args)
+    return {"serve": serve, "write-control": write_control, "telemetry": telemetry,
+            "wait-telemetry": wait_telemetry, "last-player-doc": last_player_doc}[args.cmd](args)
 
 
 if __name__ == "__main__":

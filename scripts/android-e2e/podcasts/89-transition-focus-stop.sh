@@ -86,6 +86,9 @@ state | grep -q '"session"' || {
 # ---- saved device state, restored on every exit path -----------------------
 STAY_ON_WAS="$(adb_e shell settings get global stay_on_while_plugged_in | tr -d '\r')"
 TIMEOUT_WAS="$(adb_e shell settings get system screen_off_timeout | tr -d '\r')"
+# The emulator scenarios' sync kill switch is a global device setting; a
+# device that ran them still has it, and this scenario IS about sync.
+SYNC_KILL_WAS="$(adb_e shell settings get global podcasts_disable_sync 2>/dev/null | tr -d '\r')"
 VOL_WAS="$(adb_e shell cmd media_session volume --stream 3 --get 2>/dev/null | tr -d '\r' | grep -oE 'volume is [0-9]+' | grep -oE '[0-9]+' | head -1)"
 FX_PID=""
 MONITOR_PID=""
@@ -96,6 +99,10 @@ cleanup() {
     adb_e reverse --remove "tcp:$PORT" >/dev/null 2>&1 || true
     adb_e shell settings put global stay_on_while_plugged_in "${STAY_ON_WAS:-0}" >/dev/null 2>&1 || true
     adb_e shell settings put system screen_off_timeout "${TIMEOUT_WAS:-30000}" >/dev/null 2>&1 || true
+    case "$SYNC_KILL_WAS" in
+        null|"") adb_e shell settings delete global podcasts_disable_sync >/dev/null 2>&1 || true ;;
+        *) adb_e shell settings put global podcasts_disable_sync "$SYNC_KILL_WAS" >/dev/null 2>&1 || true ;;
+    esac
     [ -n "$VOL_WAS" ] && adb_e shell cmd media_session volume --stream 3 --set "$VOL_WAS" >/dev/null 2>&1 || true
     adb_e shell input keyevent 224 >/dev/null 2>&1 || true   # WAKEUP: leave the device usable
 }
@@ -185,6 +192,7 @@ note "device: $(adb_e shell getprop ro.product.model | tr -d '\r'), Android $(ad
 # because it was plugged in): wake it and give the run a timeout of its own.
 adb_e shell settings put global stay_on_while_plugged_in 0
 adb_e shell settings put system screen_off_timeout 900000
+adb_e shell settings put global podcasts_disable_sync 0
 adb_e shell input keyevent 224 >/dev/null 2>&1
 adb_e shell wm dismiss-keyguard >/dev/null 2>&1 || true
 adb_e shell cmd media_session volume --stream 3 --set 0 >/dev/null   # the test tones are loud; playback does not need to be
