@@ -101,6 +101,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+trap 'echo "scenario: aborted at line $LINENO (status $?)" >&2' ERR
 
 # ---- helpers ---------------------------------------------------------------
 fx() { python3 "$FIXTURE" "$@"; }
@@ -110,25 +111,29 @@ fx() { python3 "$FIXTURE" "$@"; }
 # state.json for the effect instead of trusting -W. String extras with
 # spaces go pre-quoted for the device shell ("'two words'").
 jget() { # JSON KEY [SUBKEY...] — the value as JSON (true / 3 / "x"), "" when absent
-    python3 - "${@:2}" <<'PY'
+    # The program travels in -c, not a heredoc: a heredoc IS python's stdin,
+    # which left nothing for json.load to read (and the piped state unread).
+    python3 -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
     print(""); sys.exit(0)
-for k in sys.argv[2:]:
+for k in sys.argv[1:]:
     d = d.get(k) if isinstance(d, dict) else None
     if d is None: break
 print("" if d is None else json.dumps(d))
-PY
+' "${@:2}"
 }
 # dumpsys output is captured whole before grep -m1: a grep that exits at
 # the first match SIGPIPEs the still-writing adb under `set -o pipefail`
 # (the first full device run died with rc=141 that way).
 sess_dump() { adb_e shell dumpsys media_session 2>/dev/null | tr -d '\r'; }
 sess_state() {
-    sess_dump | grep -m1 "state=PlaybackState" |
-        sed -E 's/.*state=([A-Z_]+\([0-9]\)).*/\1/'
+    local d line
+    d="$(sess_dump)" || true
+    line="$(printf '%s\n' "$d" | grep -m1 "state=PlaybackState")" || true
+    printf '%s\n' "$line" | sed -E 's/.*state=([A-Z_]+\([0-9]\)).*/\1/'
 }
 wait_state_json() { # PYTHON_EXPR(on the state dict) TIMEOUT_S LABEL
     local expr="$1" timeout="$2" label="$3" t=0 s
