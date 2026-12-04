@@ -402,7 +402,7 @@ def telemetry(args):
             payload = d.get("payload") if isinstance(d.get("payload"), dict) else {}
             fields = " ".join(f"{k}={v}" for k, v in payload.items())
             print(f"{d.get('ts', '')[11:23]} {d.get('type', ''):22} {fields}")
-    return rows
+    return 0
 
 
 def wait_telemetry(args):
@@ -472,8 +472,9 @@ def main():
     l.add_argument("out")
 
     args = ap.parse_args()
-    return {"serve": serve, "write-control": write_control, "telemetry": telemetry,
-            "wait-telemetry": wait_telemetry, "last-player-doc": last_player_doc}[args.cmd](args)
+    status = {"serve": serve, "write-control": write_control, "telemetry": telemetry,
+              "wait-telemetry": wait_telemetry, "last-player-doc": last_player_doc}[args.cmd](args)
+    return status if isinstance(status, int) else 0  # sys.exit(non-int) prints it and exits 1
 
 
 if __name__ == "__main__":
