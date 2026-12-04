@@ -1,6 +1,8 @@
 package com.connor.podcasts.clip
 
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.transformer.ExportException
 import com.connor.podcasts.App
 import com.connor.podcasts.data.enclosureTransportUrl
@@ -42,6 +44,15 @@ private const val DEFAULT_PREVIEW_SPEED = 2f
  * stop. playWhenReady is the listener's intent; only its fall ends the
  * preview. Unit-tested in ClipPreviewStopTest.
  */
+/** Whether a stopped preview's pre-preview position may be seeked back to:
+ *  only while the player still holds the previewed episode. (The stop that
+ *  ends a preview at the episode's own end runs inside the queue advance,
+ *  one main turn before nowPlaying names the next episode.) */
+internal fun previewRestoreApplies(
+    previewKey: Pair<String, String>,
+    nowPlayingKey: Pair<String, String>?
+): Boolean = nowPlayingKey == previewKey
+
 internal fun clipPreviewStopReason(
     switchedEpisode: Boolean,
     playWhenReady: Boolean,
@@ -245,8 +256,32 @@ class ClipSession(
         )
         if (app.player.controller.value?.playWhenReady == true) app.player.pause()
         if (restore) {
-            prePreviewPosition?.let { app.player.seekTo(it, recordHistory = false) }
+            // The speed is a global setting, not the episode's: restore it
+            // now, before the next load reads it.
             prePreviewSpeed?.let { app.player.setSpeed(it) }
+            // The position is the episode's, and this stop can run inside
+            // the queue advance: a preview whose clip end is the episode's
+            // end meets the END_OF_MEDIA_ITEM pause, PlayerConnection's
+            // onEnded -> loadEpisode sets the position flow BEFORE publish()
+            // has switched nowPlaying to the next episode, and the tick
+            // lands here. A seek issued now goes to the NEW item: on the
+            // Pixel 8a the next episode's first saved position was the
+            // previous episode's pre-preview position (89-transition-focus-
+            // stop, leg 7b). Defer one main turn and seek only while the
+            // player still holds the previewed episode. Posted, not run on
+            // this class's scope: dispose() cancels that right after
+            // close(), and leaving the player screen mid-preview must still
+            // restore the position.
+            val key = state.slug to state.guid
+            val target = prePreviewPosition
+            if (target != null) {
+                Handler(Looper.getMainLooper()).post {
+                    val now = app.player.nowPlaying.value
+                    if (previewRestoreApplies(key, now?.let { it.slug to it.guid })) {
+                        app.player.seekTo(target, recordHistory = false)
+                    }
+                }
+            }
         }
         prePreviewPosition = null
         prePreviewSpeed = null
