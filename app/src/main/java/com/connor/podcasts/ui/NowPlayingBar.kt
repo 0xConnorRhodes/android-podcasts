@@ -104,7 +104,7 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(76.dp)
+                            .height(91.dp)
                             .clickable(onClick = onOpenPlayer)
                             .expandPlayerOnDrag(onOpenPlayer)
                             .padding(horizontal = 12.dp)
@@ -114,7 +114,7 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                             title = now.podcast,
                             contentDescription = null,
                             cornerRadius = 8.dp,
-                            modifier = Modifier.size(56.dp)
+                            modifier = Modifier.size(67.dp)
                         )
                         Column(
                             Modifier
@@ -154,10 +154,14 @@ fun NowPlayingBar(onOpenPlayer: () -> Unit, onOpenQueue: () -> Unit) {
                                 )
                             }
                         }
-                        IconButton(onClick = { app.player.togglePlayPause("mini_bar") }) {
+                        IconButton(
+                            onClick = { app.player.togglePlayPause("mini_bar") },
+                            modifier = Modifier.size(58.dp)
+                        ) {
                             Icon(
                                 if (now.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (now.isPlaying) "Pause" else "Play"
+                                contentDescription = if (now.isPlaying) "Pause" else "Play",
+                                modifier = Modifier.size(36.dp)
                             )
                         }
                     }

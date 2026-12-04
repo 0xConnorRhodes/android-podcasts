@@ -1,3 +1,8 @@
+* Mini player bar height matches the Music Player
+<2026-12-04 Fri>
+
+Connor's screenshot: the Podcasts mini player bar read shorter than the Music Player's. The bar's row goes from 76.dp to 91.dp, the artwork from 56.dp to 67.dp, and the play/pause button takes the Music bar's 58.dp button with a 36.dp icon (it was the default IconButton size). Those are the Music Player MiniPlayer's exact values, so the two bars now match. Nothing else changes: the queue button and its badge, the text styles, the 3.dp progress line, tap to open the player, and the expand-on-drag gesture all stay.
+
 * Every pause is attributed in telemetry, the clip preview can no longer stop playback for good, a pulled player:state cannot replace the episode being listened to, device e2e on a real phone (v318)
 <2026-12-03 Thu>
 
