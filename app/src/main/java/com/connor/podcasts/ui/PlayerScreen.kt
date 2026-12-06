@@ -1263,7 +1263,22 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                             )
                             .align(Alignment.CenterHorizontally)
                     )
-                    QueuePage()
+                    QueuePage(
+                        onRowSwipeClaimed = {
+                            // A queue row claimed this touch for a
+                            // horizontal swipe mid-arbitration: whatever
+                            // downward pull the sheet had followed during
+                            // the arbitration window is undone — the sheet
+                            // belongs open, sprung back like the row's
+                            // losing component on the other axis.
+                            scope.launch {
+                                sheetY.animateTo(
+                                    0f,
+                                    spring(stiffness = Spring.StiffnessMediumLow)
+                                )
+                            }
+                        }
+                    )
                 }
             }
         }                   // padded content box
