@@ -123,20 +123,36 @@ SECOND_Y=$(e2e_node_center "E2E Queue Second" | cut -d" " -f2)
 THIRD_Y=$(e2e_node_center "E2E Queue Third" | cut -d" " -f2)
 [ "$SECOND_Y" -lt "$THIRD_Y" ] || { echo "e2e: FAIL — unexpected initial row order" >&2; exit 1; }
 
-# --- 1+2. slow diagonal-down swipe on a row: sheet dismisses, queue intact ----
-# dx is ~24% of the width, dy ~46% of the height: clearly down-dominant,
-# the shape of Connor's failing gesture. The swipe runs 20 s so
-# screenshots can land inside the arbitration window (48dp of travel —
-# reached at ~2.4 s at this rate) while the finger is still down: the
-# first shot should show BOTH the row (dx) and the sheet (dy) displaced;
-# the second, taken after the decision distance, shows the sheet still
-# tracking with the row sprung back (the vertical lock's loser).
-SX=$((W * 30 / 100)); EX=$((W * 54 / 100)); EY=$((SECOND_Y + H * 46 / 100))
-adb_e shell input swipe "$SX" "$SECOND_Y" "$EX" "$EY" 20000 &
+# --- 1+2. diagonal-down drag on a row: sheet dismisses, queue intact --------
+# dx:dy is about 1:2.6 — clearly down-dominant (the arbitration locks
+# horizontal only past 1.73:1 the other way), the shape of Connor's
+# failing gesture. Injected as explicit motion events, not `input
+# swipe`: the drag needs a slow stepped phase through the arbitration
+# window (48dp of travel) so screenshots can land while both components
+# are tracking, then a fast tail so the release velocity passes the
+# sheet's fling commit (a uniformly slow swipe ends below both commit
+# thresholds — fraction ~0.50 < 0.56 and ~0 velocity — and the sheet
+# springs back, which says nothing about the arbitration).
+SX=$((W * 30 / 100)); EX=$((SX + 414)); EY=$((SECOND_Y + H * 46 / 100))
+(
+    adb_e shell input motionevent DOWN "$SX" "$SECOND_Y" >/dev/null 2>&1 || true
+    for i in 1 2 3 4 5 6; do
+        adb_e shell input motionevent MOVE \
+            $((SX + 47 * i / 6)) $((SECOND_Y + 123 * i / 6)) >/dev/null 2>&1 || true
+        sleep 0.18
+    done
+    for i in 1 2 3 4 5 6 7; do
+        adb_e shell input motionevent MOVE \
+            $((SX + 47 + 367 * i / 7)) $((SECOND_Y + 123 + (EY - SECOND_Y - 123) * i / 7)) \
+            >/dev/null 2>&1 || true
+        sleep 0.03
+    done
+    adb_e shell input motionevent UP "$EX" "$EY" >/dev/null 2>&1 || true
+) &
 SWIPE_PID=$!
 sleep 1
 e2e_screenshot 02-mid-gesture-in-window
-sleep 2
+sleep 1
 e2e_screenshot 03-mid-gesture-after-lock
 wait $SWIPE_PID
 sleep 1
