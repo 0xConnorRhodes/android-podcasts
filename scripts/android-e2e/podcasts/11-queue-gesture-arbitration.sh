@@ -6,15 +6,17 @@
 # sideways drift was captured by the row's SwipeToDismissBox (claims on
 # horizontal movement alone): the sheet never dismissed and the episode
 # sometimes got swiped off by accident. The rows now arbitrate
-# direction at touch-slop crossing: only a clearly sideways-dominant
-# drag (|dx| > 1.73 * |dy|) becomes a row swipe; anything steeper
-# belongs to the sheet / list.
+# direction over a 48dp decision distance: only a clearly
+# sideways-dominant drag (|dx| > 1.73 * |dy|) becomes a row swipe;
+# anything steeper belongs to the sheet / list, and while the drag is
+# inside the decision distance both components track the finger (the
+# row follows dx unconsumed, the sheet/list follow dy).
 #
 # Verifies, on the queue sheet:
 #   1. a slow DOWN-DOMINANT DIAGONAL swipe starting on a row dismisses
-#      the sheet, with a mid-gesture screenshot captured while both the
-#      row (horizontal component) and the sheet (vertical component)
-#      are displaced — the no-dead-zone responsiveness check
+#      the sheet, with mid-gesture screenshots captured inside the
+#      arbitration window (both the row and the sheet displaced — the
+#      no-dead-zone responsiveness check) and after the lock
 #   2. the queue is unchanged after that dismissal (episode NOT removed)
 #   3. long-press drag still reorders rows
 #   4. a clean horizontal swipe on a row still removes the episode
@@ -123,13 +125,19 @@ THIRD_Y=$(e2e_node_center "E2E Queue Third" | cut -d" " -f2)
 
 # --- 1+2. slow diagonal-down swipe on a row: sheet dismisses, queue intact ----
 # dx is ~24% of the width, dy ~46% of the height: clearly down-dominant,
-# the shape of Connor's failing gesture. The swipe runs 5 s so a
-# screenshot can land mid-gesture with the finger still down.
+# the shape of Connor's failing gesture. The swipe runs 20 s so
+# screenshots can land inside the arbitration window (48dp of travel —
+# reached at ~2.4 s at this rate) while the finger is still down: the
+# first shot should show BOTH the row (dx) and the sheet (dy) displaced;
+# the second, taken after the decision distance, shows the sheet still
+# tracking with the row sprung back (the vertical lock's loser).
 SX=$((W * 30 / 100)); EX=$((W * 54 / 100)); EY=$((SECOND_Y + H * 46 / 100))
-adb_e shell input swipe "$SX" "$SECOND_Y" "$EX" "$EY" 5000 &
+adb_e shell input swipe "$SX" "$SECOND_Y" "$EX" "$EY" 20000 &
 SWIPE_PID=$!
+sleep 1
+e2e_screenshot 02-mid-gesture-in-window
 sleep 2
-e2e_screenshot 02-mid-gesture-diagonal
+e2e_screenshot 03-mid-gesture-after-lock
 wait $SWIPE_PID
 sleep 1
 e2e_assert_text "Collapse"
@@ -144,41 +152,72 @@ e2e_wait_text "NOW PLAYING" 10
 e2e_wait_text "2 episodes" 10
 e2e_assert_text "E2E Queue Second"
 e2e_assert_text "E2E Queue Third"
-e2e_screenshot 03-queue-intact
+e2e_screenshot 04-queue-intact
 note "queue unchanged after the diagonal dismissal"
 
 # --- 3. long-press drag still reorders ---------------------------------------
-SECOND_Y=$(e2e_node_center "E2E Queue Second" | cut -d" " -f2)
-THIRD_Y=$(e2e_node_center "E2E Queue Third" | cut -d" " -f2)
-CX=$((W / 2))
-TARGET_Y=$((SECOND_Y - 40))
-DRAG_OK=0
-if adb_e shell input draganddrop "$CX" "$THIRD_Y" "$CX" "$TARGET_Y" 2000 >/dev/null 2>&1; then
+# The reorder detector needs the press held past the long-press timeout
+# BEFORE any movement; `input draganddrop`'s built-in hold is shorter
+# than that here (its drag then goes to the sheet and can dismiss it),
+# so lead with explicit motion events (deterministic hold), re-open the
+# sheet and re-measure before every attempt.
+ensure_sheet_open() {
+    if ! e2e_text_on_screen "NOW PLAYING"; then
+        e2e_swipe_player_up
+        e2e_wait_text "NOW PLAYING" 10
+    fi
+}
+third_above_second() {
+    local ty sy
+    ty=$(e2e_node_center "E2E Queue Third" 2>/dev/null | cut -d" " -f2) || return 1
+    sy=$(e2e_node_center "E2E Queue Second" 2>/dev/null | cut -d" " -f2) || return 1
+    [ -n "$ty" ] && [ -n "$sy" ] && [ "$ty" -lt "$sy" ]
+}
+reorder_motionevent() { # HOLD_S
+    ensure_sheet_open
+    local sy ty cx target
+    sy=$(e2e_node_center "E2E Queue Second" | cut -d" " -f2)
+    ty=$(e2e_node_center "E2E Queue Third" | cut -d" " -f2)
+    cx=$((W / 2)); target=$((sy - 40))
+    adb_e shell input motionevent DOWN "$cx" "$ty" >/dev/null 2>&1 || true
+    sleep "$1"
+    local i my
+    for i in $(seq 1 12); do
+        my=$(( ty + (target - ty) * i / 12 ))
+        adb_e shell input motionevent MOVE "$cx" "$my" >/dev/null 2>&1 || true
+        sleep 0.12
+    done
+    adb_e shell input motionevent UP "$cx" "$target" >/dev/null 2>&1 || true
     sleep 2
-    NEW_THIRD_Y=$(e2e_node_center "E2E Queue Third" | cut -d" " -f2)
-    NEW_SECOND_Y=$(e2e_node_center "E2E Queue Second" | cut -d" " -f2)
-    [ "$NEW_THIRD_Y" -lt "$NEW_SECOND_Y" ] && DRAG_OK=1
+    third_above_second
+}
+reorder_draganddrop() {
+    ensure_sheet_open
+    local sy ty cx target
+    sy=$(e2e_node_center "E2E Queue Second" | cut -d" " -f2)
+    ty=$(e2e_node_center "E2E Queue Third" | cut -d" " -f2)
+    cx=$((W / 2)); target=$((sy - 40))
+    adb_e shell input draganddrop "$cx" "$ty" "$cx" "$target" 2000 >/dev/null 2>&1 || true
+    sleep 2
+    third_above_second
+}
+DRAG_OK=0
+reorder_motionevent 1.0 && DRAG_OK=1
+if [ "$DRAG_OK" != "1" ]; then
+    note "motionevent reorder failed; trying draganddrop"
+    reorder_draganddrop && DRAG_OK=1
 fi
 if [ "$DRAG_OK" != "1" ]; then
-    note "draganddrop did not reorder; trying explicit motion events"
-    adb_e shell input motionevent DOWN "$CX" "$THIRD_Y" >/dev/null 2>&1 || true
-    sleep 0.9
-    for i in 1 2 3 4 5 6 7 8 9 10; do
-        MY=$(( THIRD_Y + (TARGET_Y - THIRD_Y) * i / 10 ))
-        adb_e shell input motionevent MOVE "$CX" "$MY" >/dev/null 2>&1 || true
-        sleep 0.15
-    done
-    adb_e shell input motionevent UP "$CX" "$TARGET_Y" >/dev/null 2>&1 || true
-    sleep 2
-    NEW_THIRD_Y=$(e2e_node_center "E2E Queue Third" | cut -d" " -f2)
-    NEW_SECOND_Y=$(e2e_node_center "E2E Queue Second" | cut -d" " -f2)
-    [ "$NEW_THIRD_Y" -lt "$NEW_SECOND_Y" ] && DRAG_OK=1
+    note "draganddrop reorder failed; retrying motionevent with a longer hold"
+    reorder_motionevent 1.4 && DRAG_OK=1
 fi
 [ "$DRAG_OK" = "1" ] || { echo "e2e: FAIL — long-press drag did not reorder the queue" >&2; exit 1; }
-e2e_screenshot 04-reordered
+ensure_sheet_open
+e2e_screenshot 05-reordered
 note "long-press drag reordered Third above Second"
 
 # --- 4. clean horizontal swipe removes the episode ----------------------------
+ensure_sheet_open
 THIRD_Y=$(e2e_node_center "E2E Queue Third" | cut -d" " -f2)
 adb_e shell input swipe $((W * 83 / 100)) "$THIRD_Y" $((W * 14 / 100)) "$THIRD_Y" 300
 sleep 1
@@ -188,7 +227,7 @@ if e2e_text_on_screen "E2E Queue Third"; then
     exit 1
 fi
 e2e_assert_text "E2E Queue Second"
-e2e_screenshot 05-after-remove
+e2e_screenshot 06-after-remove
 note "horizontal swipe removed the episode"
 
 # --- 5. straight-down swipe on the remaining row dismisses --------------------
