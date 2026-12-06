@@ -1,14 +1,13 @@
 package com.connor.podcasts.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.changedToUpOrCanceled
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -49,7 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
@@ -66,7 +64,7 @@ import com.connor.podcasts.data.Subscription
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sign
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** Total-duration label for the page header: "1h 37m" / "42m" / "38s". */
@@ -378,12 +376,29 @@ private fun ArbitratedRowSwipe(
     content: @Composable () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val offsetX = remember { Animatable(0f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
     var widthPx by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
+
+    /** Spring / fling the row to [target], cancelling any settle in flight. */
+    fun settle(target: Float, spec: AnimationSpec<Float>, onDone: (() -> Unit)? = null) {
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            animate(offsetX, target, spec) { value, _ -> offsetX = value }
+            onDone?.invoke()
+        }
+    }
+    val springBack: () -> Unit = {
+        settle(0f, spring(stiffness = Spring.StiffnessMediumLow))
+    }
+
     // A reorder drag starting on this row takes the row over
     // completely; drop any arbitration offset it may carry.
     LaunchedEffect(enabled) {
-        if (!enabled) offsetX.snapTo(0f)
+        if (!enabled) {
+            settleJob?.cancel()
+            offsetX = 0f
+        }
     }
     Box(
         Modifier
@@ -393,17 +408,102 @@ private fun ArbitratedRowSwipe(
         background()
         Box(
             Modifier
-                .graphicsLayer { translationX = offsetX.value }
+                .graphicsLayer { translationX = offsetX }
                 .then(
                     if (enabled) {
                         Modifier.pointerInput(Unit) {
-                            detectQueueRowSwipe(
-                                offsetX = offsetX,
-                                settleScope = scope,
-                                widthPx = { widthPx },
-                                onClaimHorizontal = onClaimHorizontal,
-                                onRemove = onRemove
-                            )
+                            awaitEachGesture {
+                                settleJob?.cancel()
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                var lock = RowDragLock.UNDECIDED
+                                val velocityTracker = VelocityTracker()
+                                velocityTracker.addPosition(down.uptimeMillis, down.position)
+                                var springBackOnly = false
+                                var ended = false
+                                while (!ended) {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.size > 1) {
+                                        // A second finger ends the arbitration
+                                        // (multi-touch belongs to other
+                                        // detectors): yield without having
+                                        // consumed anything, and never let the
+                                        // partial drag dismiss the row.
+                                        springBackOnly = true
+                                        break
+                                    }
+                                    val change = event.changes
+                                        .firstOrNull { it.id == down.id } ?: break
+                                    velocityTracker.addPosition(
+                                        change.uptimeMillis, change.position
+                                    )
+                                    if (change.previousPressed && !change.pressed) {
+                                        ended = true
+                                        break
+                                    }
+                                    val dx = change.position.x - down.position.x
+                                    val dy = change.position.y - down.position.y
+                                    when (lock) {
+                                        RowDragLock.UNDECIDED -> {
+                                            val travel = hypot(dx, dy)
+                                            val heldForLongPress =
+                                                change.uptimeMillis - down.uptimeMillis >=
+                                                    viewConfiguration.longPressTimeoutMillis
+                                            if (heldForLongPress &&
+                                                travel < viewConfiguration.touchSlop
+                                            ) {
+                                                lock = RowDragLock.YIELDED
+                                            } else if (travel >= viewConfiguration.touchSlop) {
+                                                lock = queueRowDragLock(dx, dy)
+                                                if (lock == RowDragLock.HORIZONTAL) {
+                                                    onClaimHorizontal()
+                                                    change.consume()
+                                                    offsetX = dx
+                                                } else {
+                                                    springBack()
+                                                }
+                                            } else {
+                                                // Arbitration window: follow the
+                                                // horizontal component, consume
+                                                // nothing, so the vertical
+                                                // component reaches the list /
+                                                // sheet untouched.
+                                                offsetX = dx
+                                            }
+                                        }
+                                        RowDragLock.HORIZONTAL -> {
+                                            change.consume()
+                                            offsetX = dx
+                                        }
+                                        RowDragLock.VERTICAL, RowDragLock.YIELDED -> Unit
+                                    }
+                                }
+                                when (lock) {
+                                    RowDragLock.HORIZONTAL -> {
+                                        val current = offsetX
+                                        val velocityX = velocityTracker.calculateVelocity().x
+                                        val direction = when {
+                                            current != 0f -> sign(current)
+                                            else -> sign(velocityX)
+                                        }
+                                        val pastDistance =
+                                            widthPx > 0f && abs(current) > widthPx * 0.25f
+                                        val flung = abs(velocityX) > 500f &&
+                                            sign(velocityX) == direction &&
+                                            abs(current) > viewConfiguration.touchSlop
+                                        if (!springBackOnly && direction != 0f &&
+                                            (pastDistance || flung)
+                                        ) {
+                                            settle(direction * widthPx, tween(180)) { onRemove() }
+                                        } else {
+                                            springBack()
+                                        }
+                                    }
+                                    RowDragLock.UNDECIDED -> {
+                                        if (offsetX != 0f) springBack()
+                                    }
+                                    RowDragLock.VERTICAL, RowDragLock.YIELDED -> Unit
+                                }
+                            }
                         }
                     } else {
                         Modifier
@@ -411,115 +511,6 @@ private fun ArbitratedRowSwipe(
                 )
         ) {
             content()
-        }
-    }
-}
-
-private suspend fun PointerInputScope.detectQueueRowSwipe(
-    offsetX: Animatable<Float, AnimationVector1D>,
-    settleScope: CoroutineScope,
-    widthPx: () -> Float,
-    onClaimHorizontal: () -> Unit,
-    onRemove: () -> Unit
-) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        var lock = RowDragLock.UNDECIDED
-        val velocityTracker = VelocityTracker()
-        velocityTracker.addPosition(down.uptimeMillis, down.position)
-        var springBackOnly = false
-        var ended = false
-        while (!ended) {
-            val event = awaitPointerEvent()
-            if (event.changes.size > 1) {
-                // A second finger ends the arbitration (the two-finger
-                // tap detector and friends own multi-touch): yield
-                // without having consumed anything, and never let the
-                // partial drag dismiss the row.
-                springBackOnly = true
-                break
-            }
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            velocityTracker.addPosition(change.uptimeMillis, change.position)
-            if (change.changedToUpOrCanceled()) {
-                ended = true
-                break
-            }
-            val dx = change.position.x - down.position.x
-            val dy = change.position.y - down.position.y
-            when (lock) {
-                RowDragLock.UNDECIDED -> {
-                    val travel = hypot(dx, dy)
-                    val heldForLongPress =
-                        change.uptimeMillis - down.uptimeMillis >=
-                            viewConfiguration.longPressTimeoutMillis
-                    if (heldForLongPress && travel < touchSlop) {
-                        lock = RowDragLock.YIELDED
-                    } else if (travel >= touchSlop) {
-                        lock = queueRowDragLock(dx, dy)
-                        if (lock == RowDragLock.HORIZONTAL) {
-                            onClaimHorizontal()
-                            change.consume()
-                            offsetX.snapTo(dx)
-                        } else {
-                            settleScope.launch {
-                                offsetX.animateTo(
-                                    0f,
-                                    spring(stiffness = Spring.StiffnessMediumLow)
-                                )
-                            }
-                        }
-                    } else {
-                        // Arbitration window: follow the horizontal
-                        // component, consume nothing, so the vertical
-                        // component reaches the list / sheet untouched.
-                        offsetX.snapTo(dx)
-                    }
-                }
-                RowDragLock.HORIZONTAL -> {
-                    change.consume()
-                    offsetX.snapTo(dx)
-                }
-                RowDragLock.VERTICAL, RowDragLock.YIELDED -> Unit
-            }
-        }
-        when (lock) {
-            RowDragLock.HORIZONTAL -> {
-                val width = widthPx()
-                val current = offsetX.value
-                val velocityX = velocityTracker.calculateVelocity().x
-                val direction = when {
-                    current != 0f -> sign(current)
-                    else -> sign(velocityX)
-                }
-                val pastDistance = width > 0f && abs(current) > width * 0.25f
-                val flung = abs(velocityX) > 500f &&
-                    sign(velocityX) == direction && abs(current) > touchSlop
-                if (!springBackOnly && direction != 0f && (pastDistance || flung)) {
-                    settleScope.launch {
-                        offsetX.animateTo(direction * width, tween(180))
-                        onRemove()
-                    }
-                } else {
-                    settleScope.launch {
-                        offsetX.animateTo(
-                            0f,
-                            spring(stiffness = Spring.StiffnessMediumLow)
-                        )
-                    }
-                }
-            }
-            RowDragLock.UNDECIDED -> {
-                if (offsetX.value != 0f) {
-                    settleScope.launch {
-                        offsetX.animateTo(
-                            0f,
-                            spring(stiffness = Spring.StiffnessMediumLow)
-                        )
-                    }
-                }
-            }
-            RowDragLock.VERTICAL, RowDragLock.YIELDED -> Unit
         }
     }
 }
