@@ -1,3 +1,8 @@
+* Queue sheet: a diagonal-down swipe on a row dismisses the sheet instead of swiping the row
+<2026-12-06 Sun>
+
+Connor's video: with the Up Next sheet open, a downward swipe that starts on a queue row with slight sideways drift got captured by the row's swipe-to-dismiss. The sheet never dismissed, and the episode sometimes got swiped off the queue by accident. The rows no longer use Material3's SwipeToDismissBox, whose anchored draggable claims a gesture on horizontal movement alone. A custom container arbitrates direction at the start of every row touch: while the drag is inside touch slop the row already follows the finger's horizontal component and the sheet and list follow the vertical component (nothing is consumed, so there is no dead zone), and at slop crossing the total displacement decides once, stickily. Only a clearly sideways-dominant drag (within about 30 degrees of horizontal, |dx| > 1.73 * |dy|) becomes a row swipe; anything steeper belongs to the sheet, which dismisses with the queue untouched while the row springs back. A horizontal claim also springs the sheet back the few pixels it had followed. Release commits a removal past the same rule as before (25% of the row width, or a fling). Long-press reorder, taps, list scrolling, and the sheet's other drags are unchanged.
+
 * Mini player bar height matches the Music Player (v319)
 <2026-12-04 Fri>
 
