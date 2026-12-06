@@ -384,7 +384,7 @@ private fun ArbitratedRowSwipe(
     fun settle(target: Float, spec: AnimationSpec<Float>, onDone: (() -> Unit)? = null) {
         settleJob?.cancel()
         settleJob = scope.launch {
-            animate(offsetX, target, spec) { value, _ -> offsetX = value }
+            animate(offsetX, target, animationSpec = spec) { value, _ -> offsetX = value }
             onDone?.invoke()
         }
     }
