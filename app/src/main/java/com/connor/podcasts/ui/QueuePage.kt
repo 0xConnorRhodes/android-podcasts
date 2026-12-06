@@ -321,12 +321,14 @@ internal enum class RowDragLock { UNDECIDED, HORIZONTAL, VERTICAL, YIELDED }
  * Horizontal dominance a row drag needs before it may become a swipe:
  * the drag must sit within about 30 degrees of horizontal
  * (|dx| > 1.73 * |dy|; tan(30°) ≈ 0.577). Anything steeper belongs to
- * the sheet / list. The decision uses the total displacement at the
- * moment the drag first crosses touch slop and is sticky for the rest
- * of the touch (the same latch principle as the sheet drag in
- * PlayerScreen): a swipe that starts clearly sideways and turns
- * downward stays a row swipe, and a downward swipe with slight
- * sideways drift never becomes one.
+ * the sheet / list. The decision uses the total displacement when the
+ * drag reaches the arbitration decision distance (48dp, see
+ * [ArbitratedRowSwipe]) and is sticky for the rest of the touch (the
+ * same latch principle as the sheet drag in PlayerScreen): a swipe
+ * that starts clearly sideways and turns downward stays a row swipe,
+ * and a downward swipe with slight sideways drift never becomes one.
+ * A release inside the decision distance decides by the final
+ * displacement instead, so short flicks keep working.
  */
 internal const val QUEUE_ROW_HORIZONTAL_DOMINANCE = 1.73f
 
@@ -345,13 +347,16 @@ internal fun queueRowDragLock(dx: Float, dy: Float): RowDragLock =
  * with slight sideways drift got captured by the row, the sheet never
  * dismissed, and the episode sometimes got swiped off by accident.
  *
- * - While the direction is UNDECIDED (drag inside touch slop) the row
- *   already follows the finger's horizontal component, and nothing is
- *   consumed, so the list scroll and the sheet's nested-scroll pull
- *   follow the vertical component exactly as they do for a drag that
- *   starts off a row. No dead zone: both surfaces track from the
- *   first pixel of movement.
- * - At slop crossing the total displacement decides the lock (see
+ * - While the direction is UNDECIDED (drag inside the decision
+ *   distance, 48dp of travel — deliberately larger than touch slop,
+ *   so both components have room to be seen moving, and smaller than
+ *   the sheet's 56dp commit distance, so the sheet can never commit
+ *   during arbitration) the row already follows the finger's
+ *   horizontal component, and nothing is consumed, so the list scroll
+ *   and the sheet's nested-scroll pull follow the vertical component
+ *   exactly as they do for a drag that starts off a row. No dead
+ *   zone: both surfaces track from the first pixel of movement.
+ * - At the decision distance the total displacement decides the lock (see
  *   [queueRowDragLock]). HORIZONTAL: this detector consumes the rest
  *   of the gesture, the row tracks the finger 1:1, and
  *   [onClaimHorizontal] fires once so the sheet springs back the few
@@ -412,6 +417,14 @@ private fun ArbitratedRowSwipe(
                 .then(
                     if (enabled) {
                         Modifier.pointerInput(Unit) {
+                            // Arbitration decision distance: both gesture
+                            // components track the finger until the drag
+                            // has travelled this far, then the direction
+                            // locks. Larger than touch slop so the
+                            // tracking is visible; smaller than the
+                            // sheet's 56dp commit distance so the sheet
+                            // never commits mid-arbitration.
+                            val decisionPx = 48.dp.toPx()
                             awaitEachGesture {
                                 settleJob?.cancel()
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -419,6 +432,8 @@ private fun ArbitratedRowSwipe(
                                 val velocityTracker = VelocityTracker()
                                 velocityTracker.addPosition(down.uptimeMillis, down.position)
                                 var springBackOnly = false
+                                var lastDx = 0f
+                                var lastDy = 0f
                                 var ended = false
                                 while (!ended) {
                                     val event = awaitPointerEvent()
@@ -436,12 +451,14 @@ private fun ArbitratedRowSwipe(
                                     velocityTracker.addPosition(
                                         change.uptimeMillis, change.position
                                     )
+                                    val dx = change.position.x - down.position.x
+                                    val dy = change.position.y - down.position.y
+                                    lastDx = dx
+                                    lastDy = dy
                                     if (change.previousPressed && !change.pressed) {
                                         ended = true
                                         break
                                     }
-                                    val dx = change.position.x - down.position.x
-                                    val dy = change.position.y - down.position.y
                                     when (lock) {
                                         RowDragLock.UNDECIDED -> {
                                             val travel = hypot(dx, dy)
@@ -452,7 +469,7 @@ private fun ArbitratedRowSwipe(
                                                 travel < viewConfiguration.touchSlop
                                             ) {
                                                 lock = RowDragLock.YIELDED
-                                            } else if (travel >= viewConfiguration.touchSlop) {
+                                            } else if (travel >= decisionPx) {
                                                 lock = queueRowDragLock(dx, dy)
                                                 if (lock == RowDragLock.HORIZONTAL) {
                                                     onClaimHorizontal()
@@ -477,6 +494,18 @@ private fun ArbitratedRowSwipe(
                                         RowDragLock.VERTICAL, RowDragLock.YIELDED -> Unit
                                     }
                                 }
+                                if (lock == RowDragLock.UNDECIDED) {
+                                    // Released inside the decision distance:
+                                    // decide by the final displacement, so a
+                                    // short sideways flick still swipes the
+                                    // row (the old box claimed those at
+                                    // touch slop) and a short downward flick
+                                    // stays the sheet's.
+                                    lock = queueRowDragLock(lastDx, lastDy)
+                                    if (lock == RowDragLock.HORIZONTAL) {
+                                        onClaimHorizontal()
+                                    }
+                                }
                                 when (lock) {
                                     RowDragLock.HORIZONTAL -> {
                                         val current = offsetX
@@ -498,10 +527,10 @@ private fun ArbitratedRowSwipe(
                                             springBack()
                                         }
                                     }
-                                    RowDragLock.UNDECIDED -> {
+                                    RowDragLock.VERTICAL -> {
                                         if (offsetX != 0f) springBack()
                                     }
-                                    RowDragLock.VERTICAL, RowDragLock.YIELDED -> Unit
+                                    RowDragLock.UNDECIDED, RowDragLock.YIELDED -> Unit
                                 }
                             }
                         }
