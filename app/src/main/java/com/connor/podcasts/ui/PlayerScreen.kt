@@ -1263,22 +1263,11 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                             )
                             .align(Alignment.CenterHorizontally)
                     )
-                    QueuePage(
-                        onRowSwipeClaimed = {
-                            // A queue row claimed this touch for a
-                            // horizontal swipe mid-arbitration: whatever
-                            // downward pull the sheet had followed during
-                            // the arbitration window is undone — the sheet
-                            // belongs open, sprung back like the row's
-                            // losing component on the other axis.
-                            scope.launch {
-                                sheetY.animateTo(
-                                    0f,
-                                    spring(stiffness = Spring.StiffnessMediumLow)
-                                )
-                            }
-                        }
-                    )
+                    // A queue row that claims its touch for a horizontal
+                    // swipe mid-arbitration puts the sheet back where that
+                    // drag started: open, like any sheet drag released
+                    // short of the commit distance.
+                    QueuePage(onRowSwipeClaimed = openSheet)
                 }
             }
         }                   // padded content box
