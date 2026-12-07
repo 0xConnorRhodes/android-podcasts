@@ -57,6 +57,8 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -362,8 +364,17 @@ internal fun queueRowDragLock(dx: Float, dy: Float): RowDragLock =
  * long-press timeout turned into a reorder when the timeout passed:
  * the row lifted and ate the gesture. Moving past slop before the
  * timeout is the platform's own long-press cancellation rule.
+ *
+ * [toRoot] maps a pointer position from this node's space to the window's.
+ * The node rides on the sheet and, inside the arbitration window, on the
+ * row's own translation, so a displacement taken between two moments in
+ * the local space is short by however far the row moved in between
+ * (measured on the phone pool AVD: a 29px drag read as 19px, and a 73px
+ * one as 41px, never reaching the decision distance). Per-event deltas
+ * ([PointerInputChange.positionChange]) are exact; positions are not.
  */
 internal suspend fun PointerInputScope.detectReorderDragAfterLongPress(
+    toRoot: (Offset) -> Offset = { it },
     onDragStart: () -> Unit,
     onDragEnd: () -> Unit,
     onDragCancel: () -> Unit,
@@ -372,12 +383,11 @@ internal suspend fun PointerInputScope.detectReorderDragAfterLongPress(
     awaitEachGesture {
         try {
             val down = awaitFirstDown(requireUnconsumed = false)
+            val downRoot = toRoot(down.position)
             val longPress = awaitLongPressOrCancellation(down.id)
                 ?: return@awaitEachGesture
-            val travelled = hypot(
-                longPress.position.x - down.position.x,
-                longPress.position.y - down.position.y
-            )
+            val at = toRoot(longPress.position)
+            val travelled = hypot(at.x - downRoot.x, at.y - downRoot.y)
             if (travelled > viewConfiguration.touchSlop) return@awaitEachGesture
             onDragStart()
             val released = drag(longPress.id) { change ->
@@ -443,6 +453,14 @@ internal suspend fun PointerInputScope.detectReorderDragAfterLongPress(
  *   the old SwipeToDismissBox used (offset beyond 25% of the row
  *   width, or a fling in the offset's direction); otherwise the row
  *   springs back to rest.
+ * - Displacement is the running sum of the per-event deltas, not the
+ *   distance from the down's position. This node's space moves under the
+ *   finger: the row's own translation inside the window, the sheet's
+ *   while a drag pulls it. Positions read in it lag (29px of drag looked
+ *   like 19px and a 73px one like 41px on the phone pool AVD, so no drag
+ *   ever reached the decision distance and nothing ever locked), while
+ *   [PointerInputChange.positionChange] subtracts the same current offset
+ *   from both of its positions and is exact.
  */
 @Composable
 internal fun ArbitratedRowSwipe(
@@ -511,10 +529,10 @@ internal fun ArbitratedRowSwipe(
                         // settle the release had just launched.
                         settleJob?.cancel()
                         val velocityTracker = VelocityTracker()
-                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+                        velocityTracker.addPosition(down.uptimeMillis, Offset.Zero)
                         var lock = RowDragLock.UNDECIDED
-                        var lastDx = 0f
-                        var lastDy = 0f
+                        var dx = 0f
+                        var dy = 0f
                         // The lift arrived already consumed: a system cancel
                         // (ACTION_CANCEL arrives as a synthetic consumed
                         // lift), never a commit.
@@ -523,13 +541,12 @@ internal fun ArbitratedRowSwipe(
                             val event = awaitPointerEvent()
                             val change = event.changes
                                 .firstOrNull { it.id == down.id } ?: break
+                            val delta = change.positionChange()
+                            dx += delta.x
+                            dy += delta.y
                             velocityTracker.addPosition(
-                                change.uptimeMillis, change.position
+                                change.uptimeMillis, Offset(dx, dy)
                             )
-                            val dx = change.position.x - down.position.x
-                            val dy = change.position.y - down.position.y
-                            lastDx = dx
-                            lastDy = dy
                             if (change.previousPressed && !change.pressed) {
                                 cancelled = change.isConsumed
                                 break
@@ -588,8 +605,8 @@ internal fun ArbitratedRowSwipe(
                             // row (the old box claimed those at touch
                             // slop) and a short downward flick stays
                             // the sheet's.
-                            lock = if (abs(lastDx) > touchSlop) {
-                                queueRowDragLock(lastDx, lastDy)
+                            lock = if (abs(dx) > touchSlop) {
+                                queueRowDragLock(dx, dy)
                             } else {
                                 RowDragLock.VERTICAL
                             }
@@ -652,6 +669,10 @@ private fun QueueRows(
     LazyColumn(modifier = modifier) {
         items(entries, key = { it.item.key }) { entry ->
             val isDragging = entry.item.key == draggingKey
+            // This row's pointer coordinates (same node space as its reorder
+            // pointerInput: both sit just outside the trailing padding), for
+            // mapping a pointer position to the window.
+            var rowCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
             ArbitratedRowSwipe(
                 enabled = !isDragging,
                 onClaimHorizontal = onClaimHorizontal,
@@ -697,6 +718,9 @@ private fun QueueRows(
                         .clickable { onOpen(entry) }
                         .pointerInput(entry.item.key) {
                             detectReorderDragAfterLongPress(
+                                toRoot = { position ->
+                                    rowCoordinates?.localToRoot(position) ?: position
+                                },
                                 onDragStart = {
                                     draggingKey = entry.item.key
                                     dragOffset = 0f
@@ -732,6 +756,7 @@ private fun QueueRows(
                                 }
                             )
                         }
+                        .onGloballyPositioned { rowCoordinates = it }
                         .padding(horizontal = 8.dp)
                 ) {
                     Icon(
