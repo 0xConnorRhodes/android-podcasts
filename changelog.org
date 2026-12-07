@@ -1,4 +1,4 @@
-* Queue survives an app update: the queue page no longer deletes stored entries, and an unreadable stored queue is an error, not an empty list
+* Queue survives an app update: the queue page no longer deletes stored entries, and an unreadable stored queue is an error, not an empty list (v322)
 
 Connor's report: installing an update wiped the Up Next queue while
 the currently playing episode carried over. The stored queue itself
