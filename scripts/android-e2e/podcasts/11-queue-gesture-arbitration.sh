@@ -136,7 +136,12 @@ note "queued Second and Third"
 # player, so pause whatever is playing before the dump-heavy steps
 # (nothing is paused twice: the button reads Play once paused).
 pause_if_playing() {
-    if e2e_text_on_screen "Pause"; then
+    # The media session first: it needs no dump, and a dump is exactly what
+    # a running ticker starves. The API 35 pool image ignores the dispatch
+    # for a Media3 session, so a Pause button still on screen is tapped too.
+    adb_e shell cmd media_session dispatch pause >/dev/null 2>&1 || true
+    sleep 2
+    if e2e_text_on_screen "Pause" 2>/dev/null; then
         e2e_tap_text "Pause"
         e2e_wait_gone "Pause" 10
         sleep 3
