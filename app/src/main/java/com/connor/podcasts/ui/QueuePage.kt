@@ -9,7 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,8 +48,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
@@ -65,6 +71,7 @@ import com.connor.podcasts.data.Subscription
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sign
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -316,7 +323,7 @@ fun QueuePage(onRowSwipeClaimed: () -> Unit = {}) {
 }
 
 /** Direction a queue-row touch has locked to. Decided once per touch. */
-internal enum class RowDragLock { UNDECIDED, HORIZONTAL, VERTICAL, YIELDED }
+internal enum class RowDragLock { UNDECIDED, HORIZONTAL, VERTICAL }
 
 /**
  * Horizontal dominance a row drag needs before it may become a swipe:
@@ -341,6 +348,59 @@ internal fun queueRowDragLock(dx: Float, dy: Float): RowDragLock =
     }
 
 /**
+ * The reorder gesture: press and hold, then drag. This is
+ * [detectDragGesturesAfterLongPress] with one guard. The long press
+ * arms the reorder only while the finger stays within touch slop
+ * until the timeout.
+ *
+ * The stock detector ignores movement: it cancels only on a lifted or
+ * consumed pointer, so any touch still down at the timeout became a
+ * reorder. That was harmless while SwipeToDismissBox consumed the
+ * first sideways pixels of a drag, but nothing consumes the
+ * arbitration window now (see [ArbitratedRowSwipe]), so a swipe or a
+ * pull on the sheet that was slower than the decision distance per
+ * long-press timeout turned into a reorder when the timeout passed:
+ * the row lifted and ate the gesture. Moving past slop before the
+ * timeout is the platform's own long-press cancellation rule.
+ */
+internal suspend fun PointerInputScope.detectReorderDragAfterLongPress(
+    onDragStart: () -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
+    onDrag: (change: PointerInputChange, dragAmount: Offset) -> Unit
+) {
+    awaitEachGesture {
+        try {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val longPress = awaitLongPressOrCancellation(down.id)
+                ?: return@awaitEachGesture
+            val travelled = hypot(
+                longPress.position.x - down.position.x,
+                longPress.position.y - down.position.y
+            )
+            if (travelled > viewConfiguration.touchSlop) return@awaitEachGesture
+            onDragStart()
+            val released = drag(longPress.id) { change ->
+                onDrag(change, change.positionChange())
+                change.consume()
+            }
+            if (released) {
+                // A reorder that ends on the lift must not also count as a tap.
+                for (change in currentEvent.changes) {
+                    if (change.changedToUp()) change.consume()
+                }
+                onDragEnd()
+            } else {
+                onDragCancel()
+            }
+        } catch (c: CancellationException) {
+            onDragCancel()
+            throw c
+        }
+    }
+}
+
+/**
  * Swipe-to-dismiss container for one queue row, with direction
  * arbitration against the queue sheet's vertical drag. Replaces
  * Material3's SwipeToDismissBox, whose anchored draggable claims a
@@ -349,9 +409,9 @@ internal fun queueRowDragLock(dx: Float, dy: Float): RowDragLock =
  * dismissed, and the episode sometimes got swiped off by accident.
  *
  * - While the direction is UNDECIDED (drag inside the decision
- *   distance, 48dp of travel — deliberately larger than touch slop,
- *   so both components have room to be seen moving, and smaller than
- *   the sheet's 56dp commit distance, so the sheet can never commit
+ *   distance, 48dp of travel: larger than touch slop, so both
+ *   components have room to be seen moving, and smaller than the
+ *   sheet's 56dp commit distance, so the sheet can never commit
  *   during arbitration) the row already follows the finger's
  *   horizontal component, and nothing is consumed, so the list scroll
  *   and the sheet's nested-scroll pull follow the vertical component
@@ -362,26 +422,30 @@ internal fun queueRowDragLock(dx: Float, dy: Float): RowDragLock =
  *   of the gesture, the row tracks the finger 1:1, and
  *   [onClaimHorizontal] fires once so the sheet springs back the few
  *   pixels it followed. VERTICAL: the row springs back to rest and
- *   never touches the gesture again; the sheet / list machinery owns
- *   it outright, so a diagonal-down swipe dismisses the sheet with
- *   the queue untouched.
- * - A press still held at the long-press timeout with sub-slop travel
- *   YIELDS: the row content's long-press reorder detector owns the
- *   gesture from there.
+ *   this detector is out for the rest of the touch; the sheet / list
+ *   machinery owns it outright, so a diagonal-down swipe dismisses
+ *   the sheet with the queue untouched.
+ * - A release inside the decision distance decides by the final
+ *   displacement (a sideways flick has to clear touch slop to count),
+ *   so short flicks keep working.
+ * - The reorder long press lives in [content] (see
+ *   [detectReorderDragAfterLongPress]). When it takes the touch this
+ *   detector drops its offset and sits out: [enabled] turns false and
+ *   the content consumes every drag move. The modifier itself stays
+ *   attached either way. A pointerInput detached mid-gesture gets a
+ *   cancel dispatched to every pointer input beneath it in the hit
+ *   path (Compose ui's
+ *   HitPathTracker.removeDetachedPointerInputModifierNodes), and the
+ *   reorder detector lives in that subtree, so swapping this modifier
+ *   off on drag start killed the reorder the moment it began (A/B
+ *   against main, 2026-12-06).
  * - Release after a horizontal lock dismisses past the commit rule
  *   the old SwipeToDismissBox used (offset beyond 25% of the row
  *   width, or a fling in the offset's direction); otherwise the row
  *   springs back to rest.
- * - The arbitration filter stays attached even while the row is the
- *   reorder-dragged row ([enabled] false): it drains the touch
- *   unconsumed and sits out. Detaching a pointerInput mid-gesture
- *   cancels the gesture for the whole subtree, and the reorder
- *   detector lives in that subtree (the content), so swapping the
- *   modifier off on drag start killed the reorder drag the moment it
- *   began (A/B-verified against main, 2026-12-06).
  */
 @Composable
-private fun ArbitratedRowSwipe(
+internal fun ArbitratedRowSwipe(
     enabled: Boolean,
     onClaimHorizontal: () -> Unit,
     onRemove: () -> Unit,
@@ -392,6 +456,10 @@ private fun ArbitratedRowSwipe(
     val enabledState = rememberUpdatedState(enabled)
     var offsetX by remember { mutableFloatStateOf(0f) }
     var widthPx by remember { mutableFloatStateOf(0f) }
+    // A dismissal is flying the row out: it is leaving, so a fresh
+    // touch on it is ignored until it is gone, instead of cancelling the
+    // fly-out and stranding the row off screen.
+    var dismissing by remember { mutableStateOf(false) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
 
     /** Spring / fling the row to [target], cancelling any settle in flight. */
@@ -432,43 +500,27 @@ private fun ArbitratedRowSwipe(
                     // sheet's 56dp commit distance so the sheet
                     // never commits mid-arbitration.
                     val decisionPx = 48.dp.toPx()
+                    val touchSlop = viewConfiguration.touchSlop
                     awaitEachGesture {
-                        settleJob?.cancel()
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (!enabledState.value) {
-                            // This row is the reorder-dragged row: the
-                            // content's long-press detector owns the
-                            // touch. Drain it unconsumed and sit out
-                            // (see the class doc: the filter must not
-                            // detach mid-gesture).
-                            var drained = false
-                            while (!drained) {
-                                val e = awaitPointerEvent()
-                                val c = e.changes.firstOrNull { it.id == down.id }
-                                if (c == null || (c.previousPressed && !c.pressed)) {
-                                    drained = true
-                                }
-                            }
-                            return@awaitEachGesture
-                        }
-                        var lock = RowDragLock.UNDECIDED
+                        if (dismissing || !enabledState.value) return@awaitEachGesture
+                        // A new touch takes over from any settle still in
+                        // flight. Only here: the block runs again as soon
+                        // as a gesture ends (before the next down), so
+                        // cancelling at the top of the block killed every
+                        // settle the release had just launched.
+                        settleJob?.cancel()
                         val velocityTracker = VelocityTracker()
                         velocityTracker.addPosition(down.uptimeMillis, down.position)
-                        var springBackOnly = false
+                        var lock = RowDragLock.UNDECIDED
                         var lastDx = 0f
                         var lastDy = 0f
-                        var ended = false
-                        while (!ended) {
+                        // The lift arrived already consumed: a system cancel
+                        // (ACTION_CANCEL arrives as a synthetic consumed
+                        // lift), never a commit.
+                        var cancelled = false
+                        while (true) {
                             val event = awaitPointerEvent()
-                            if (event.changes.size > 1) {
-                                // A second finger ends the arbitration
-                                // (multi-touch belongs to other
-                                // detectors): yield without having
-                                // consumed anything, and never let the
-                                // partial drag dismiss the row.
-                                springBackOnly = true
-                                break
-                            }
                             val change = event.changes
                                 .firstOrNull { it.id == down.id } ?: break
                             velocityTracker.addPosition(
@@ -479,81 +531,91 @@ private fun ArbitratedRowSwipe(
                             lastDx = dx
                             lastDy = dy
                             if (change.previousPressed && !change.pressed) {
-                                ended = true
+                                cancelled = change.isConsumed
                                 break
                             }
-                            when (lock) {
-                                RowDragLock.UNDECIDED -> {
-                                    val travel = hypot(dx, dy)
-                                    val heldForLongPress =
-                                        change.uptimeMillis - down.uptimeMillis >=
-                                            viewConfiguration.longPressTimeoutMillis
-                                    if (heldForLongPress &&
-                                        travel < viewConfiguration.touchSlop
-                                    ) {
-                                        lock = RowDragLock.YIELDED
-                                    } else if (travel >= decisionPx) {
-                                        lock = queueRowDragLock(dx, dy)
-                                        if (lock == RowDragLock.HORIZONTAL) {
-                                            onClaimHorizontal()
-                                            change.consume()
-                                            offsetX = dx
-                                        } else {
-                                            springBack()
-                                        }
-                                    } else {
-                                        // Arbitration window: follow the
-                                        // horizontal component, consume
-                                        // nothing, so the vertical
-                                        // component reaches the list /
-                                        // sheet untouched.
-                                        offsetX = dx
-                                    }
-                                }
-                                RowDragLock.HORIZONTAL -> {
+                            if (!enabledState.value || change.isConsumed) {
+                                // The content's long-press reorder took
+                                // this touch (it consumes from its first
+                                // drag move; `enabled` flips a frame
+                                // later). Leave the gesture to it.
+                                settleJob?.cancel()
+                                offsetX = 0f
+                                return@awaitEachGesture
+                            }
+                            if (event.changes.size > 1) {
+                                // A second finger ends the arbitration
+                                // (multi-touch belongs to other
+                                // detectors): the row springs back and
+                                // nothing is dismissed.
+                                springBack()
+                                return@awaitEachGesture
+                            }
+                            if (lock == RowDragLock.HORIZONTAL) {
+                                change.consume()
+                                offsetX = dx
+                            } else if (hypot(dx, dy) >= decisionPx) {
+                                lock = queueRowDragLock(dx, dy)
+                                if (lock == RowDragLock.HORIZONTAL) {
+                                    onClaimHorizontal()
                                     change.consume()
                                     offsetX = dx
+                                } else {
+                                    springBack()
+                                    // The sheet / list owns the rest of
+                                    // this touch; this detector is out.
+                                    return@awaitEachGesture
                                 }
-                                RowDragLock.VERTICAL, RowDragLock.YIELDED -> Unit
+                            } else {
+                                // Arbitration window: follow the
+                                // horizontal component, consume
+                                // nothing, so the vertical
+                                // component reaches the list / sheet
+                                // untouched.
+                                offsetX = dx
                             }
+                        }
+                        if (!enabledState.value || cancelled) {
+                            // A cancelled touch (or one the reorder took over
+                            // without a single move) never commits anything.
+                            if (offsetX != 0f) springBack()
+                            return@awaitEachGesture
                         }
                         if (lock == RowDragLock.UNDECIDED) {
                             // Released inside the decision distance:
                             // decide by the final displacement, so a
                             // short sideways flick still swipes the
-                            // row (the old box claimed those at
-                            // touch slop) and a short downward flick
-                            // stays the sheet's.
-                            lock = queueRowDragLock(lastDx, lastDy)
+                            // row (the old box claimed those at touch
+                            // slop) and a short downward flick stays
+                            // the sheet's.
+                            lock = if (abs(lastDx) > touchSlop) {
+                                queueRowDragLock(lastDx, lastDy)
+                            } else {
+                                RowDragLock.VERTICAL
+                            }
                             if (lock == RowDragLock.HORIZONTAL) {
                                 onClaimHorizontal()
                             }
                         }
-                        when (lock) {
-                            RowDragLock.HORIZONTAL -> {
-                                val current = offsetX
-                                val velocityX = velocityTracker.calculateVelocity().x
-                                val direction = when {
-                                    current != 0f -> sign(current)
-                                    else -> sign(velocityX)
-                                }
-                                val pastDistance =
-                                    widthPx > 0f && abs(current) > widthPx * 0.25f
-                                val flung = abs(velocityX) > 500f &&
-                                    sign(velocityX) == direction &&
-                                    abs(current) > viewConfiguration.touchSlop
-                                if (!springBackOnly && direction != 0f &&
-                                    (pastDistance || flung)
-                                ) {
-                                    settle(direction * widthPx, tween(180)) { onRemove() }
-                                } else {
-                                    springBack()
-                                }
+                        if (lock == RowDragLock.HORIZONTAL) {
+                            val velocityX = velocityTracker.calculateVelocity().x
+                            val direction = when {
+                                offsetX != 0f -> sign(offsetX)
+                                else -> sign(velocityX)
                             }
-                            RowDragLock.VERTICAL -> {
-                                if (offsetX != 0f) springBack()
+                            val pastDistance =
+                                widthPx > 0f && abs(offsetX) > widthPx * 0.25f
+                            val flung = abs(velocityX) > 500f &&
+                                sign(velocityX) == direction &&
+                                abs(offsetX) > touchSlop
+                            if (direction != 0f && (pastDistance || flung)) {
+                                dismissing = true
+                                settle(direction * widthPx, tween(180)) { onRemove() }
+                            } else {
+                                springBack()
                             }
-                            RowDragLock.UNDECIDED, RowDragLock.YIELDED -> Unit
+                        } else if (offsetX != 0f) {
+                            springBack()
                         }
                     }
                 }
@@ -634,7 +696,7 @@ private fun QueueRows(
                         .background(MaterialTheme.colorScheme.background)
                         .clickable { onOpen(entry) }
                         .pointerInput(entry.item.key) {
-                            detectDragGesturesAfterLongPress(
+                            detectReorderDragAfterLongPress(
                                 onDragStart = {
                                     draggingKey = entry.item.key
                                     dragOffset = 0f
@@ -644,7 +706,7 @@ private fun QueueRows(
                                 onDrag = { change, amount ->
                                     change.consume()
                                     dragOffset += amount.y
-                                    if (dragIndex < 0) return@detectDragGesturesAfterLongPress
+                                    if (dragIndex < 0) return@detectReorderDragAfterLongPress
                                     while (dragOffset > rowHeightPx &&
                                         dragIndex + 1 < entries.size
                                     ) {
