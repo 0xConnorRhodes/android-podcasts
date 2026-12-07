@@ -677,8 +677,11 @@ private fun QueueRows(
                 enabled = !isDragging,
                 onClaimHorizontal = onClaimHorizontal,
                 onRemove = { onRemove(entry) },
+                // A row lifted for a reorder slides up off its own
+                // container, which would show the red Remove background
+                // where it used to be. There is nothing to remove then.
                 background = {
-                    Row(
+                    if (!isDragging) Row(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
