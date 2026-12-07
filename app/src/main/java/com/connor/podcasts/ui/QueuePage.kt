@@ -149,19 +149,19 @@ fun QueuePage(onRowSwipeClaimed: () -> Unit = {}) {
         }
     }
 
-    // Purge dead entries (unsubscribed / episode gone from the feed) so
-    // they never come back on the next app start either. A feed still being
-    // loaded is not dead: load it and decide on its version bump.
-    LaunchedEffect(items, feedsVersion) {
+    // Warm the feed cache for queued slugs so their rows can resolve.
+    // Entries that do not resolve (unsubscribed, or the episode is not
+    // in the feed's current snapshot) stay in the store and simply do
+    // not render: the queue is Connor's list, and nothing but his own
+    // actions may shrink it. This page used to DELETE unresolvable
+    // entries here; a feed refresh whose snapshot had dropped older
+    // episodes (the first launch after an app update is the common
+    // case) then silently emptied the whole queue the moment this page
+    // opened, while the now-playing pointer — never purged — carried
+    // over. See $home_repo/apps/android/learnings/queue-page-purge-silently-empties-queue.md.
+    LaunchedEffect(items) {
         for (item in items) {
-            val sub = subBySlug[item.slug]
-            val snap = app.feeds.peek(item.slug)
-            if (snap == null) {
-                app.feeds.loadAsync(item.slug)
-                continue
-            }
-            val resolvable = sub != null && !sub.deleted && snap.episodes.any { it.guid == item.guid }
-            if (!resolvable) app.queue.remove(item.slug, item.guid)
+            if (app.feeds.peek(item.slug) == null) app.feeds.loadAsync(item.slug)
         }
     }
 
@@ -192,6 +192,15 @@ fun QueuePage(onRowSwipeClaimed: () -> Unit = {}) {
                     Text("Clear")
                 }
             }
+        }
+
+        app.queue.loadError?.let { err ->
+            Text(
+                "Queue could not be read: $err — the stored queue was preserved, nothing was deleted.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp)
+            )
         }
 
         val now = np

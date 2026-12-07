@@ -23,10 +23,28 @@ data class QueueItem(val slug: String, val guid: String) {
  * Same SharedPreferences-JSON-blob persistence pattern as SubsStore.
  * Each episode appears at most once: queueing repositions it instead of
  * duplicating it.
+ *
+ * Nothing but Connor's own actions (or playback consuming the head) may
+ * shrink this list. In particular there is NO automatic cleanup of
+ * entries that stop resolving against a feed snapshot: a refresh whose
+ * snapshot no longer carries a queued episode must not delete it (that
+ * purge, in QueuePage, is what emptied the queue on the first launch
+ * after an app update — see
+ * $home_repo/apps/android/learnings/queue-page-purge-silently-empties-queue.md). And a stored
+ * blob that cannot be parsed surfaces as [loadError] with the blob
+ * preserved, never as a silent empty queue.
  */
 class QueueStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("queue", Context.MODE_PRIVATE)
+
+    /** Why the persisted queue could not be read at startup, or null when
+     *  it read cleanly (a fresh install with nothing stored included).
+     *  When set, [items] is empty but the unreadable blob has been
+     *  preserved verbatim under the backup key, and QueuePage shows this
+     *  text: an unreadable store is a visible error, not an empty queue. */
+    var loadError: String? = null
+        private set
 
     private val flow = MutableStateFlow(load())
     val items: StateFlow<List<QueueItem>> = flow
@@ -142,7 +160,7 @@ class QueueStore(context: Context) {
 
     private fun load(): List<QueueItem> {
         val raw = prefs.getString(KEY, null) ?: return emptyList()
-        return runCatching {
+        return try {
             val arr = JSONArray(raw)
             buildList {
                 for (i in 0 until arr.length()) {
@@ -150,7 +168,17 @@ class QueueStore(context: Context) {
                     add(QueueItem(o.optString("slug"), o.optString("guid")))
                 }
             }.filter { it.slug.isNotBlank() && it.guid.isNotBlank() }
-        }.getOrDefault(emptyList())
+        } catch (e: Exception) {
+            // Preserve the unreadable blob before any later persist can
+            // overwrite it, and surface the failure. The old code caught
+            // this and returned emptyList(): the queue read as empty and
+            // the next mutation destroyed the stored list for good.
+            if (prefs.getString(KEY_BACKUP, null) == null) {
+                prefs.edit { putString(KEY_BACKUP, raw) }
+            }
+            loadError = "${e.javaClass.simpleName}: ${e.message}"
+            emptyList()
+        }
     }
 
     private fun persist(items: List<QueueItem>) {
@@ -166,5 +194,6 @@ class QueueStore(context: Context) {
 
     companion object {
         private const val KEY = "queue"
+        private const val KEY_BACKUP = "queueUnreadableBackup"
     }
 }
