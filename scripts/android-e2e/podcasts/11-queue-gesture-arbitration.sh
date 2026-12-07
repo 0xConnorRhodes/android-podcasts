@@ -124,24 +124,32 @@ adb_e shell input tap "$M3X" "$M3Y"
 e2e_wait_text "Play last" 10
 e2e_tap_text "Play last"
 e2e_wait_text "1 episode added to Up Next" 10
-# Let the snackbar go before the next dump: on the Pixel 8a a dump taken
-# while it animates can fail to reach an idle state.
-e2e_wait_gone "1 episode added to Up Next" 15
+# (The Undo snackbar is indefinite; it stays on the podcast page until
+# dismissed and is left alone. It is not on the player or the sheet.)
 note "queued Second and Third"
+
+# --- pause: nothing in the sheet depends on the episode advancing ---------------
+# While an episode plays, the position ticker changes the seek bar and the
+# time labels twice a second, and a uiautomator dump on the Pixel 8a then
+# takes ~11s or gives up with "could not get idle state"; paused it takes
+# 2s. The first queue add already put the first queued episode on the
+# player, so pause whatever is playing before the dump-heavy steps
+# (nothing is paused twice: the button reads Play once paused).
+pause_if_playing() {
+    if e2e_text_on_screen "Pause"; then
+        e2e_tap_text "Pause"
+        e2e_wait_gone "Pause" 10
+        sleep 3
+    fi
+}
+pause_if_playing
 
 # --- play First now, then pause ------------------------------------------------
 PLAY_X=$(e2e_node_center "Play" | cut -d" " -f1)
 ROW_Y=$(e2e_node_center "E2E Queue First" | cut -d" " -f2)
 adb_e shell input tap "$PLAY_X" "$ROW_Y"
 e2e_wait_text "Collapse" 30
-# Pause before the gesture legs. While an episode plays, the position
-# ticker changes the seek bar and the time labels twice a second and a
-# uiautomator dump on the Pixel 8a then takes ~11s (or gives up with
-# "could not get idle state"); paused it takes 2s. Nothing in the sheet
-# depends on the episode advancing, and paused it cannot end either.
-e2e_tap_text "Pause"
-e2e_wait_gone "Pause" 10
-sleep 3
+pause_if_playing
 
 # --- helpers ------------------------------------------------------------------
 touch_down() { adb_e shell input motionevent DOWN "$1" "$2" >/dev/null 2>&1 || true; }
