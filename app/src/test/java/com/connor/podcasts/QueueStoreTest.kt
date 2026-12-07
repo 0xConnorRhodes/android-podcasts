@@ -173,4 +173,50 @@ class QueueStoreTest {
         val reloaded = QueueStore(ctx)
         assertEquals(listOf("ep-7", "ep-8"), reloaded.items.value.map { it.guid })
     }
+
+    // --- unreadable stored blob: a visible error, never a quiet empty queue
+
+    @Test
+    fun `fresh install has no load error`() {
+        val q = fresh()
+        assertNull(q.loadError)
+        assertTrue(q.items.value.isEmpty())
+    }
+
+    @Test
+    fun `valid stored blob loads with no error`() {
+        val q = fresh()
+        q.addLast(item(1))
+        val reloaded = QueueStore(ctx)
+        assertNull(reloaded.loadError)
+        assertEquals(listOf("ep-1"), reloaded.items.value.map { it.guid })
+    }
+
+    @Test
+    fun `unreadable blob surfaces a load error and is preserved verbatim`() {
+        val prefs = ctx.getSharedPreferences("queue", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        prefs.edit().putString("queue", "this is not json").commit()
+        val q = QueueStore(ctx)
+        assertTrue(q.items.value.isEmpty())
+        assertTrue("loadError must name the failure, was: ${q.loadError}", q.loadError != null)
+        // The blob itself is untouched, and a verbatim backup exists, so
+        // no later persist can silently destroy the stored queue.
+        assertEquals("this is not json", prefs.getString("queue", null))
+        assertEquals("this is not json", prefs.getString("queueUnreadableBackup", null))
+    }
+
+    @Test
+    fun `blob with a malformed row is unreadable, not silently dropped`() {
+        val prefs = ctx.getSharedPreferences("queue", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        prefs.edit().putString("queue", "[{\"slug\":\"pod\",\"guid\":\"ep-1\"}, 42]").commit()
+        val q = QueueStore(ctx)
+        assertTrue(q.items.value.isEmpty())
+        assertTrue(q.loadError != null)
+        assertEquals(
+            "[{\"slug\":\"pod\",\"guid\":\"ep-1\"}, 42]",
+            prefs.getString("queueUnreadableBackup", null)
+        )
+    }
 }

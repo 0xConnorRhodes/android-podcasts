@@ -1,3 +1,26 @@
+* Queue survives an app update: the queue page no longer deletes stored entries, and an unreadable stored queue is an error, not an empty list
+
+Connor's report: installing an update wiped the Up Next queue while
+the currently playing episode carried over. The stored queue itself
+survived the over-install all along (both it and the last-played
+pointer are SharedPreferences blobs); what emptied it was the queue
+page's automatic purge, which deleted every stored entry that no
+longer resolved against the feed's current cached snapshot — a
+refresh after the update whose snapshot had dropped the queued
+episodes (older episodes roll off a feed's window) made the whole
+list unresolvable, and the first open of the queue sheet deleted it
+all, permanently and republished. The purge is gone: entries that do
+not resolve simply do not render, and the queue shrinks only through
+Connor's own actions or playback. A stored queue blob that cannot
+be parsed now surfaces as a visible error on the queue page with
+the blob preserved verbatim, instead of reading as an empty queue
+and being overwritten by the next change. Verified on the Pixel 8a
+by scenario 91-queue-survives-update: a real over-install to a
+bumped versionCode keeps the queue in order and the now-playing
+episode, and opening the queue sheet against a shrunken snapshot
+leaves the stored queue intact. Root cause and reproduction:
+$home_repo/apps/android/learnings/queue-page-purge-silently-empties-queue.md.
+
 * Queue sheet: a diagonal-down swipe on a row dismisses the sheet instead of swiping the row (v320)
 <2026-12-06 Sun>
 
