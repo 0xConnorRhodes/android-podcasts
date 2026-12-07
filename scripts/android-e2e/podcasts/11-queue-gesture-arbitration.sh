@@ -46,6 +46,42 @@
 note() { echo "scenario: $*" >&2; }
 PKG="${E2E_PKG:?}"
 
+# --- helpers ------------------------------------------------------------------
+touch_down() { adb_e shell input motionevent DOWN "$1" "$2" >/dev/null 2>&1 || true; }
+touch_move() { adb_e shell input motionevent MOVE "$1" "$2" >/dev/null 2>&1 || true; }
+touch_up()   { adb_e shell input motionevent UP "$1" "$2" >/dev/null 2>&1 || true; }
+
+# Step the one down pointer from (X, Y) to (X2, Y2) in N injected moves.
+touch_glide() { # X Y X2 Y2 N [PAUSE_S]
+    local x="$1" y="$2" x2="$3" y2="$4" n="${5:-4}" pause="${6:-0.05}" i
+    for i in $(seq 1 "$n"); do
+        touch_move $(( x + (x2 - x) * i / n )) $(( y + (y2 - y) * i / n ))
+        sleep "$pause"
+    done
+}
+
+ensure_sheet_open() {
+    if ! e2e_text_on_screen "NOW PLAYING"; then
+        e2e_swipe_player_up
+        e2e_wait_text "NOW PLAYING" 10
+    fi
+}
+
+# Every measurement goes to the artifact dir as well as the log: the
+# numbers are the evidence, the screenshots the picture of them.
+MEAS="$E2E_OUT/measurements.txt"
+: > "$MEAS"
+measure() { echo "measure: $*" | tee -a "$MEAS" >&2; }
+center_of() { e2e_node_center "$1" 2>/dev/null || true; }
+x_of() { cut -d" " -f1 <<< "$1"; }
+y_of() { cut -d" " -f2 <<< "$1"; }
+
+shot() { # NAME
+    e2e_screenshot "$1"
+    e2e_assert_status_bar_legible "$E2E_OUT/$1.png" "$1"
+}
+
+
 # Fold-posture emulation is an emulator thing: a phone may carry a
 # user-set wm size / density that must survive the run.
 if ! e2e_on_real_device; then
@@ -137,59 +173,33 @@ note "queued Second and Third"
 # (nothing is paused twice: the button reads Play once paused).
 pause_if_playing() {
     # The media session first: it needs no dump, and a dump is exactly what
-    # a running ticker starves. The API 35 pool image ignores the dispatch
-    # for a Media3 session, so a Pause button still on screen is tapped too.
-    adb_e shell cmd media_session dispatch pause >/dev/null 2>&1 || true
-    sleep 2
+    # a running ticker starves. Sent until the session stops playing: a
+    # player still preparing its item has no active session to receive it
+    # yet. The API 35 pool image ignores the dispatch for a Media3 session,
+    # so a Pause button still on screen is tapped too.
+    local i
+    for i in 1 2 3 4 5 6; do
+        case "$(e2e_session_state)" in
+            PLAYING) adb_e shell cmd media_session dispatch pause >/dev/null 2>&1 || true ;;
+            *) break ;;
+        esac
+        sleep 1
+    done
+    sleep 1
     if e2e_text_on_screen "Pause" 2>/dev/null; then
         e2e_tap_text "Pause"
         e2e_wait_gone "Pause" 10
-        sleep 3
     fi
+    sleep 3
 }
 pause_if_playing
 
 # --- play First now, then pause ------------------------------------------------
-PLAY_X=$(e2e_node_center "Play" | cut -d" " -f1)
-ROW_Y=$(e2e_node_center "E2E Queue First" | cut -d" " -f2)
+ROW_Y=$(y_of "$(center_of "E2E Queue First")")
+PLAY_X=$(x_of "$(e2e_node_center_at_y "Play" "$ROW_Y")")
 adb_e shell input tap "$PLAY_X" "$ROW_Y"
 e2e_wait_text "Collapse" 30
 pause_if_playing
-
-# --- helpers ------------------------------------------------------------------
-touch_down() { adb_e shell input motionevent DOWN "$1" "$2" >/dev/null 2>&1 || true; }
-touch_move() { adb_e shell input motionevent MOVE "$1" "$2" >/dev/null 2>&1 || true; }
-touch_up()   { adb_e shell input motionevent UP "$1" "$2" >/dev/null 2>&1 || true; }
-
-# Step the one down pointer from (X, Y) to (X2, Y2) in N injected moves.
-touch_glide() { # X Y X2 Y2 N [PAUSE_S]
-    local x="$1" y="$2" x2="$3" y2="$4" n="${5:-4}" pause="${6:-0.05}" i
-    for i in $(seq 1 "$n"); do
-        touch_move $(( x + (x2 - x) * i / n )) $(( y + (y2 - y) * i / n ))
-        sleep "$pause"
-    done
-}
-
-ensure_sheet_open() {
-    if ! e2e_text_on_screen "NOW PLAYING"; then
-        e2e_swipe_player_up
-        e2e_wait_text "NOW PLAYING" 10
-    fi
-}
-
-# Every measurement goes to the artifact dir as well as the log: the
-# numbers are the evidence, the screenshots the picture of them.
-MEAS="$E2E_OUT/measurements.txt"
-: > "$MEAS"
-measure() { echo "measure: $*" | tee -a "$MEAS" >&2; }
-center_of() { e2e_node_center "$1" 2>/dev/null || true; }
-x_of() { cut -d" " -f1 <<< "$1"; }
-y_of() { cut -d" " -f2 <<< "$1"; }
-
-shot() { # NAME
-    e2e_screenshot "$1"
-    e2e_assert_status_bar_legible "$E2E_OUT/$1.png" "$1"
-}
 
 read -r W H <<< "$(e2e_disp_size)"
 DPI="$(e2e_density)"
