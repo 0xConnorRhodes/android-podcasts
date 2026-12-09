@@ -1,5 +1,10 @@
-* Starred episodes: long-press star menu, synced starred flag, Starred filter chips (v335)
+* Starred episodes: long-press star menu, synced starred flag, Starred filter chips (v337)
 <2026-12-09 Wed>
+
+First shipped as v335 (manual release); the dev-queue landing watch then
+re-released the identical build twice more — v336 and v337, same landing
+commit (a246b610b), same SRCHASH d9fc1ab9da4afa2e — so v337 is the last
+shipped version of this work.
 
 The approved starred-episodes mockups (2026-12-09): long-pressing an episode row in either episode list opens the Movie Player touch menu AT the press point (top-left at the finger, clamped only enough to stay on screen — TouchMenu.kt mirrored verbatim from movie_player) with an orange "Star episode" item that reads "Unstar episode" on a starred row and toggles the flag; on the per-podcast page the menu also carries "Select", which is how bulk selection is entered now that its old entry point (row long-press) is the menu — inside selection mode the long-press keeps its existing toggle role. A starred row shows a filled orange star on the right side of its bar, to the left of the trailing play/enqueue buttons; unstarred rows show nothing. The "Starred · N" chip joins the New inbox's chip row (active state in the star orange; the row now scrolls horizontally — four chips overflow a phone-width row) and the podcast page above the episode list; tapping it filters to starred episodes only, tapping again shows everything. The flag lives on the episode's synced record: EpisodeState.starred rides the ep doc JSON and the putEp/putEpsBulk bodies (written unconditionally so an unstar can clear the doc field), pushes through the same update-and-pushEp shape as mark-played, and survives restarts via the episodes store blob.
 
