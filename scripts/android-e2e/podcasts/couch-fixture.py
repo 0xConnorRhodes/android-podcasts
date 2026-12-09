@@ -62,6 +62,11 @@ class Handler(BaseHTTPRequestHandler):
                 for i, d in by_id.items()
             ]
             return self._send(200, {"total_rows": len(rows), "offset": 0, "rows": rows})
+        if path.endswith("_fixture_dump"):
+            # Test-only: everything the fixture holds, so a scenario can
+            # assert a WRITE landed (e.g. an ep doc's starred flag) without
+            # knowing CouchDB's transport encoding.
+            return self._send(200, {"docs": list(by_id.values())})
         if path.endswith("_changes"):
             return self._send(200, {"results": [], "last_seq": "0", "pending": 0})
         parts = self._path_parts()

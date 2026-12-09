@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -44,6 +45,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -91,6 +94,7 @@ import com.connor.podcasts.data.matchesContentFilter
 import com.connor.podcasts.data.nowIso
 import com.connor.podcasts.data.parseDateMs
 import com.connor.podcasts.player.NowPlaying
+import com.connor.podcasts.ui.theme.starOrange
 import kotlinx.coroutines.launch
 
 /** True when [nowPlaying] is the episode ([slug], [guid]): the loaded
@@ -177,6 +181,7 @@ fun PodcastScreen(
     var selection by remember(slug) { mutableStateOf<Set<String>>(emptySet()) }
     var filter by remember(slug) { mutableStateOf(app.settings.episodeFilter(slug)) }
     var sort by remember(slug) { mutableStateOf(app.settings.episodeSort(slug)) }
+    var starredOnly by remember(slug) { mutableStateOf(false) }
     var newExcluded by remember(slug) { mutableStateOf(app.settings.isNewExcluded(slug)) }
     var showEpisode by remember(slug) { mutableStateOf<Episode?>(null) }
     val snackbar = remember { SnackbarHostState() }
@@ -189,6 +194,16 @@ fun PodcastScreen(
             }
             runCatching { app.sync.pushEp(st) }
             snackbar.showSnackbar(if (finished) "Marked played" else "Marked unplayed")
+        }
+    }
+
+    /** Star/unstar from the row's long-press menu. Same write-and-push
+     *  shape as [setOneFinished]: the store update is the truth, the ep
+     *  doc push is the best-effort mirror. */
+    fun toggleStarred(s: Subscription, ep: Episode) {
+        scope.launch {
+            val st = app.episodes.update(s.slug, ep.guid) { it.copy(starred = !it.starred) }
+            runCatching { app.sync.pushEp(st) }
         }
     }
 
@@ -248,12 +263,18 @@ fun PodcastScreen(
         }
     }
     val episodes = applyEpisodeSort(
-        when (filter) {
-            EpisodeFilter.UNPLAYED.mode -> allEpisodes.filter { states["$slug\t${it.guid}"]?.finished != true }
-            EpisodeFilter.PLAYED.mode -> allEpisodes.filter { states["$slug\t${it.guid}"]?.finished == true }
-            EpisodeFilter.DOWNLOADED.mode -> allEpisodes.filter { downloads["$slug\t${it.guid}"]?.state == DownloadState.DONE }
-            else -> allEpisodes
-        },
+        allEpisodes
+            .filter {
+                when (filter) {
+                    EpisodeFilter.UNPLAYED.mode -> states["$slug\t${it.guid}"]?.finished != true
+                    EpisodeFilter.PLAYED.mode -> states["$slug\t${it.guid}"]?.finished == true
+                    EpisodeFilter.DOWNLOADED.mode -> downloads["$slug\t${it.guid}"]?.state == DownloadState.DONE
+                    else -> true
+                }
+            }
+            // The Starred chip (mockup frame 4): a boolean overlay on the
+            // view filter, on when starredOnly, off (everything) when not.
+            .filter { !starredOnly || states["$slug\t${it.guid}"]?.starred == true },
         sort
     ) { pubTs[it] }
     val allGuids = episodes.map { it.guid }.toSet()
@@ -606,6 +627,15 @@ fun PodcastScreen(
                         modifier = Modifier.padding(horizontal = 20.dp)
                     )
                 }
+                if (allEpisodes.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        val starredCount = allEpisodes.count { states["$slug\t${it.guid}"]?.starred == true }
+                        PodcastStarredChip(starredCount, starredOnly) { starredOnly = !starredOnly }
+                    }
+                }
                 if (allEpisodes.isEmpty() && !refreshing) {
                     Column(
                         Modifier.fillMaxSize().padding(24.dp),
@@ -626,7 +656,7 @@ fun PodcastScreen(
                 } else if (episodes.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            "No ${filter.lowercase()} episodes",
+                            if (starredOnly) "No starred episodes" else "No ${filter.lowercase()} episodes",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
@@ -643,6 +673,9 @@ fun PodcastScreen(
                                 selected = ep.guid in selection,
                                 onToggleSelect = {
                                     selection = if (ep.guid in selection) selection - ep.guid else selection + ep.guid
+                                },
+                                onSelect = {
+                                    selection = setOf(ep.guid)
                                 },
                                 // Row tap opens the notes/chapters sheet; the
                                 // play icon on the title line is what plays.
@@ -669,7 +702,8 @@ fun PodcastScreen(
                                             states["$slug\t${ep.guid}"]?.finished != true
                                         )
                                     }
-                                }
+                                },
+                                onToggleStar = { sub?.let { s -> toggleStarred(s, ep) } }
                             )
                         }
                     }
@@ -855,31 +889,46 @@ private fun EpisodeRow(
     selecting: Boolean,
     selected: Boolean,
     onToggleSelect: () -> Unit,
+    onSelect: () -> Unit,
     onOpen: () -> Unit,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
     onQueueNext: () -> Unit,
     onQueueLast: () -> Unit,
-    onTogglePlayed: () -> Unit
+    onTogglePlayed: () -> Unit,
+    onToggleStar: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(
-                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                else Color.Transparent
-            )
-            .combinedClickable(
-                onClick = { if (selecting) onToggleSelect() else onOpen() },
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onToggleSelect()
-                }
-            )
-            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
-    ) {
+    val menuState = rememberLongPressMenuState()
+    val starred = state?.starred == true
+    Box {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(
+                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                    else Color.Transparent
+                )
+                .then(
+                    // Long-press opens the star context menu (the approved
+                    // starred-episodes design). In selection mode it keeps
+                    // its existing toggle-select role, and the menu item
+                    // below is how selection mode is entered.
+                    if (selecting) {
+                        Modifier.combinedClickable(
+                            onClick = onToggleSelect,
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onToggleSelect()
+                            }
+                        )
+                    } else {
+                        Modifier.longPressMenu(menuState, onOpen)
+                    }
+                )
+                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
+        ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // In selection mode a check circle replaces AntennaPod's leading
             // unplayed dot.
@@ -923,8 +972,14 @@ private fun EpisodeRow(
                 modifier = Modifier.weight(1f)
             )
             // Play lives on the title line's far right; the row body opens
-            // the episode sheet instead of playing.
+            // the episode sheet instead of playing. A starred episode's
+            // filled star sits in the same trailing button column, to its
+            // left (approved mockup frame 2); hidden while selecting, like
+            // the actions it sits beside.
             if (!selecting) {
+                if (starred) {
+                    StarredRowStar()
+                }
                 IconButton(onClick = onPlay) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
                 }
@@ -1055,6 +1110,16 @@ private fun EpisodeRow(
                 }
             }
         }
+        }
+
+        EpisodeStarMenu(
+            expanded = menuState.expanded,
+            pressOffset = menuState.pressOffset,
+            starred = starred,
+            onDismiss = { menuState.dismiss() },
+            onToggleStar = onToggleStar,
+            onSelect = onSelect.takeUnless { selecting },
+        )
     }
 }
 
@@ -1317,4 +1382,31 @@ private fun FilterPills(
             )
         }
     }
+}
+
+/** The Starred filter chip (approved mockups frames 3-4): active state in
+ *  the star orange, not the blue the podcast menu's filters share — it is
+ *  a boolean overlay on the view filter, tapped on and tapped off. When
+ *  on, the list shows only starred episodes. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PodcastStarredChip(count: Int, active: Boolean, onToggle: () -> Unit) {
+    val orange = starOrange()
+    FilterChip(
+        selected = active,
+        onClick = onToggle,
+        leadingIcon = {
+            Icon(
+                Icons.Filled.Star,
+                contentDescription = null,
+                tint = if (active) orange else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+        },
+        label = { Text("Starred · $count") },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = orange.copy(alpha = 0.16f),
+            selectedLabelColor = orange,
+        )
+    )
 }

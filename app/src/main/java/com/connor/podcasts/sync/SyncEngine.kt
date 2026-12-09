@@ -25,8 +25,9 @@ import org.json.JSONObject
  *    updatedAt — the reconcile guard from the v1 podcast_player data-loss
  *    incident: recording lastSync after every successful push AND pull means
  *    this device's own pushes never read as "newer remote", so an offline
- *    session is never rewound by a stale server doc — AND the remote
- *    position is not behind the local one (further-position-wins).
+ *    session is never rewound by a stale server doc. When it does win, the
+ *    doc's flags (finished, starred) adopt wholesale while the playhead
+ *    keeps the further of the two positions (further-position-wins).
  *  - The shared `player:state` doc (queue, current pointer, speed,
  *    exclusions, view state) publishes/consumes through
  *    [PlayerStateSync], pulled here after the ep docs so a restore of the
@@ -89,20 +90,25 @@ class SyncEngine(
                     // resume; local updatedAt stays empty so a later local
                     // play overwrites cleanly)
                     toAdopt.add(remote)
-                } else if (remote.lastSync > local.lastSync && remote.lastSync > local.updatedAt &&
-                    // Further-position-wins (the sync contract's clash rule):
-                    // a remote doc newer than local still may not rewind the
-                    // playhead below what this device reached — another
-                    // device paused earlier (or marked played later) does
-                    // not pull this device back. The local write re-pushes
-                    // with a fresh timestamp, so the server converges to
-                    // the furthest position either way.
-                    remote.positionMs >= local.positionMs
-                ) {
-                    // genuinely newer remote write (another device)
+                } else if (remote.lastSync > local.lastSync && remote.lastSync > local.updatedAt) {
+                    // genuinely newer remote write (another device). The doc's
+                    // flags (finished, starred) are last-writer-wins at the
+                    // doc level, so they adopt; the PLAYHEAD alone is guarded
+                    // by further-position-wins (the sync contract's clash
+                    // rule): a remote doc newer than local still may not
+                    // rewind the playhead below what this device reached —
+                    // another device paused earlier (or starred an episode
+                    // this one is halfway through) does not pull this device
+                    // back. The local write re-pushes with a fresh timestamp,
+                    // so the server converges to the furthest position either
+                    // way, and without the floor a star push from a device
+                    // that never played the episode (positionMs 0) would
+                    // clobber the listening device's position on its next
+                    // pull.
                     toAdopt.add(
                         remote.copy(
-                            durationMs = if (remote.durationMs > 0) remote.durationMs else local.durationMs
+                            durationMs = if (remote.durationMs > 0) remote.durationMs else local.durationMs,
+                            positionMs = maxOf(remote.positionMs, local.positionMs)
                         )
                     )
                 } else if (remote.lastSync <= local.lastSync) {

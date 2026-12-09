@@ -36,6 +36,15 @@ private val DarkColors = darkColorScheme(
     surfaceContainerHigh = Color(0xFF282E37)
 )
 
+/** The star accent (approved starred-episodes mockups, 2026-12-09): the
+ *  filled row star, the menu's star item and the active Starred filter
+ *  chip are all this orange, distinct from the app's blue primary. */
+val StarOrangeLight = Color(0xFFEF6C00)  // material orange 800, legible on light
+val StarOrangeDark = Color(0xFFFFB74D)   // material orange 300, legible on dark
+
+@Composable
+fun starOrange(): Color = if (isSystemInDarkTheme()) StarOrangeDark else StarOrangeLight
+
 @Composable
 fun PodcastsTheme(content: @Composable () -> Unit) {
     val darkTheme = isSystemInDarkTheme()

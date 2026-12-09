@@ -103,6 +103,9 @@ data class EpisodeState(
     val durationMs: Long = 0,
     val speed: Float = 1f,
     val finished: Boolean = false,
+    /** Starred by the user (long-press menu). Syncs on the ep doc like
+     *  finished — a doc-level flag, not derived from anything. */
+    val starred: Boolean = false,
     /** ISO timestamp of the last local write to this state. */
     val updatedAt: String = "",
     /** Server `updatedAt` at the last successful push OR pull — the reconcile
@@ -515,7 +518,9 @@ private fun JsonReader.nextStringOrNull(): String? =
 fun EpisodeState.toJson(): JSONObject = JSONObject().apply {
     put("slug", slug); put("guid", guid); put("positionMs", positionMs)
     put("durationMs", durationMs); put("speed", speed.toDouble())
-    put("finished", finished); put("updatedAt", updatedAt); put("lastSync", lastSync)
+    put("finished", finished)
+    if (starred) put("starred", true)
+    put("updatedAt", updatedAt); put("lastSync", lastSync)
 }
 
 fun episodeStateFromJson(o: JSONObject): EpisodeState = EpisodeState(
@@ -525,6 +530,7 @@ fun episodeStateFromJson(o: JSONObject): EpisodeState = EpisodeState(
     durationMs = o.optLong("durationMs"),
     speed = o.optDouble("speed", 1.0).toFloat(),
     finished = o.optBoolean("finished", false),
+    starred = o.optBoolean("starred", false),
     updatedAt = o.optString("updatedAt", ""),
     lastSync = o.optString("lastSync", "")
 )

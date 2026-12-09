@@ -1,6 +1,7 @@
 package com.connor.podcasts.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -19,6 +21,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,6 +63,7 @@ import com.connor.podcasts.data.NewInbox
 import com.connor.podcasts.data.NewInboxModel
 import com.connor.podcasts.data.QueueItem
 import com.connor.podcasts.telemetry.Telemetry
+import com.connor.podcasts.ui.theme.starOrange
 import kotlinx.coroutines.launch
 
 private const val TAG_TRACE = "StartupTrace"
@@ -107,10 +111,23 @@ fun NewScreen(
     val built by model.inbox.collectAsState()
     val refreshing = remember { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf("all") }
+    var starredOnly by rememberSaveable { mutableStateOf(false) }
     var showEpisode by remember { mutableStateOf<NewEntry?>(null) }
     var showHidden by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    /** Star/unstar from the row's long-press menu. Same write-and-push
+     *  shape as [toggleFinished]: the store update is the truth, the ep
+     *  doc push is the best-effort mirror. */
+    fun toggleStarred(e: NewEntry) {
+        scope.launch {
+            val st = app.episodes.update(e.sub.slug, e.episode.guid) {
+                it.copy(starred = !it.starred)
+            }
+            runCatching { app.sync.pushEp(st) }
+        }
+    }
 
     // Bench marker (17-new-page-cold): the screen is composed; the inbox
     // marker below is the model's part, this one splits out the tap →
@@ -160,9 +177,11 @@ fun NewScreen(
     // PodcastScreen (a state with a known duration, not finished).
     fun inProgress(e: NewEntry) = e.state != null && e.state.durationMs > 0 && !e.state.finished
 
-    val entries = when (filter) {
-        "unplayed" -> all.filterNot { inProgress(it) }.take(MAX_NEW_EPISODES)
-        "progress" -> all.filter { inProgress(it) }.take(MAX_NEW_EPISODES)
+    val starredCount = all.count { it.state?.starred == true }
+    val entries = when {
+        starredOnly -> all.filter { it.state?.starred == true }.take(MAX_NEW_EPISODES)
+        filter == "unplayed" -> all.filterNot { inProgress(it) }.take(MAX_NEW_EPISODES)
+        filter == "progress" -> all.filter { inProgress(it) }.take(MAX_NEW_EPISODES)
         else -> all.take(MAX_NEW_EPISODES)
     }
 
@@ -321,13 +340,16 @@ fun NewScreen(
                     }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Chip("All", all.size, filter == "all") { filter = "all" }
+                        Chip("All", all.size, filter == "all" && !starredOnly) { filter = "all"; starredOnly = false }
                         Chip("Unplayed", all.size - all.count { inProgress(it) },
-                            filter == "unplayed") { filter = "unplayed" }
+                            filter == "unplayed" && !starredOnly) { filter = "unplayed"; starredOnly = false }
                         Chip("In progress", all.count { inProgress(it) },
-                            filter == "progress") { filter = "progress" }
+                            filter == "progress" && !starredOnly) { filter = "progress"; starredOnly = false }
+                        StarredChip(starredCount, starredOnly) { starredOnly = !starredOnly }
                     }
                     if (excluded.isNotEmpty()) {
                         HiddenRow(excluded.size) { showHidden = true }
@@ -346,7 +368,7 @@ fun NewScreen(
                     } else if (entries.isEmpty()) {
                         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                             Text(
-                                "No new episodes",
+                                if (starredOnly) "No starred episodes" else "No new episodes",
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }
@@ -378,7 +400,8 @@ fun NewScreen(
                                                 app.queue.remove(item.slug, item.guid)
                                             }
                                         }
-                                    }
+                                    },
+                                    onToggleStar = { toggleStarred(entry) }
                                 )
                                 HorizontalDivider(
                                     modifier = Modifier.padding(start = 75.dp)
@@ -443,87 +466,132 @@ private fun Chip(label: String, count: Int, selected: Boolean, onClick: () -> Un
     )
 }
 
+/** The Starred filter chip (approved mockups frames 3-4): active state in
+ *  the star orange, not the blue the other chips share — it filters by a
+ *  different thing than the radio row beside it and toggles independently
+ *  (tap on, tap off). When on, the list shows only starred episodes. */
+@Composable
+private fun StarredChip(count: Int, active: Boolean, onToggle: () -> Unit) {
+    val orange = starOrange()
+    FilterChip(
+        selected = active,
+        onClick = onToggle,
+        leadingIcon = {
+            Icon(
+                Icons.Filled.Star,
+                contentDescription = null,
+                tint = if (active) orange else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+        },
+        label = { Text("Starred · $count") },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = orange.copy(alpha = 0.16f),
+            selectedLabelColor = orange,
+        )
+    )
+}
+
 @Composable
 private fun NewRow(
     entry: NewEntry,
     onOpen: () -> Unit,
     onPlay: () -> Unit,
-    onQueue: () -> Unit
+    onQueue: () -> Unit,
+    onToggleStar: () -> Unit
 ) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen)
-            .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            PodcastArtwork(
-                coverUrl = entry.snapshot?.coverUrl,
-                title = entry.sub.title,
-                contentDescription = entry.sub.title,
-                modifier = Modifier.size(48.dp)
-            )
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(start = 13.dp)
-            ) {
-                Text(
-                    entry.sub.title,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+    val menuState = rememberLongPressMenuState()
+    val starred = entry.state?.starred == true
+    Box {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .longPressMenu(menuState, onOpen)
+                .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PodcastArtwork(
+                    coverUrl = entry.snapshot?.coverUrl,
+                    title = entry.sub.title,
+                    contentDescription = entry.sub.title,
+                    modifier = Modifier.size(48.dp)
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        entry.episode.title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    // Play on the title line's far right; the row body
-                    // opens the episode sheet instead of playing.
-                    IconButton(onClick = onPlay) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 4.dp)
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(start = 13.dp)
                 ) {
-                    val meta = listOfNotNull(
-                        formatDateMs(entry.ts),
-                        formatSec(entry.episode.durationSec)
-                    ).joinToString(" · ")
                     Text(
-                        meta,
-                        style = MaterialTheme.typography.bodySmall,
+                        entry.sub.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (entry.state != null && entry.state.durationMs > 0 && !entry.state.finished) {
-                        LinearProgressIndicator(
-                            progress = {
-                                (entry.state.positionMs.toFloat() / entry.state.durationMs)
-                                    .coerceIn(0f, 1f)
-                            },
-                            modifier = Modifier
-                                .width(64.dp)
-                                .padding(horizontal = 8.dp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            entry.episode.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        // Filled star on the right side of the row bar,
+                        // left of the row's trailing buttons (mockup frame
+                        // 2). Unstarred rows carry nothing here.
+                        if (starred) {
+                            StarredRowStar()
+                        }
+                        // Play on the title line's far right; the row body
+                        // opens the episode sheet instead of playing.
+                        IconButton(onClick = onPlay) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
+                        }
                     }
-                    IconButton(onClick = onQueue) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.PlaylistAdd,
-                            contentDescription = "Add to Up Next"
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        val meta = listOfNotNull(
+                            formatDateMs(entry.ts),
+                            formatSec(entry.episode.durationSec)
+                        ).joinToString(" · ")
+                        Text(
+                            meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
                         )
+                        if (entry.state != null && entry.state.durationMs > 0 && !entry.state.finished) {
+                            LinearProgressIndicator(
+                                progress = {
+                                    (entry.state.positionMs.toFloat() / entry.state.durationMs)
+                                        .coerceIn(0f, 1f)
+                                },
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .padding(horizontal = 8.dp)
+                            )
+                        }
+                        IconButton(onClick = onQueue) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.PlaylistAdd,
+                                contentDescription = "Add to Up Next"
+                            )
+                        }
                     }
                 }
             }
         }
+
+        EpisodeStarMenu(
+            expanded = menuState.expanded,
+            pressOffset = menuState.pressOffset,
+            starred = starred,
+            onDismiss = { menuState.dismiss() },
+            onToggleStar = onToggleStar,
+        )
     }
 }
 
