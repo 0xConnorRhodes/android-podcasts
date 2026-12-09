@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
  *           addedAt, updatedAt, device, deleted?}
  *   _id  = "ep:" + urlencode(slug + "\t" + guid)
  *   body = {type:"ep", slug, guid, positionMs, durationMs, speed, finished,
- *           device, updatedAt}
+ *           starred?, device, updatedAt}
  *
  * Reads pull everything via _all_docs?include_docs=true (the libraries are
  * small; the Caddy proxy mangles %2F in GET-by-id paths, same reason as the
@@ -178,6 +178,10 @@ class SyncApi(
                     if (state.durationMs > 0) doc.put("durationMs", state.durationMs)
                     doc.put("speed", state.speed.toDouble())
                     doc.put("finished", state.finished)
+                    // Unconditional, unlike the sub doc's only-when-set
+                    // fields: an unstar must be able to clear the flag on
+                    // the doc, not just fail to set it.
+                    doc.put("starred", state.starred)
                     doc.put("updatedAt", now)
                     doc.put("device", device)
                     val put = Request.Builder()
@@ -262,6 +266,7 @@ class SyncApi(
                         if (st.durationMs > 0) doc.put("durationMs", st.durationMs)
                         doc.put("speed", st.speed.toDouble())
                         doc.put("finished", st.finished)
+                        doc.put("starred", st.starred)
                         doc.put("updatedAt", st.updatedAt)
                         doc.put("device", device)
                         docs.put(doc)
@@ -362,6 +367,7 @@ fun epDocToState(doc: JSONObject): EpisodeState? {
         durationMs = doc.optLong("durationMs"),
         speed = doc.optDouble("speed", 1.0).toFloat(),
         finished = doc.optBoolean("finished", false),
+        starred = doc.optBoolean("starred", false),
         updatedAt = "",
         lastSync = doc.optString("updatedAt", "")
     )
