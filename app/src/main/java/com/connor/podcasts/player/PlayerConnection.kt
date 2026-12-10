@@ -906,6 +906,31 @@ class PlayerConnection(
         if (c.isPlaying) commandPause(control) else commandPlay(control)
     }
 
+    /** Remote `play` (the assistant's launcher intent → RemoteCommandActivity): the
+     *  stand-in for a play press. A loaded episode just plays; otherwise the
+     *  last-played restore runs with playback — same pointer, same saved
+     *  position as the app's own resume (the cold-start card's play press
+     *  does the same via [playWhenRestored]). Nothing ever played / nothing
+     *  restorable: a no-op, the app simply opens. */
+    fun remotePlay() {
+        val c = _controller.value
+        if (c?.currentMediaItem != null) {
+            commandPlay("remote_command")
+            return
+        }
+        // Controller still connecting (cold start) or restore in flight (the
+        // card is up): the pending restore reads the flag and starts playback.
+        if (c == null || _nowPlaying.value?.restoring == true) {
+            playWhenRestored = true
+            if (_nowPlaying.value?.restoring == true) {
+                _nowPlaying.value = _nowPlaying.value!!.copy(isPlaying = true)
+            }
+            trace("remote play cold start/card")
+        }
+        // Warm with an empty player: the restore already ran and restored
+        // nothing (finished episode or no pointer) — nothing to press.
+    }
+
     /** Direct play, for the clip preview path. */
     fun play() = commandPlay("clip_preview_play")
 

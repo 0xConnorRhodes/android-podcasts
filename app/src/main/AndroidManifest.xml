@@ -48,6 +48,26 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- Remote command front door (the Music Player pattern): the assistant launcher fires this translucent trampoline with the launcher's `intent` command. Running as an activity puts the app in the
+             foreground, where Android grants audio focus (background
+             processes are denied — see the music player's spike finding);
+             opens the app and resumes the last-played episode with playback.
+
+             Guarded by the shared signature-level Forge permission
+             (declared in the assistant launcher): only apps signed with the shared
+             Forge certificate can start a command. -->
+        <activity
+            android:name=".remote.RemoteCommandActivity"
+            android:exported="true"
+            android:permission="com.connor.forge.permission.REMOTE_COMMAND"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="com.connor.podcasts2.remote.COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".player.PlaybackService"
             android:exported="true"
