@@ -28,7 +28,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 PKG="${E2E_PKG:?}"
 WAV=/tmp/emuaudio-podcasts.wav
-SIBLING_APK=/home/developer/builds/apk/apps/android/audio_preamp/app/build/outputs/apk/debug/app-debug.apk
+SIBLING_APK=/home/developer/builds/android-audio-preamp/app/build/outputs/apk/debug/app-debug.apk
 PREPKG=com.connor.audiopreamp
 
 vol_diag() { echo "[05-volume] $*"; }
