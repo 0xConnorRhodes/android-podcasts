@@ -20,7 +20,7 @@
 #
 # Sync is ON for this scenario, against the fake CouchDB serving the
 # seed's server-side history (couch-fixture.py over adb reverse tcp:5984;
-# the e2e build points COUCH_URL at loopback). The real incident's burst
+# sync is configured through the Settings UI below). The real incident's burst
 # is part of the shape: the pull adopts ~1,700 episode states the device
 # never had, one states-flow emission each, while the New page is open.
 # Other scenarios set podcasts_disable_sync=1; this one clears it and
@@ -131,7 +131,11 @@ grep -q "lastplayed.xml" "$E2E_OUT/seed-installed.txt" ||
 
 # Settle launch: the periodic RefreshWorker runs once at the first launch
 # and re-fetches every feed (loopback, same episodes). Let it finish before
-# the timed runs (99-cold-start-bench's rationale).
+# the timed runs (99-cold-start-bench's rationale). Then sync is configured
+# through the REAL Settings UI (settings-first — no baked URL): the fake
+# CouchDB answers any database name over the reverse tunnel. The typed
+# settings are captured into their own tar that every reseed() restores
+# alongside the seed, so the bench's cold starts launch configured.
 adb_e shell "run-as $PKG touch files/.seed_marker"
 e2e_launch "$PKG/.MainActivity"
 for _ in $(seq 1 30); do
@@ -147,12 +151,15 @@ for _ in $(seq 1 90); do
     sleep 1
 done
 note "settle launch done ($n/$NSUBS feed caches refreshed by the worker)"
+e2e_configure_sync "http://127.0.0.1:5984" "podcasts-sync" "e2e" "e2e-password"
+adb_e shell "run-as $PKG sh -c 'tar czf /data/local/tmp/np_settings.tgz shared_prefs'"
 adb_e shell am force-stop "$PKG"
 sleep 2
 
 reseed() {
     adb_e shell am force-stop "$PKG"
     adb_e shell "run-as $PKG sh -c 'tar xzf /data/local/tmp/np_seed.tgz'" >/dev/null
+    adb_e shell "run-as $PKG sh -c 'tar xzf /data/local/tmp/np_settings.tgz'" >/dev/null
     sleep 1
 }
 
@@ -401,6 +408,6 @@ fi
 
 adb_e shell am force-stop "$PKG"
 adb_e shell pm clear "$PKG" >/dev/null
-adb_e shell rm -f /data/local/tmp/np_bench.sh /data/local/tmp/np_seed.tgz /data/local/tmp/np_bench.xml /data/local/tmp/np_heap.txt /data/local/tmp/np_trace_*.txt
+adb_e shell rm -f /data/local/tmp/np_bench.sh /data/local/tmp/np_seed.tgz /data/local/tmp/np_settings.tgz /data/local/tmp/np_bench.xml /data/local/tmp/np_heap.txt /data/local/tmp/np_trace_*.txt
 [ "$FAILED" = 0 ] || { echo "e2e: FAIL — new-page cold bench" >&2; exit 1; }
 note "new-page cold bench passed"

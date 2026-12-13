@@ -107,6 +107,13 @@ e2e_launch "$PKG/.MainActivity"
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
 e2e_wait_text "No subscriptions yet" 30
 
+# Sync ON through the real Settings UI (the settings-first path — no baked
+# URL any more): the fake CouchDB answers any database name over the
+# reverse tunnel, so the app is pointed at it like at any server.
+e2e_configure_sync "http://127.0.0.1:5984" "starred-cast" "e2e" "e2e-password"
+e2e_tap_text "Back"
+e2e_wait_text "No subscriptions yet" 15
+
 e2e_tap_text "More options"
 e2e_wait_text "Add podcast" 10
 e2e_tap_text "Add podcast"

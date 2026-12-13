@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# podcasts: add a REAL live feed (example extras) — the regression that
+# podcasts: add a REAL live feed over the real network — the regression that
 # couldn't be added from the phone (2026-11).
 #
 # Unlike the other scenarios this fetches over the real network (no
 # loopback fixture): it exercises Android's actual TLS/DNS stack, the same
-# path the phone uses. Sync stays disabled (killswitch) so nothing touches
-# CouchDB. Dumps FeedFetcher's logcat lines so any failure shows its exact
-# cause instead of the dialog's generic "Couldn't fetch that feed".
+# path the phone uses. The feed is hnrss.org's front-page RSS (a stable,
+# plain public feed). Sync stays disabled (killswitch) so nothing touches
+# any database. Dumps FeedFetcher's logcat lines so any failure shows its
+# exact cause instead of the dialog's generic "Couldn't fetch that feed".
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 note() { echo "scenario: $*" >&2; }
@@ -24,14 +25,14 @@ e2e_tap_text "More options"
 e2e_wait_text "Add podcast" 10
 e2e_tap_text "Add podcast"
 e2e_wait_text "Paste an RSS feed URL" 15
-adb_e shell "input text 'https://feeds.example.com/extras/rss'"
+adb_e shell "input text 'https://hnrss.org/frontpage'"
 e2e_tap_text "Subscribe"
 
 # Success = the podcast screen for the feed (title from the RSS channel).
 # Failure = the dialog error text. Grab FeedFetcher logcat either way.
 RC=0
-if e2e_wait_text "Jupiter Extras" 45; then
-    note "feed added: podcast screen shows Jupiter Extras"
+if e2e_wait_text "Hacker News: Front page" 45; then
+    note "feed added: podcast screen shows Hacker News: Front page"
     e2e_screenshot 01-added
     e2e_assert_text "Play"
 else

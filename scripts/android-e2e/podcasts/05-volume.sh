@@ -28,7 +28,10 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 PKG="${E2E_PKG:?}"
 WAV=/tmp/emuaudio-podcasts.wav
-SIBLING_APK=/home/developer/builds/android-audio-preamp/app/build/outputs/apk/debug/app-debug.apk
+# The sibling Audio Preamp app (a separate public repo) is installed and
+# played over the podcast to check the two preamps don't fight. Point
+# SIBLING_APK at its debug APK if it is not at the default builds path.
+SIBLING_APK="${SIBLING_APK:-$HOME/builds/android-audio-preamp/app/build/outputs/apk/debug/app-debug.apk}"
 PREPKG=com.connor.audiopreamp
 
 vol_diag() { echo "[05-volume] $*"; }
