@@ -146,6 +146,87 @@ e2e_subscribe_feed_url() { # URL
     exit 1
 }
 
+# Type one line into the settings field currently focused, IME-truncation
+# tolerant (the same retry shape as e2e_subscribe_feed_url). The field is
+# found by its label in the dump, then clicked to focus.
+e2e_settings_field() { # LABEL VALUE
+    local label="$1" value="$2" i
+    e2e_tap_text "$label"
+    sleep 1
+    for i in 1 2 3; do
+        adb_e shell "input text '$value'"
+        sleep 1
+        if e2e_dump | grep -q "text=\"$value\""; then
+            return 0
+        fi
+        adb_e shell input keyevent 123   # MOVE_END
+        for _ in $(seq 1 60); do adb_e shell input keyevent 67; done  # DEL
+    done
+    echo "e2e: FAIL — IME kept dropping characters typing $label" >&2
+    exit 1
+}
+
+# Configure sync through the REAL Settings UI (the settings-first proof:
+# no seed shortcut). Assumes the app is open on the home screen. Scrolls
+# the sync section into view, fills the four fields, saves, and verifies
+# the configured line flipped.
+e2e_configure_sync() { # SERVER_URL DB USER PASSWORD
+    e2e_tap_text "More options"
+    e2e_wait_text "Settings" 10
+    e2e_tap_text "Settings"
+    e2e_wait_text "Server URL" 15
+    e2e_settings_field "Server URL" "$1"
+    # the label taps above move focus; hide the keyboard between fields
+    adb_e shell input keyevent 111   # ESCAPE dismisses the IME
+    sleep 1
+    e2e_scroll_to_text "Database"
+    e2e_settings_field "Database" "$2"
+    adb_e shell input keyevent 111
+    sleep 1
+    e2e_scroll_to_text "Username"
+    e2e_settings_field "Username" "$3"
+    adb_e shell input keyevent 111
+    sleep 1
+    e2e_scroll_to_text "Password"
+    e2e_settings_field "Password" "$4"
+    adb_e shell input keyevent 111
+    sleep 1
+    e2e_scroll_to_text "Save sync settings"
+    e2e_tap_text "Save sync settings"
+    sleep 1
+    if ! e2e_text_on_screen "Configured — sync on"; then
+        e2e_screenshot fail-sync-config
+        echo "e2e: FAIL — sync settings not configured after Save (fail-sync-config.png)" >&2
+        exit 1
+    fi
+}
+
+# Stream the device's local diagnostics file into OUT/telemetry.jsonl so
+# the fixture's telemetry/wait-telemetry readers work unchanged (diagnostics
+# are device-local now; nothing posts them to a server). Streams only NEW
+# bytes each poll (offset-tracked), appended under a lock so a concurrent
+# read never sees a torn line. Start AFTER sync is configured (the toggle
+# ships off) and kill the pid on exit.
+e2e_telemetry_stream_start() { # OUT_DIR PKG
+    local out="$1" pkg="$2"
+    : > "$out/telemetry.jsonl"
+    echo 0 > "$out/.tel-offset"
+    (
+        while true; do
+            local size offset
+            size=$(adb_e shell run-as "$pkg" sh -c 'wc -c < files/telemetry/events.jsonl 2>/dev/null' | tr -d '\r ' )
+            offset=$(cat "$out/.tel-offset")
+            if [ -n "$size" ] && [ "$size" -gt "$offset" ] 2>/dev/null; then
+                adb_e shell run-as "$pkg" sh -c "tail -c +$((offset + 1)) files/telemetry/events.jsonl 2>/dev/null" \
+                    | tr -d '\r' >> "$out/telemetry.jsonl"
+                echo "$size" > "$out/.tel-offset"
+            fi
+            sleep 2
+        done
+    ) &
+    echo "$!"
+}
+
 # Posture-adaptive player gestures. The phone-fixed coordinates these
 # replace (y=2250 on a 1080x2340 display) MISS on the unfolded fold
 # (2076x2152 — the start y is past the bottom edge, so Android cancels the

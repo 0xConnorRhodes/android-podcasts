@@ -5,21 +5,27 @@
 # telemetry session bae1375f: episode 2 of The Weekly Loop loaded,
 # played, then stopped at position 16287 and never resumed).
 #
-# A REAL-DEVICE scenario on the e2etest build type (own applicationId, test
-# databases, test-only command receiver and focus probe; no emulator):
+# A REAL-DEVICE scenario on the e2etest build type (own applicationId,
+# test-only command receiver and focus probe; no emulator):
 #
 #   scripts/bin/android-e2e podcasts 89-transition-focus-stop \
 #       --serial <adb serial> --build-type e2etest
 #
 # Everything the app can reach is loopback through `adb reverse`: the
-# fixture proxy (transition-fixture.py, started here) serves the synthesized
-# test library (N tone episodes of a known duration — a transition happens
-# on demand, nothing real is ever played) and forwards to the real CouchDB's
-# TEST databases with latency/failures injected on cue. Telemetry is read
-# back from what the proxy forwarded. The device's stay-awake setting and
-# media volume are saved, set for the run and restored in the exit trap;
-# the screen is off from leg 1 on and `dumpsys media_session` (which works
-# with the screen off) is the state source, sampled into monitor.log.
+# fixture server (transition-fixture.py, started here) serves the
+# synthesized test library (N tone episodes of a known duration — a
+# transition happens on demand, nothing real is ever played) and IS the
+# sync database (an in-memory CouchDB-shaped store enforcing the doc-id
+# contract) with latency/failures injected on cue. Sync is configured on
+# the device through the test command receiver (the same SettingsStore
+# setters the Settings UI's Save uses) before anything syncs. Diagnostics
+# events land in the app's own events file on the device (local-only); a
+# background streamer tails that file into OUT/telemetry.jsonl so the
+# fixture's telemetry readers work unchanged. The device's stay-awake
+# setting and media volume are saved, set for the run and restored in the
+# exit trap; the screen is off from leg 1 on and `dumpsys media_session`
+# (which works with the screen off) is the state source, sampled into
+# monitor.log.
 #
 # Legs:
 #   1  seed the test library + queue, start playback, screen off
@@ -52,7 +58,7 @@
 #
 # Evidence lands in $E2E_OUT: telemetry-excerpt.txt (every event of the
 # run, compact), pause-signatures.txt (leg 6), sync-injections.txt (what
-# the proxy did to sync writes), requests.jsonl, monitor.log (session
+# the fixture did to sync writes), requests.jsonl, monitor.log (session
 # state + focus stack every 2 s), logcat.txt, legs.txt. A
 # leg failure is recorded in legs.txt and the scenario goes on (one run =
 # complete before/after evidence); the exit status is non-zero if any leg
@@ -68,6 +74,7 @@ EPISODES="${E2E_EPISODES:-5}"
 EP_SEC="${E2E_EPISODE_SEC:-50}"
 FX="$E2E_OUT/fixture"
 ACTION="com.connor.podcasts.e2e.COMMAND"
+SYNC_DB="podcasts-sync-test"
 mkdir -p "$FX"
 
 case "$PKG" in
@@ -103,6 +110,7 @@ cleanup() {
     adb_e shell dumpsys deviceidle whitelist -"$PKG" >/dev/null 2>&1 || true
     [ -n "$LOGCAT_PID" ] && kill "$LOGCAT_PID" 2>/dev/null
     [ -n "$MONITOR_PID" ] && kill "$MONITOR_PID" 2>/dev/null
+    [ -n "$TEL_PID" ] && kill "$TEL_PID" 2>/dev/null
     [ -n "$FX_PID" ] && kill "$FX_PID" 2>/dev/null
     adb_e reverse --remove "tcp:$PORT" >/dev/null 2>&1 || true
     adb_e shell settings put global stay_on_while_plugged_in "${STAY_ON_WAS:-0}" >/dev/null 2>&1 || true
@@ -213,21 +221,27 @@ adb_e shell am set-standby-bucket "$PKG" active >/dev/null 2>&1 || true
 adb_e shell am set-inactive "$PKG" false >/dev/null 2>&1 || true
 adb_e shell dumpsys deviceidle whitelist +"$PKG" >/dev/null 2>&1 || true
 fx write-control "$FX" delay_ms=0 fail_ratio=0.0 down=0 >/dev/null
-python3 "$FIXTURE" serve "$FX" --port "$PORT" --episodes "$EPISODES" --episode-sec "$EP_SEC" > "$E2E_OUT/fixture.log" 2>&1 &
+python3 "$FIXTURE" serve "$FX" --port "$PORT" --episodes "$EPISODES" --episode-sec "$EP_SEC" --sync-db "$SYNC_DB" > "$E2E_OUT/fixture.log" 2>&1 &
 FX_PID=$!
 for _ in $(seq 1 60); do
     curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break
     sleep 1
 done
-curl -sf "http://127.0.0.1:$PORT/health" >/dev/null || { echo "e2e: FAIL - fixture proxy did not come up (fixture.log)" >&2; exit 1; }
+curl -sf "http://127.0.0.1:$PORT/health" >/dev/null || { echo "e2e: FAIL - fixture server did not come up (fixture.log)" >&2; exit 1; }
 adb_e reverse "tcp:$PORT" "tcp:$PORT"
 
-# ---- 1: seed, play, screen off --------------------------------------------
+# ---- 1: configure sync, seed, play, screen off ------------------------------
 adb_e shell pm clear "$PKG" >/dev/null
 e2e_launch "$PKG/.MainActivity"
 sleep 2
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 sleep 3
+# Sync + diagnostics configured through the store (the receiver's
+# 'configure' command — the same setters the Settings UI's Save uses),
+# then the device-local events file streams to the run's telemetry.jsonl.
+cmd --es cmd configure --es url "http://127.0.0.1:$PORT" --es db "$SYNC_DB" --es user e2e --es password e2e-password
+sleep 1
+TEL_PID=$(e2e_telemetry_stream_start "$FX" "$PKG")
 cmd --es cmd seed --es feedUrl "http://127.0.0.1:$PORT/fixture/feed.xml" --es title "'E2E Transition Fixture'" --ei count "$EPISODES"
 wait_state_json "d.get('subs') == 1 and len(d.get('queue') or []) == $EPISODES" 60 "seeded library + queue" || {
     leg_fail 1 "seed: $(state | head -c 300)"; exit 1; }
@@ -321,22 +335,14 @@ doc["updatedAt"] = (datetime.now(timezone.utc) + timedelta(seconds=10)).strftime
 doc["device"] = "e2e-other-device"
 print(json.dumps(doc))
 PY
-    # Written straight to the test database (the device's next pull reads it
-    # through the proxy): what Emacs / the web player / another phone does.
+    # Written straight to the test sync store (the device's next pull reads
+    # it from there): what another device's client push does.
     python3 - "$E2E_OUT/player-state-remote.json" <<'PY'
-import base64, json, sys, urllib.error, urllib.request
+import json, sys, urllib.request
 body = json.load(open(sys.argv[1]))
-url = "http://127.0.0.1:5984/podcasts-sync-test/player%3Astate"
-auth = "Basic " + base64.b64encode(
-    f"connor:{open('/run/secrets/couchdb/adminPassword').read().strip()}".encode()).decode()
-req = urllib.request.Request(url, headers={"Authorization": auth})
-try:
-    with urllib.request.urlopen(req) as r:
-        body["_rev"] = json.load(r)["_rev"]
-except urllib.error.HTTPError:
-    pass
-req = urllib.request.Request(url, data=json.dumps(body).encode(), method="PUT",
-                             headers={"Authorization": auth, "Content-Type": "application/json"})
+url = "http://127.0.0.1:5999/_fixture/player-doc"
+req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                             headers={"Content-Type": "application/json"})
 with urllib.request.urlopen(req) as r:
     print("remote player:state written:", r.status, "current ->", body["current"]["guid"], file=sys.stderr)
 PY
@@ -515,7 +521,7 @@ from collections import Counter
 fx = sys.argv[1]
 rows = [json.loads(l) for l in open(f"{fx}/requests.jsonl") if l.strip()]
 inj = Counter((r["method"], r["injected"], r["status"]) for r in rows if r["path"].startswith("/podcasts-sync-test"))
-print("sync requests through the proxy (method, injected, status) -> count")
+print("sync requests through the fixture (method, injected, status) -> count")
 for k, v in sorted(inj.items(), key=lambda kv: -kv[1]):
     print(f"  {k}: {v}")
 print("\nsync_push_rollup events (count ok fail avgMs maxMs):")

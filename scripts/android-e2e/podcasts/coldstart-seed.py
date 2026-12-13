@@ -213,9 +213,9 @@ subs_list, states, feeds = [], [], []
 # window (the news/shuttle feeds publish daily or more, the weeklies one).
 ACTIVE = {
     "accidental_desk_podcast": (7, 2),          # weekly: 1 in the window
-    "feeds_megaphone_fm-vergecast": (2.3, 1),   # 3/week
-    "feeds_npr_org-g-s1-143588": (0.5, 0.1),    # hourly headlines
-    "www_omnycontent_com-d": (1, 0.5),
+    "feeds_megaphone_fm-news_hour": (2.3, 1),   # 3/week
+    "feeds_example_npr_org-headlines": (0.5, 0.1),  # hourly headlines
+    "www_omnycontent_com-show": (1, 0.5),
     "tabletop_hours": (3.5, 4),
     "kernel_radio": (7, 5),
     "coin_weekly": (7, 3),

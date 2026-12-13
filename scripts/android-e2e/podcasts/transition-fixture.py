@@ -1,55 +1,54 @@
 #!/usr/bin/env python3
-"""Test media library + sync/telemetry proxy for the podcasts device e2e
+"""Test media library + local sync server for the podcasts device e2e
 (podcasts e2etest build type; scripts/android-e2e/podcasts/
 89-transition-focus-stop.sh).
 
-The e2etest APK talks to CouchDB at http://127.0.0.1:5999 (app/
-build.gradle.kts) — loopback, reached over `adb reverse tcp:5999 tcp:5999`,
-so this process on the host is the only server the app can reach. It
+The e2etest APK's sync is configured (through the app's own settings
+store, via the test command receiver) to talk to
+http://127.0.0.1:5999/podcasts-sync-test — loopback, reached over
+`adb reverse tcp:5999 tcp:5999`, so this process on the host is the
+only server the app can reach. It
 
   - serves the synthesized test library under /fixture/: an RSS feed plus
     N tone episodes of a known duration (continuous tone — the app's skip-
     silence never drops it), so an episode transition happens on demand and
     nothing real is ever played;
-  - proxies everything else to the real local CouchDB, where the app's
-    test-named databases live (BuildConfig.SYNC_DB_NAME /
-    TELEMETRY_DB_NAME): `podcasts-sync-test` (seeded with the production
-    db's _design docs so the validator is the real one, and nothing else)
-    and `podcasts-telemetry-test` (recreated empty on every serve);
+  - IS the sync database: a small in-memory CouchDB-shaped fake that
+    enforces the documented doc-id contract (every _id starts with
+    sub:/ep:/player:, the same rule the production validator applies),
+    starts empty, and answers _all_docs (GET and POST with keys),
+    GET/PUT <db>/<id>, and POST _bulk_docs with CouchDB-shaped bodies;
   - injects the incident's network conditions on demand through
     OUT/control.json (see `write-control`): delay_ms on every sync write,
     fail_ratio of sync writes answered 503, down=1 answering 503 at once;
   - records what crossed: OUT/requests.jsonl (method, path, status, how
-    long, what was injected), OUT/telemetry.jsonl (every telemetry doc the
-    app posted — the run's evidence stream, no CouchDB query needed) and
-    OUT/player_puts.jsonl (every player:state body the app pushed, so a
-    scenario can hand back the device's own doc with another device's
-    current pointer).
-
-Production is never written: the app's build variant names the databases,
-and this proxy would forward only to those names anyway. Reads the local
-CouchDB admin password for the one-time database setup, from
-COUCH_PASSWORD or /run/secrets/couchdb/adminPassword.
+    long, what was injected) and OUT/player_puts.jsonl (every player:state
+    body the app pushed, so a scenario can hand back the device's own doc
+    with another device's current pointer). Diagnostics events are NOT
+    recorded here: the app appends them to its own events file on the
+    device, and the scenario streams that file into OUT/telemetry.jsonl
+    (the same docs this proxy's telemetry stream used to hold), so the
+    `telemetry` / `wait-telemetry` readers work unchanged.
+  - carries one test-only write endpoint, POST /_fixture/player-doc: a
+    scenario hands it a JSON body which is stored as the player: doc, the
+    same thing another device's client push would do.
 
 Usage:
   transition-fixture.py serve OUT_DIR [options]
-      --port 5999  --episodes 5  --episode-sec 50  --couch http://127.0.0.1:5984
-      --sync-db podcasts-sync-test  --telemetry-db podcasts-telemetry-test
-      --design-from podcasts-sync   (the production db to copy _design/* from)
-      --no-reset   keep the existing test databases (default: recreate both)
+      --port 5999  --episodes 5  --episode-sec 50
+      --sync-db podcasts-sync-test
   transition-fixture.py write-control OUT_DIR [delay_ms=N] [fail_ratio=F] [down=0|1]
   transition-fixture.py telemetry OUT_DIR [--session S] [--since ISO] [--types a,b] [--json]
-      one line per telemetry event: `ts type key=value ...` (or the raw doc)
+      one line per diagnostics event: `ts type key=value ...` (or the raw doc)
   transition-fixture.py last-player-doc OUT_DIR
       the newest player:state body the device pushed (JSON), exit 1 if none
   transition-fixture.py wait-telemetry OUT_DIR --type T [--field k=v] [--count N] [--timeout S]
                                      [--since ISO]   (field values compare case-insensitively:
                                       playWhenReady=false, suppression=NONE)
-      block until N telemetry events of type T (optionally with payload
+      block until N diagnostics events of type T (optionally with payload
       field k equal to v) exist; prints the matching events; exit 1 on timeout
 """
 import argparse
-import base64
 import json
 import math
 import os
@@ -58,8 +57,6 @@ import struct
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 import wave
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -70,6 +67,7 @@ REQUESTS = "requests.jsonl"
 TELEMETRY = "telemetry.jsonl"
 PLAYER_PUTS = "player_puts.jsonl"
 FIXTURE = "fixture"
+VALID_PREFIXES = ("sub:", "ep:", "player:")
 
 _lock = threading.Lock()
 
@@ -90,17 +88,6 @@ def read_control(out):
             return json.load(f)
     except (OSError, ValueError):
         return {}
-
-
-def couch_password():
-    pw = os.environ.get("COUCH_PASSWORD", "")
-    if pw:
-        return pw
-    try:
-        with open("/run/secrets/couchdb/adminPassword") as f:
-            return f.read().strip()
-    except OSError:
-        return ""
 
 
 # ---------------------------------------------------------------- library
@@ -152,40 +139,92 @@ def write_feed(out, base_url, episodes, seconds):
         f.write(xml)
 
 
-# ------------------------------------------------------------- couch setup
+# ------------------------------------------------------------- sync store
 
-def couch(url, auth, method, path, body=None, ctype="application/json"):
-    req = urllib.request.Request(url.rstrip("/") + path, data=body, method=method)
-    req.add_header("Authorization", "Basic " + base64.b64encode(auth.encode()).decode())
-    if body is not None:
-        req.add_header("Content-Type", ctype)
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return r.status, r.read()
-    except urllib.error.HTTPError as e:
-        return e.code, e.read()
+class SyncStore:
+    """The in-memory sync database: CouchDB-shaped answers, the documented
+    doc-id contract, per-write revs, and a mutex around every mutation."""
 
+    def __init__(self, db_name):
+        self.db_name = db_name
+        self.docs = {}
+        self.revs = {}
+        self.lock = threading.Lock()
 
-def reset_databases(args, auth):
-    url, sync, tel = args.couch, args.sync_db, args.telemetry_db
-    for db in (sync, tel):
-        couch(url, auth, "DELETE", "/" + db)  # 404 on a first run is fine
-        status, _ = couch(url, auth, "PUT", "/" + db)
-        print(f"[fixture] recreated /{db}: {status}", flush=True)
-    # The production validator (doc-id prefixes) is part of the contract
-    # under test; copy the design docs, nothing else.
-    status, body = couch(url, auth, "GET", f"/{args.design_from}/_all_docs?startkey=%22_design/%22&endkey=%22_design0%22&include_docs=true")
-    copied = 0
-    if status == 200:
-        for row in json.loads(body).get("rows", []):
-            doc = row.get("doc")
-            if not doc:
+    def _next_rev(self, doc_id):
+        n = self.revs.get(doc_id, 0) + 1
+        self.revs[doc_id] = n
+        return f"{n}-e2e"
+
+    def _valid_id(self, doc_id):
+        return isinstance(doc_id, str) and doc_id.startswith(VALID_PREFIXES)
+
+    def all_docs(self):
+        with self.lock:
+            rows = [
+                {"id": i, "key": i, "value": {"rev": self.revs.get(i, "1-e2e")}, "doc": d}
+                for i, d in self.docs.items()
+            ]
+        return {"total_rows": len(rows), "offset": 0, "rows": rows}
+
+    def all_docs_by_keys(self, keys):
+        with self.lock:
+            rows = [
+                {"id": i, "key": i, "value": {"rev": self.revs.get(i, "1-e2e")}, "doc": d}
+                for i, d in self.docs.items() if i in set(keys)
+            ]
+        return {"total_rows": len(rows), "offset": 0, "rows": rows}
+
+    def get(self, doc_id):
+        with self.lock:
+            d = self.docs.get(doc_id)
+        return dict(d) if d is not None else None
+
+    def rev_of(self, doc_id):
+        with self.lock:
+            return self.revs.get(doc_id)
+
+    def put(self, doc_id, body):
+        if not self._valid_id(doc_id):
+            return 403, {"error": "forbidden",
+                         "reason": "doc id must start with sub:/ep:/player:"}
+        doc = dict(body or {})
+        doc["_id"] = doc_id
+        with self.lock:
+            old = self.docs.get(doc_id)
+            if old is not None and doc.get("_rev") not in (None, old.get("_rev")):
+                return 409, {"error": "conflict", "reason": "document update conflict"}
+            rev = self._next_rev(doc_id)
+            doc["_rev"] = rev
+            self.docs[doc_id] = doc
+        return 201, {"ok": True, "id": doc_id, "rev": rev}
+
+    def bulk(self, docs):
+        results = []
+        for d in docs:
+            doc_id = d.get("_id")
+            if not self._valid_id(doc_id):
+                results.append({"id": doc_id, "error": "forbidden",
+                                "reason": "doc id must start with sub:/ep:/player:"})
                 continue
-            doc.pop("_rev", None)
-            s, _ = couch(url, auth, "PUT", f"/{sync}/{urllib.request.quote(doc['_id'], safe='')}",
-                         json.dumps(doc).encode())
-            copied += s in (200, 201, 202)
-    print(f"[fixture] copied {copied} design doc(s) from {args.design_from} into {sync}", flush=True)
+            code, _ = self.put(doc_id, d)
+            if code == 201:
+                results.append({"ok": True, "id": doc_id, "rev": self.revs.get(doc_id, "1-e2e")})
+            else:
+                results.append({"id": doc_id, "error": "conflict" if code == 409 else "forbidden"})
+        return results
+
+    def put_fixture_player_doc(self, body):
+        """Test-only write path: store a handed-over player: doc (what another
+        device's client push would do), bypassing nothing but the transport."""
+        doc = dict(body or {})
+        doc["_id"] = "player:state"
+        doc.pop("_rev", None)
+        with self.lock:
+            rev = self._next_rev("player:state")
+            doc["_rev"] = rev
+            self.docs["player:state"] = doc
+        return 201, {"ok": True, "id": "player:state", "rev": rev}
 
 
 # ----------------------------------------------------------------- server
@@ -199,11 +238,14 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
     out = None
     args = None
+    store = None
 
     def log_message(self, *a):
         pass
 
     def _send(self, code, body=b"", ctype="application/json", extra=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -255,7 +297,7 @@ class Handler(BaseHTTPRequestHandler):
         if method != "HEAD":
             self._log(method, path, status, 0, len(body))
 
-    def _proxy(self, method):
+    def _sync(self, method):
         args = self.args
         parsed = urlparse(self.path)
         path = parsed.path
@@ -263,14 +305,13 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body() if method not in ("GET", "HEAD") else None
         ctl = read_control(self.out)
         is_sync = path.startswith("/" + args.sync_db)
-        is_tel = path.startswith("/" + args.telemetry_db)
         injected = None
         t0 = time.time()
-        if ctl.get("down"):
+        if ctl.get("down") and is_sync:
             self._send(503, b'{"error":"e2e_down"}')
             self._log(method, path, 503, int((time.time() - t0) * 1000), len(body or b""), "down")
             return
-        if is_sync and method in ("PUT", "POST"):
+        if is_sync and method in ("PUT", "POST") and "_fixture" not in path:
             if ctl.get("delay_ms"):
                 injected = "delay"
                 time.sleep(int(ctl["delay_ms"]) / 1000.0)
@@ -278,41 +319,80 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(503, b'{"error":"e2e_injected_failure"}')
                 self._log(method, path, 503, int((time.time() - t0) * 1000), len(body or b""), "fail")
                 return
-        req = urllib.request.Request(self.args.couch.rstrip("/") + path + query, data=body, method=method)
-        for h in ("Authorization", "Content-Type", "Accept", "If-Match", "If-None-Match"):
-            if self.headers.get(h):
-                req.add_header(h, self.headers[h])
-        try:
-            with urllib.request.urlopen(req, timeout=120) as r:
-                status, rbody = r.status, r.read()
-                ctype = r.headers.get("Content-Type", "application/json")
-        except urllib.error.HTTPError as e:
-            status, rbody = e.code, e.read()
-            ctype = e.headers.get("Content-Type", "application/json") if e.headers else "application/json"
-        except Exception as e:  # CouchDB down: say so to the app, log it here
-            self._send(502, json.dumps({"error": str(e)}).encode())
-            self._log(method, path, 502, int((time.time() - t0) * 1000), 0, injected)
-            return
-        self._send(status, rbody, ctype)
+        status, rbody = self._fake_couch(method, path, query, body)
+        self._send(status, rbody)
         duration_ms = int((time.time() - t0) * 1000)
         self._log(method, path, status, duration_ms, len(body or b""), injected,
-                  response_bytes=len(rbody))
-        # Evidence stream: everything the app posted to its telemetry db, and
-        # every player:state push (to hand back as "another device").
-        if status < 300 and body:
+                  response_bytes=len(rbody or b""))
+        # Evidence stream: every player:state push (to hand back as
+        # "another device"). Diagnostics events stream from the device's
+        # own events file instead (see the module docstring).
+        if status < 300 and body and is_sync:
             try:
                 doc = json.loads(body)
             except ValueError:
                 doc = None
-            if is_tel and doc is not None:
-                docs = doc.get("docs", []) if isinstance(doc, dict) and "docs" in doc else [doc]
-                for d in docs:
-                    if isinstance(d, dict) and "type" in d:
-                        d["_proxied_ts"] = now_iso()
-                        append_jsonl(os.path.join(self.out, TELEMETRY), d)
-            if is_sync and isinstance(doc, dict) and doc.get("type") == "player":
+            if isinstance(doc, dict) and doc.get("type") == "player":
                 rec = {"ts": now_iso(), "body": doc}
                 append_jsonl(os.path.join(self.out, PLAYER_PUTS), rec)
+
+    def _fake_couch(self, method, path, query, body):
+        parts = unquote(path).strip("/").split("/")
+        db = parts[0] if parts else ""
+        if db != self.args.sync_db:
+            return 404, {"error": "not_found", "reason": "unknown database"}
+        if len(parts) == 1:
+            if method == "PUT":
+                return 201, {"ok": True}  # create database
+            if method == "DELETE":
+                with self.store.lock:
+                    self.store.docs.clear()
+                    self.store.revs.clear()
+                return 200, {"ok": True}
+            return 200, {"db_name": db, "doc_count": len(self.store.docs)}
+        rest = parts[1:]
+        if rest == ["_all_docs"]:
+            if method == "POST":
+                try:
+                    keys = json.loads(body or b"{}").get("keys") or []
+                except ValueError:
+                    keys = []
+                return 200, self.store.all_docs_by_keys(keys)
+            return 200, self.store.all_docs()
+        if rest == ["_bulk_docs"] and method == "POST":
+            try:
+                docs = json.loads(body or b"{}").get("docs", [])
+            except ValueError:
+                docs = []
+            return 201, self.store.bulk(docs)
+        doc_id = rest[0]
+        if method == "GET":
+            doc = self.store.get(doc_id)
+            if doc is None:
+                return 404, {"error": "not_found", "reason": "missing"}
+            return 200, doc
+        if method == "PUT":
+            try:
+                payload = json.loads(body) if body else {}
+            except ValueError:
+                payload = {}
+            return self.store.put(doc_id, payload)
+        if method == "DELETE":
+            with self.store.lock:
+                self.store.docs.pop(doc_id, None)
+            return 200, {"ok": True}
+        return 405, {"error": "method_not_allowed"}
+
+    def _fixture_api(self, method):
+        """Test-only endpoints, never reached by production code paths."""
+        if method == "POST" and urlparse(self.path).path == "/_fixture/player-doc":
+            try:
+                body = json.loads(self._body() or b"{}")
+            except ValueError:
+                return self._send(400, {"error": "bad json"})
+            code, resp = self.store.put_fixture_player_doc(body)
+            return self._send(code, resp)
+        return self._send(404, {"error": "not_found"})
 
     def _dispatch(self, method):
         path = urlparse(self.path).path
@@ -320,7 +400,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._fixture(method)
         if path == "/health":
             return self._send(200, b'{"ok":true}')
-        return self._proxy(method)
+        if path.startswith("/_fixture/"):
+            return self._fixture_api(method)
+        return self._sync(method)
 
     def do_GET(self):
         self._dispatch("GET")
@@ -340,7 +422,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve(args):
     os.makedirs(os.path.join(args.out, FIXTURE), exist_ok=True)
-    for name in (REQUESTS, TELEMETRY, PLAYER_PUTS):
+    for name in (REQUESTS, PLAYER_PUTS):
         p = os.path.join(args.out, name)
         if os.path.exists(p):
             os.remove(p)
@@ -352,14 +434,12 @@ def serve(args):
         print(f"[fixture] ep{i}.wav: {n} bytes in {time.time() - t0:.1f}s", flush=True)
     write_feed(args.out, base, args.episodes, args.episode_sec)
     print(f"[fixture] feed.xml: {args.episodes} episodes x {args.episode_sec}s at {base}/fixture/feed.xml", flush=True)
-    auth = "connor:" + couch_password()
-    if not args.no_reset:
-        reset_databases(args, auth)
     Handler.out = args.out
     Handler.args = args
+    Handler.store = SyncStore(args.sync_db)
     httpd = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     httpd.daemon_threads = True
-    print(f"[fixture] serving on {base} -> {args.couch} (sync={args.sync_db}, telemetry={args.telemetry_db})", flush=True)
+    print(f"[fixture] serving on {base} (sync={args.sync_db}, local in-memory store)", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -443,11 +523,7 @@ def main():
     s.add_argument("--port", type=int, default=5999)
     s.add_argument("--episodes", type=int, default=5)
     s.add_argument("--episode-sec", type=int, default=50)
-    s.add_argument("--couch", default="http://127.0.0.1:5984")
     s.add_argument("--sync-db", default="podcasts-sync-test")
-    s.add_argument("--telemetry-db", default="podcasts-telemetry-test")
-    s.add_argument("--design-from", default="podcasts-sync")
-    s.add_argument("--no-reset", action="store_true")
 
     w = sub.add_parser("write-control")
     w.add_argument("out")
@@ -472,10 +548,17 @@ def main():
     l.add_argument("out")
 
     args = ap.parse_args()
-    status = {"serve": serve, "write-control": write_control, "telemetry": telemetry,
-              "wait-telemetry": wait_telemetry, "last-player-doc": last_player_doc}[args.cmd](args)
-    return status if isinstance(status, int) else 0  # sys.exit(non-int) prints it and exits 1
+    if args.cmd == "serve":
+        serve(args)
+    elif args.cmd == "write-control":
+        write_control(args)
+    elif args.cmd == "telemetry":
+        sys.exit(telemetry(args))
+    elif args.cmd == "wait-telemetry":
+        sys.exit(wait_telemetry(args))
+    elif args.cmd == "last-player-doc":
+        sys.exit(last_player_doc(args))
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
