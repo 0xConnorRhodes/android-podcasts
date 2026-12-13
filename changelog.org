@@ -1,3 +1,33 @@
+* The app becomes a standalone public repo: server settings move on-device, nothing is baked into the build (v339)
+<2026-12-13 Sat>
+
+The Podcasts app left the monorepo for its own single public repo
+(this one), with its full development history. The split's app change:
+the build bakes no server settings any more. Sync (CouchDB server URL,
+database, username, password) and the private feed server (base URL,
+api key) are entered once in Settings — the password and key
+Keystore-encrypted at rest (data/KeystoreCipher.kt, AES-GCM) — and
+sync runs the moment every sync field is set, staying off before that.
+The feed server's api key header only goes to URLs under its base, and
+the video channel registration path stays hidden while no server is
+configured (RSS and Apple Podcasts links never needed it). Telemetry
+became local-only diagnostics: events and crash records append to
+files/telemetry/events.jsonl on the device, same doc shape as the old
+server telemetry, behind an off-by-default Settings toggle; Telemetry
+has no network client at all now. Settings gains the three sections
+(sync first). Verified by the unit suite (350 tests, 0 failed),
+assembleDebug with no secrets and no local configuration, and a new
+e2e scenario (18-sync-settings) that drives the real Settings UI end
+to end: unconfigured on a fresh install, configured by the Save
+button, the stored password never plaintext in prefs, a restart
+without retyping, a subscription push landing in the configured
+database, and the diagnostics file on the device. The e2e fixtures are
+fully local now: the transition fixture is an in-memory sync store
+enforcing the doc-id contract (the old real-CouchDB proxy is gone),
+89 configures sync through the test command receiver, 17 and 100
+through the Settings UI, and the diagnostics evidence streams from the
+device's events file.
+
 * the assistant's remote "play" command: the assistant launcher intent resumes the last episode (v338)
 <2026-12-09 Wed>
 
