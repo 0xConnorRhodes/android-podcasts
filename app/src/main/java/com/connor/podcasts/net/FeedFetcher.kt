@@ -5,8 +5,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.util.Log
-import com.connor.podcasts.BuildConfig
 import com.connor.podcasts.data.Episode
+import com.connor.podcasts.data.SettingsStore
 import com.connor.podcasts.data.FeedSnapshot
 import com.connor.podcasts.data.RssParser
 import com.connor.podcasts.telemetry.Telemetry
@@ -69,13 +69,15 @@ class NetworkMonitor(context: Context) {
 }
 
 /**
- * Fetches RSS feeds and registers video channels for the /feeds private
- * feeds. Requests to api.example.com carry the api key; requests to
- * public hosts are sent clean (never leak the key off-box).
+ * Fetches RSS feeds and registers video channels for the private feed
+ * server the user configures in Settings. Requests to URLs under the
+ * configured base carry the api key header; requests to any other host
+ * are sent clean (the key never leaves the box for public hosts).
  */
 class FeedFetcher(
     private val client: OkHttpClient,
-    network: NetworkMonitor
+    network: NetworkMonitor,
+    private val settings: SettingsStore
 ) {
     private val net = network
 
@@ -111,7 +113,7 @@ class FeedFetcher(
         }
         try {
             val builder = Request.Builder().url(feedUrl).get()
-            if (isApiUrl(feedUrl)) builder.header("x-api-key", BuildConfig.SERVER_API_KEY)
+            apiKeyFor(feedUrl)?.let { builder.header("x-api-key", it) }
             client.newCall(builder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     fail("HTTP ${resp.code}", feedUrl)
@@ -141,20 +143,28 @@ class FeedFetcher(
         return snapshot
     }
 
-    /** Resolve an episode's play/download URL: same URL, plus the api key
-     *  header when it points at the private api. Returns (url, apiKeyHeader). */
-    fun enclosureRequestInfo(episode: Episode): Pair<String, String?> {
-        val url = com.connor.podcasts.data.enclosureTransportUrl(episode.enclosureUrl)
-        return url to if (isApiUrl(url)) BuildConfig.SERVER_API_KEY else null
+    /** The api key for a URL on the configured feed server, null for any
+     *  other host (public hosts are sent clean) or when unset. */
+    fun apiKeyFor(url: String): String? {
+        val base = settings.feedServerBase.value.trimEnd('/')
+        if (base.isEmpty() || !url.startsWith(base)) return null
+        return settings.feedServerKey.value.ifBlank { null }
     }
 
-    /** POST /feeds/channels — register a video channel, get its feed path. */
+    /** POST <base>/feeds/channels on the configured feed server — register
+     *  a video channel, get its feed path. Fails fast when no server is
+     *  configured (the add-feed dialog hides the video channel path then). */
     suspend fun addChannelFeed(url: String): Result<String> = withContext(Dispatchers.IO) {
+        val base = settings.feedServerBase.value.trimEnd('/')
+        val key = settings.feedServerKey.value
+        if (base.isEmpty()) {
+            return@withContext Result.failure(RuntimeException("no feed server configured in Settings"))
+        }
         try {
             val body = JSONObject().put("url", url).toString()
             val req = Request.Builder()
-                .url("${BuildConfig.SERVER_API_BASE}/feeds/channels")
-                .header("x-api-key", BuildConfig.SERVER_API_KEY)
+                .url("$base/feeds/channels")
+                .header("x-api-key", key)
                 .post(okhttp3.RequestBody.create(null, body))
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -166,7 +176,7 @@ class FeedFetcher(
                 if (path.isBlank()) {
                     return@withContext Result.failure(RuntimeException("no feed_path in response"))
                 }
-                Result.success("${BuildConfig.SERVER_API_BASE}$path")
+                Result.success("$base$path")
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -202,8 +212,6 @@ class FeedFetcher(
 
     companion object {
         private const val TAG = "FeedFetcher"
-
-        fun isApiUrl(url: String): Boolean = url.startsWith(BuildConfig.SERVER_API_BASE)
 
         /** Podcast id from an Apple Podcasts URL: path style
          *  `/podcast/the-vergecast/id430333725` or query style `?id=430333725`. */

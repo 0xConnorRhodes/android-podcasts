@@ -17,7 +17,7 @@ class ContentFilterTest {
         mode: String = "show",
         field: String = "title"
     ) = Subscription(
-        slug = "issues_etc_mattingly",
+        slug = "issues_etc_sample",
         title = "Issues, Etc. – Sample Host",
         feedUrl = "https://issuesetc.org/feed/podcast/",
         filterText = text,
@@ -55,14 +55,14 @@ class ContentFilterTest {
 
     @Test
     fun `notes field matches show notes only`() {
-        val s = sub(text = "mattingly", field = "notes")
+        val s = sub(text = "sample host", field = "notes")
         assertTrue(ep("Plain Title", notes = "Guest: Sample Host").matchesContentFilter(s))
-        assertFalse(ep("Mattingly in title", notes = "no guest").matchesContentFilter(s))
+        assertFalse(ep("Sample host in title", notes = "no guest").matchesContentFilter(s))
     }
 
     @Test
     fun `either field matches title or notes`() {
-        val s = sub(text = "mattingly", field = "either")
+        val s = sub(text = "sample host", field = "either")
         assertTrue(ep("Sample Host Title").matchesContentFilter(s))
         assertTrue(ep("Boring Title", notes = "with Sample Host").matchesContentFilter(s))
         assertFalse(ep("Boring Title", notes = "nope").matchesContentFilter(s))

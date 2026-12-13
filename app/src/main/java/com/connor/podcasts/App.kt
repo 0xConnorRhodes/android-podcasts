@@ -17,6 +17,7 @@ import com.connor.podcasts.download.DownloadManager
 import com.connor.podcasts.net.FeedFetcher
 import com.connor.podcasts.net.NetworkMonitor
 import com.connor.podcasts.net.SyncApi
+import com.connor.podcasts.net.SyncConfig
 import com.connor.podcasts.net.podcastsHttpClient
 import com.connor.podcasts.player.PlayerConnection
 import com.connor.podcasts.player.Preamp
@@ -100,16 +101,6 @@ class App : Application() {
             )
         }
 
-        // Telemetry + crash capture first, so even an early crash is logged.
-        // event() is queue-only on the caller; the dedicated telemetry thread
-        // does all JSON + network, so nothing here can take frame time.
-        Telemetry.init(this)
-        Telemetry.ensureDb()
-        Telemetry.flushPendingCrash()
-        Telemetry.flushPendingAnr()
-        installCrashHandler()
-        Telemetry.installAnrWatcher()
-
         fun trace(stage: String, block: () -> Unit) {
             val s = android.os.SystemClock.uptimeMillis()
             block()
@@ -120,7 +111,19 @@ class App : Application() {
             )
         }
 
+        // Settings first (lightweight prefs), then telemetry + crash capture
+        // so even an early crash is logged. event() is queue-only on the
+        // caller; the dedicated telemetry thread does all JSON + file writes,
+        // so nothing here can take frame time. Recording itself is off by
+        // default (Settings > Diagnostics); the flag is read per event, so
+        // enabling it needs no restart.
         trace("stores.settings", { settings = com.connor.podcasts.data.SettingsStore(this); folders = com.connor.podcasts.data.FolderStore(this) })
+        Telemetry.init(this) { settings.diagnosticsEnabled.value }
+        Telemetry.flushPendingCrash()
+        Telemetry.flushPendingAnr()
+        installCrashHandler()
+        Telemetry.installAnrWatcher()
+
         trace("stores.subs", { subs = SubsStore(this) })
         trace("stores.episodes", { episodes = EpisodeStore(this) })
         trace("stores.feeds+downloads+queue+lastplayed+seek", {
@@ -140,19 +143,29 @@ class App : Application() {
         trace("network", { network = NetworkMonitor(this) })
         val client = podcastsHttpClient()
         trace("fetcher+sync-engines", {
-            fetcher = FeedFetcher(client, network)
+            fetcher = FeedFetcher(client, network, settings)
             // E2E hermeticity: `adb shell settings put global podcasts_disable_sync 1`
             // (on the emulator) makes every sync call a no-op so fixtures can never
             // read or write the real CouchDB. Nothing else checks this flag.
+            // Sync runs only when the connection is configured in Settings; the
+            // flag is re-read per call, so filling the fields in turns sync on
+            // without a process restart.
             val e2eNoSync = runCatching {
                 android.provider.Settings.Global.getString(contentResolver, "podcasts_disable_sync")
             }.getOrNull() == "1"
-            val api = SyncApi(client)
+            val api = SyncApi(client) {
+                if (settings.syncConfigured()) SyncConfig(
+                    url = settings.couchUrl.value,
+                    db = settings.couchDbName.value,
+                    user = settings.couchUser.value,
+                    password = settings.couchPassword.value
+                ) else null
+            }
             sync = SyncEngine(
                 api = api,
                 subs = subs,
                 episodes = episodes,
-                online = { network.online.value && !e2eNoSync },
+                online = { network.online.value && !e2eNoSync && settings.syncConfigured() },
                 deviceName = { settings.deviceName.value }
             )
             playerSync = com.connor.podcasts.sync.PlayerStateSync(
@@ -161,7 +174,7 @@ class App : Application() {
                 queue = queue,
                 lastPlayed = lastPlayed,
                 settings = settings,
-                online = { network.online.value && !e2eNoSync },
+                online = { network.online.value && !e2eNoSync && settings.syncConfigured() },
                 deviceName = { settings.deviceName.value },
                 scope = applicationScope
             )

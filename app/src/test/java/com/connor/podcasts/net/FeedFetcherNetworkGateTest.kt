@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
+import com.connor.podcasts.data.SettingsStore
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -29,6 +30,9 @@ class FeedFetcherNetworkGateTest {
 
     private val ctx = ApplicationProvider.getApplicationContext<Context>()
 
+    /** Unconfigured store: no feed server base, so every host is public. */
+    private fun settings(): SettingsStore = SettingsStore(ctx, com.connor.podcasts.data.PlainCipher())
+
     private fun setOnlineCaps(online: Boolean) {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val nc = ShadowNetworkCapabilities.newInstance()
@@ -49,7 +53,7 @@ class FeedFetcherNetworkGateTest {
         server.start()
         setOnlineCaps(true)
         val monitor = NetworkMonitor(ctx)
-        val fetcher = FeedFetcher(podcastsHttpClient(), monitor)
+        val fetcher = FeedFetcher(podcastsHttpClient(), monitor, settings())
 
         server.enqueue(MockResponse().setBody(rss()))
         val first = fetcher.fetch(server.url("/feed").toString())

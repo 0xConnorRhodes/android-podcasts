@@ -37,6 +37,10 @@ import java.io.File
  * which the scenario reads back with `run-as <pkg> cat files/e2e/state.json`):
  *
  *  state                           the state file only
+ *  configure url= db= [user= password=]
+ *                                  write the sync connection + enable local
+ *                                  diagnostics (SettingsStore setters, the
+ *                                  same path the Settings UI's Save uses)
  *  seed feedUrl= title= count=     add the fixture feed, wait for its cache,
  *                                  queue its first `count` episodes
  *  play index=                     play queue entry / feed episode `index`
@@ -90,6 +94,22 @@ class E2eReceiver : BroadcastReceiver() {
     private suspend fun execute(context: Context, app: App, cmd: String, intent: Intent): Unit =
         when (cmd) {
             "state" -> Unit
+
+            // Configure sync + diagnostics the way the Settings UI would:
+            // write the store directly (the same code path the Save button
+            // uses). The scenario runs this before seeding, so sync pushes
+            // and the diagnostics file are live from the first event.
+            "configure" -> {
+                val url = intent.getStringExtra("url") ?: error("url required")
+                val db = intent.getStringExtra("db") ?: error("db required")
+                val user = intent.getStringExtra("user") ?: "e2e"
+                val password = intent.getStringExtra("password") ?: "e2e-password"
+                app.settings.setCouchUrl(url)
+                app.settings.setCouchDbName(db)
+                app.settings.setCouchUser(user)
+                app.settings.setCouchPassword(password)
+                app.settings.setDiagnosticsEnabled(true)
+            }
 
             "seed" -> {
                 val url = intent.getStringExtra("feedUrl") ?: error("feedUrl required")

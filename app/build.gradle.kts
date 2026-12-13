@@ -15,12 +15,6 @@ val versionProps = Properties().apply {
 }
 
 
-apply(from = rootProject.file("../forge-secrets.gradle"))
-
-fun forgeSecret(property: String, extract: String): String =
-    (extra["forgeSecretLiteral"] as groovy.lang.Closure<*>).call(property, extract) as String
-
-
 android {
     namespace = "com.connor.podcasts"
     compileSdk = 35
@@ -37,54 +31,15 @@ android {
         versionCode = (versionProps.getProperty("versionCode") ?: "1").toInt()
         versionName = versionProps.getProperty("versionName") ?: "1.0"
         vectorDrawables { useSupportLibrary = true }
-        // E2E builds (scripts/bin/android-e2e passes -Papp.e2e=true) point
-        // sync AND telemetry at loopback, so an emulator run can never read
-        // or write the real databases: a scenario that needs sync serves a
-        // fake CouchDB over adb reverse tcp:5984 (17-new-page-cold.sh); the
-        // rest opt out with `settings put global podcasts_disable_sync 1`.
-        // The clock app tags telemetry device=e2e-* instead; here the
-        // endpoint itself is loopback.
-        val e2e = providers.gradleProperty("app.e2e").isPresent
-        buildConfigField(
-            "String",
-            "COUCH_URL",
-            if (e2e) "\"http://127.0.0.1:5984\"" else "\"https://db.example.com\""
-        )
-        // CouchDB database names. Production reads/writes podcasts-sync and
-        // podcasts-telemetry; the e2etest build type (below) points
-        // at test-named databases so a device run can never write real sync
-        // state or real telemetry (scripts/android-e2e/podcasts/
-        // 89-transition-focus-stop.sh). Read at runtime, not hardcoded:
-        // net/SyncApi.kt and telemetry/Telemetry.kt build their endpoints
-        // from these.
-        buildConfigField("String", "SYNC_DB_NAME", "\"podcasts-sync\"")
-        buildConfigField("String", "TELEMETRY_DB_NAME", "\"podcasts-telemetry\"")
-        buildConfigField(
-            "String",
-            "COUCH_USER",
-            "\"connor\""
-        )
-        buildConfigField(
-            "String",
-            "COUCH_PASSWORD",
-            forgeSecret("couchPassword", """["couchdb"]["adminPassword"]""")
-        )
-        // api.example.com — private feed-server feeds (video channels) use
-        // the same api key as the other personal apps. Playback + subscription
-        // sync goes straight to CouchDB.
-        buildConfigField(
-            "String",
-            "SERVER_API_BASE",
-            "\"https://api.example.com\""
-        )
-        buildConfigField(
-            "String",
-            "SERVER_API_KEY",
-            forgeSecret("apiServerKey", """["api"]["serverKey"]""")
-        )
-        // Content hash of the app source, passed by scripts/android-release as
-        // -Papp.sourceHash. Baked into the APK so the release script can verify
-        // the built APK matches the source it was invoked against.
+
+        // All server settings (CouchDB sync, the private feed server) are
+        // user-entered on device and Keystore-encrypted at rest; sync stays
+        // off and video channel registration stays hidden until configured. Local
+        // diagnostics record to a file on the device only, behind an
+        // off-by-default Settings toggle. Nothing is baked into the build.
+        // Content hash of the app source, passed by the release tooling as
+        // -Papp.sourceHash. Baked into the APK so the release script can
+        // verify the built APK matches the source it was invoked against.
         buildConfigField(
             "String",
             "SOURCE_HASH",
@@ -98,12 +53,11 @@ android {
         }
         // Device e2e variant: `android-e2e podcasts --serial <adb serial>
         // --build-type e2etest`. The production code under its own
-        // applicationId (separate data, no production install to clobber),
-        // test-named databases, and a loopback-only Couch URL reached over
-        // `adb reverse` — the host's fixture proxy
-        // (scripts/android-e2e/podcasts/transition-fixture.py) serves the
-        // synthesized test episodes and forwards to the real CouchDB with
-        // injectable latency/failures. Test-only code (command receiver,
+        // applicationId (separate data, no production install to clobber).
+        // Sync and diagnostics are configured on the device under test (the
+        // sync-settings scenario drives the real Settings UI; the device
+        // command receiver writes the store directly); the fixture server
+        // is reached over `adb reverse`. Test-only code (command receiver,
         // audio-focus probe) lives in src/e2etest and is in no other
         // variant. Never released.
         create("e2etest") {
@@ -111,11 +65,6 @@ android {
             applicationIdSuffix = ".e2etest"
             versionNameSuffix = "-e2etest"
             matchingFallbacks += listOf("debug")
-            buildConfigField("String", "COUCH_URL", "\"http://127.0.0.1:5999\"")
-            buildConfigField("String", "SYNC_DB_NAME", "\"podcasts-sync-test\"")
-            buildConfigField(
-                "String", "TELEMETRY_DB_NAME", "\"podcasts-telemetry-test\""
-            )
         }
     }
 
