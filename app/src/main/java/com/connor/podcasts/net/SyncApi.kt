@@ -1,7 +1,6 @@
 package com.connor.podcasts.net
 
 import android.util.Base64
-import com.connor.podcasts.BuildConfig
 import com.connor.podcasts.data.EpisodeState
 import com.connor.podcasts.data.Subscription
 import com.connor.podcasts.sync.PLAYER_DOC_ID
@@ -19,12 +18,14 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * Thin CouchDB REST client for the `podcasts-sync` database at
- * db.example.com — the same db the desktop client and the mpv
- * `desktop-sync.lua` script read/write, so subscriptions and playback progress
- * stay in sync across the Android app, Emacs, and (later) a web player.
+ * Thin CouchDB REST client for the user-configured sync database,
+ * local-first:
  *
- * Doc contracts (design doc _design/validate_doc_ids enforces the prefixes):
+ *  - Subscriptions and playback progress live in `sub:` and `ep:` docs;
+ *    other clients on the same database (a desktop client, a player's
+ *    sync script) stay in sync with the phone by reading the same docs.
+ *
+ * Doc contracts (the _design/validate_doc_ids contract enforces the prefixes):
  *   _id  = "sub:" + urlencode(slug)
  *   body = {type:"sub", slug, title, feedUrl, source, autoDownload, gainDb?,
  *           filterText?/filterMode?/filterField?, skipFirstSec?/skipLastSec?,
@@ -34,19 +35,13 @@ import java.util.concurrent.TimeUnit
  *           starred?, device, updatedAt}
  *
  * Reads pull everything via _all_docs?include_docs=true (the libraries are
- * small; the Caddy proxy mangles %2F in GET-by-id paths, same reason as the
- * v1 podcast_player client). Writes GET-then-PUT by the percent-encoded
- * transport id with one 409 retry. All calls are best-effort: failures
- * return null/empty so playback never blocks on the network.
+ * small; GET-by-id keeps to the percent-encoded transport id, the same
+ * reason as the v1 podcast_player client). Writes GET-then-PUT by the
+ * percent-encoded transport id with one 409 retry. All calls are
+ * best-effort: failures return null/empty so playback never blocks on the
+ * network. When sync is not configured in Settings, every call is a
+ * no-op.
  */
-/** Everything one `_all_docs` round trip returns, split by prefix. The
- *  `player:` doc (the shared player-state, see sync/PlayerStateDoc) comes
- *  back raw; null when the db has none. */
-data class SyncSnapshot(
-    val subs: List<JSONObject>,
-    val eps: List<JSONObject>,
-    val player: JSONObject?
-)
 
 /** The CouchDB surface SyncEngine talks to (fakeable in tests). */
 interface SyncBackend {
@@ -68,11 +63,33 @@ interface SyncBackend {
     suspend fun putEpsBulk(states: List<EpisodeState>, device: String): List<EpisodeState>?
 }
 
+/** Everything one `_all_docs` round trip returns, split by prefix. The
+ *  `player:` doc (the shared player-state, see sync/PlayerStateDoc) comes
+ *  back raw; null when the db has none. */
+data class SyncSnapshot(
+    val subs: List<JSONObject>,
+    val eps: List<JSONObject>,
+    val player: JSONObject?
+)
+
+/** One sync connection, read fresh from Settings for every call: filling
+ *  the fields in turns sync on without a process restart, and clearing any
+ *  of them turns it off. */
+data class SyncConfig(val url: String, val db: String, val user: String, val password: String)
+
 class SyncApi(
-    private val client: OkHttpClient
+    private val client: OkHttpClient,
+    private val config: () -> SyncConfig? = { null }
 ) : SyncBackend {
-    private val dbPath = "${BuildConfig.COUCH_URL}/$DB_NAME"
-    private val authHeader = Credentials.basic(BuildConfig.COUCH_USER, BuildConfig.COUCH_PASSWORD)
+
+    /** The connection for one call: (dbUrl, Authorization header), or null
+     *  when sync is not configured (every method then reads as a miss). */
+    private fun session(): Pair<String, String>? {
+        val c = config() ?: return null
+        val url = c.url.trimEnd('/')
+        if (url.isBlank() || c.db.isBlank() || c.user.isBlank()) return null
+        return "$url/${c.db}" to Credentials.basic(c.user, c.password)
+    }
 
     fun subDocId(slug: String): String =
         "sub:" + android.net.Uri.encode(slug, "")
@@ -84,6 +101,7 @@ class SyncApi(
      *  _all_docs. */
     override suspend fun allDocs(): SyncSnapshot =
         withContext(Dispatchers.IO) {
+            val (dbPath, authHeader) = session() ?: return@withContext SyncSnapshot(emptyList(), emptyList(), null)
             try {
                 val req = Request.Builder()
                     .url("$dbPath/_all_docs?include_docs=true")
@@ -120,11 +138,12 @@ class SyncApi(
      */
     override suspend fun putSub(sub: Subscription, device: String): String? =
         withContext(Dispatchers.IO) {
+            val (dbPath, authHeader) = session() ?: return@withContext null
             val transportId = subDocId(sub.slug)
             val now = sub.updatedAt
             for (attempt in 0 until 2) {
                 try {
-                    val base = fetchDoc(transportId) ?: JSONObject().put("_id", transportId)
+                    val base = fetchDoc(dbPath, authHeader, transportId) ?: JSONObject().put("_id", transportId)
                     val doc = JSONObject(base.toString())
                     doc.put("type", "sub")
                     doc.put("slug", sub.slug)
@@ -165,11 +184,12 @@ class SyncApi(
     /** PUT an `ep:` doc. Same GET-then-PUT discipline as [putSub]. */
     override suspend fun putEp(state: EpisodeState, device: String): String? =
         withContext(Dispatchers.IO) {
+            val (dbPath, authHeader) = session() ?: return@withContext null
             val transportId = epDocId(state.slug, state.guid)
             val now = state.updatedAt
             for (attempt in 0 until 2) {
                 try {
-                    val base = fetchDoc(transportId) ?: JSONObject().put("_id", transportId)
+                    val base = fetchDoc(dbPath, authHeader, transportId) ?: JSONObject().put("_id", transportId)
                     val doc = JSONObject(base.toString())
                     doc.put("type", "ep")
                     doc.put("slug", state.slug)
@@ -208,9 +228,10 @@ class SyncApi(
         device: String
     ): String? =
         withContext(Dispatchers.IO) {
+            val (dbPath, authHeader) = session() ?: return@withContext null
             for (attempt in 0 until 2) {
                 try {
-                    val base = fetchDoc(PLAYER_DOC_ID)
+                    val base = fetchDoc(dbPath, authHeader, PLAYER_DOC_ID)
                         ?: JSONObject().put("_id", PLAYER_DOC_ID)
                     val doc = JSONObject(base.toString())
                     val body = playerStateToJson(state)
@@ -237,7 +258,8 @@ class SyncApi(
     /** GET one `ep:` doc by slug+guid (the before-play reconcile). */
     override suspend fun fetchEpDoc(slug: String, guid: String): JSONObject? =
         withContext(Dispatchers.IO) {
-            fetchDoc(epDocId(slug, guid))
+            val (dbPath, authHeader) = session() ?: return@withContext null
+            fetchDoc(dbPath, authHeader, epDocId(slug, guid))
         }
 
     /**
@@ -250,11 +272,12 @@ class SyncApi(
      */
     override suspend fun putEpsBulk(states: List<EpisodeState>, device: String): List<EpisodeState>? =
         withContext(Dispatchers.IO) {
+            val (dbPath, authHeader) = session() ?: return@withContext null
             val committed = ArrayList<EpisodeState>(states.size)
             for (chunk in states.chunked(BULK_CHUNK)) {
                 try {
                     val byId = chunk.associateBy { epDocId(it.slug, it.guid) }
-                    val baseById = fetchDocs(byId.keys.toList())
+                    val baseById = fetchDocs(dbPath, authHeader, byId.keys.toList())
                     val docs = org.json.JSONArray()
                     for ((id, st) in byId) {
                         val base = baseById[id] ?: JSONObject().put("_id", id)
@@ -302,7 +325,7 @@ class SyncApi(
 
     /** One POST to _all_docs (keys + include_docs) for the given transport
      *  ids; missing docs are absent from the result. */
-    private fun fetchDocs(transportIds: List<String>): Map<String, JSONObject> {
+    private fun fetchDocs(dbPath: String, authHeader: String, transportIds: List<String>): Map<String, JSONObject> {
         return try {
             val body = JSONObject()
                 .put("keys", JSONArray(transportIds))
@@ -330,7 +353,7 @@ class SyncApi(
         }
     }
 
-    private fun fetchDoc(transportId: String): JSONObject? {
+    private fun fetchDoc(dbPath: String, authHeader: String, transportId: String): JSONObject? {
         return try {
             val req = Request.Builder()
                 .url("$dbPath/${android.net.Uri.encode(transportId, "")}")
@@ -346,11 +369,6 @@ class SyncApi(
     }
 
     companion object {
-        // Renamed from podcasts-sync_v2 (2026-11) when the v1 podcast_player
-        // history was merged in and the v1 database retired. Build-variant
-        // dependent since the e2etest build type (device e2e runs against
-        // test-named databases; app/build.gradle.kts).
-        val DB_NAME: String = BuildConfig.SYNC_DB_NAME
         private const val BULK_CHUNK = 1000
     }
 }

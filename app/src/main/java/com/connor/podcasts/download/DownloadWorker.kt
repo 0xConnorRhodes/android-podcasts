@@ -12,7 +12,6 @@ import androidx.work.WorkerParameters
 import com.connor.podcasts.App
 import com.connor.podcasts.data.DownloadState
 import com.connor.podcasts.data.enclosureTransportUrl
-import com.connor.podcasts.net.FeedFetcher
 import com.connor.podcasts.net.podcastsHttpClient
 import kotlinx.coroutines.CancellationException
 import java.io.File
@@ -66,7 +65,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             store.upsert(record)
             try {
                 val url = enclosureTransportUrl(rec.enclosureUrl)
-                val apiKey = if (FeedFetcher.isApiUrl(url)) com.connor.podcasts.BuildConfig.SERVER_API_KEY else null
+                val apiKey = app.fetcher.apiKeyFor(url)
                 var lastPercent = -1
                 val result = engine.download(
                     url = url,

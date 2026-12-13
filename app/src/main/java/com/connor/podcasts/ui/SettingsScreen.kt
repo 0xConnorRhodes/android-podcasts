@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts.App
 import com.connor.podcasts.BuildConfig
@@ -48,10 +49,26 @@ fun SettingsScreen(onBack: () -> Unit) {
     val dismissSwipeDp by app.settings.dismissSwipeDp.collectAsState()
     val defaultGain by app.settings.defaultGainDb.collectAsState()
     val unmeteredOnly by app.settings.refreshUnmeteredOnly.collectAsState()
+    val diagnosticsOn by app.settings.diagnosticsEnabled.collectAsState()
     val subs by app.subs.subs.collectAsState()
     val states by app.episodes.states.collectAsState()
     var storageText by remember { mutableStateOf("…") }
     var deviceField by remember(device) { mutableStateOf(device) }
+
+    // Sync + feed-server fields. Seeded from the store once; saved by the
+    // section's Save button (the store re-reads per sync call, so saving is
+    // live). The password field starts blank: the stored secret never comes
+    // back to the screen, and saving without retyping it keeps the stored one.
+    val couchUrl by app.settings.couchUrl.collectAsState()
+    val couchDbName by app.settings.couchDbName.collectAsState()
+    val couchUser by app.settings.couchUser.collectAsState()
+    val feedBase by app.settings.feedServerBase.collectAsState()
+    var urlField by remember(couchUrl) { mutableStateOf(couchUrl) }
+    var dbField by remember(couchDbName) { mutableStateOf(couchDbName) }
+    var userField by remember(couchUser) { mutableStateOf(couchUser) }
+    var passwordField by remember(couchUser) { mutableStateOf("") }
+    var feedBaseField by remember(feedBase) { mutableStateOf(feedBase) }
+    var feedKeyField by remember(feedBase) { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         storageText = withContext(Dispatchers.IO) {
@@ -81,8 +98,64 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
         ) {
+            Text("Sync (CouchDB)", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Positions, subscriptions, and the queue sync through a CouchDB " +
+                    "database of your own. Configured once here; sync runs as soon " +
+                    "as every field is set, and stays off until then.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = urlField,
+                onValueChange = { urlField = it },
+                label = { Text("Server URL") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            )
+            OutlinedTextField(
+                value = dbField,
+                onValueChange = { dbField = it },
+                label = { Text("Database") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            )
+            OutlinedTextField(
+                value = userField,
+                onValueChange = { userField = it },
+                label = { Text("Username") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            )
+            OutlinedTextField(
+                value = passwordField,
+                onValueChange = { passwordField = it },
+                label = { Text(if (app.settings.couchPassword.value.isBlank()) "Password" else "Password (stored; type to replace)") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            )
+            val syncOn = app.settings.syncConfigured()
+            Text(
+                if (syncOn) "Configured — sync on" else "Not configured — sync off",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (syncOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            androidx.compose.material3.TextButton(onClick = {
+                app.settings.setCouchUrl(urlField)
+                app.settings.setCouchDbName(dbField)
+                app.settings.setCouchUser(userField)
+                if (passwordField.isNotEmpty()) app.settings.setCouchPassword(passwordField)
+                passwordField = ""
+            }) { Text("Save sync settings") }
+
+            Spacer(Modifier.height(20.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(20.dp))
+
             Text("Device name", style = MaterialTheme.typography.titleSmall)
-            Text("Written into sync docs so CouchDB writes are attributable.",
+            Text("Written into sync docs so writes are attributable.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(
@@ -137,6 +210,40 @@ fun SettingsScreen(onBack: () -> Unit) {
             HorizontalDivider()
             Spacer(Modifier.height(20.dp))
 
+            Text("Feed server (optional)", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "A private server that turns video channels into RSS feeds " +
+                    "(POST <base>/feeds/channels) and serves the resulting files. " +
+                    "Leave empty to hide the video channel path; RSS and Apple Podcasts " +
+                    "links work without it.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = feedBaseField,
+                onValueChange = { feedBaseField = it },
+                label = { Text("Server base URL") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            )
+            OutlinedTextField(
+                value = feedKeyField,
+                onValueChange = { feedKeyField = it },
+                label = { Text(if (app.settings.feedServerKey.value.isBlank()) "API key" else "API key (stored; type to replace)") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            )
+            androidx.compose.material3.TextButton(onClick = {
+                app.settings.setFeedServerBase(feedBaseField)
+                if (feedKeyField.isNotEmpty()) app.settings.setFeedServerKey(feedKeyField)
+                feedKeyField = ""
+            }) { Text("Save feed server") }
+
+            Spacer(Modifier.height(20.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(20.dp))
+
             Spacer(Modifier.height(20.dp))
             HorizontalDivider()
             Spacer(Modifier.height(20.dp))
@@ -174,10 +281,30 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
             Text(storageText, style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Sync: CouchDB ${com.connor.podcasts.net.SyncApi.DB_NAME}",
+                if (syncOn) "Sync: on (${dbField.ifBlank { "database not set" }})" else "Sync: off",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            Spacer(Modifier.height(20.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(20.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Local diagnostics", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Append app events and crash records to a file in the app's " +
+                            "own storage. Nothing leaves the device. Off by default.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = diagnosticsOn,
+                    onCheckedChange = { app.settings.setDiagnosticsEnabled(it) }
+                )
+            }
 
             Spacer(Modifier.height(20.dp))
             HorizontalDivider()

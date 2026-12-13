@@ -8,10 +8,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** App settings: device name for sync docs, the global default preamp gain,
- *  and whether feeds refresh over any network or only unmetered ones. */
-class SettingsStore(context: Context) {
+ *  whether feeds refresh over any network or only unmetered ones, and the
+ *  user-entered server settings (CouchDB sync, the private feed server,
+ *  local diagnostics). The server settings are configured once in Settings;
+ *  secrets are stored Keystore-encrypted at rest and nothing is baked into
+ *  the build. Sync stays off and video channel registration stays hidden until
+ *  they are filled in. */
+class SettingsStore(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     private val prefs = context.applicationContext
         .getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val cipher = cipher
 
     private val _deviceName = MutableStateFlow(prefs.getString(KEY_DEVICE, defaultDeviceName())!!)
     val deviceName: StateFlow<String> = _deviceName
@@ -47,6 +53,83 @@ class SettingsStore(context: Context) {
      *  save-clip dialog. */
     private val _clipFolderUri = MutableStateFlow(prefs.getString(KEY_CLIP_FOLDER, null))
     val clipFolderUri: StateFlow<String?> = _clipFolderUri
+
+    // ---- server settings, entered once in Settings -----------------------
+    // The CouchDB connection: sync (positions, subscriptions, the shared
+    // player:state doc) runs only when all four fields are set. The stored
+    // password is Keystore-encrypted; a value that fails to decrypt (a
+    // restored-from-backup prefs file, a Keystore reset) reads as unset,
+    // which just means sync stays off until it is entered again.
+    private val _couchUrl = MutableStateFlow(prefs.getString(KEY_COUCH_URL, "").orEmpty())
+    val couchUrl: StateFlow<String> = _couchUrl
+    private val _couchDbName = MutableStateFlow(prefs.getString(KEY_COUCH_DB, "").orEmpty())
+    val couchDbName: StateFlow<String> = _couchDbName
+    private val _couchUser = MutableStateFlow(prefs.getString(KEY_COUCH_USER, "").orEmpty())
+    val couchUser: StateFlow<String> = _couchUser
+    private val _couchPassword = MutableStateFlow(decryptSecret(prefs.getString(KEY_COUCH_PASSWORD, null)))
+    val couchPassword: StateFlow<String> = _couchPassword
+
+    /** The private feed server (base URL + api key): registers video channel
+     *  channels and carries the api key header for its own feed and file
+     *  URLs. Empty base = the feature is hidden and every host is public. */
+    private val _feedServerBase = MutableStateFlow(prefs.getString(KEY_FEED_BASE, "").orEmpty())
+    val feedServerBase: StateFlow<String> = _feedServerBase
+    private val _feedServerKey = MutableStateFlow(decryptSecret(prefs.getString(KEY_FEED_KEY, null)))
+    val feedServerKey: StateFlow<String> = _feedServerKey
+
+    /** Local diagnostics: app events and crash records appended to a file
+     *  in the app's own storage, nothing leaves the device. Off by default. */
+    private val _diagnosticsEnabled = MutableStateFlow(prefs.getBoolean(KEY_DIAGNOSTICS, false))
+    val diagnosticsEnabled: StateFlow<Boolean> = _diagnosticsEnabled
+
+    /** True when sync has everything it needs. The engine's `online` gate
+     *  reads this per call, so filling the fields in turns sync on without
+     *  a process restart. */
+    fun syncConfigured(): Boolean =
+        _couchUrl.value.isNotBlank() && _couchDbName.value.isNotBlank() &&
+            _couchUser.value.isNotBlank() && _couchPassword.value.isNotBlank()
+
+    fun feedServerConfigured(): Boolean = _feedServerBase.value.isNotBlank()
+
+    fun setCouchUrl(url: String) {
+        _couchUrl.value = url.trim().trimEnd('/')
+        prefs.edit { putString(KEY_COUCH_URL, _couchUrl.value) }
+    }
+
+    fun setCouchDbName(db: String) {
+        _couchDbName.value = db.trim()
+        prefs.edit { putString(KEY_COUCH_DB, _couchDbName.value) }
+    }
+
+    fun setCouchUser(user: String) {
+        _couchUser.value = user.trim()
+        prefs.edit { putString(KEY_COUCH_USER, _couchUser.value) }
+    }
+
+    fun setCouchPassword(password: String) {
+        _couchPassword.value = password
+        prefs.edit { putString(KEY_COUCH_PASSWORD, cipher.encrypt(password)) }
+    }
+
+    fun setFeedServerBase(base: String) {
+        _feedServerBase.value = base.trim().trimEnd('/')
+        prefs.edit { putString(KEY_FEED_BASE, _feedServerBase.value) }
+    }
+
+    fun setFeedServerKey(key: String) {
+        _feedServerKey.value = key
+        prefs.edit { putString(KEY_FEED_KEY, cipher.encrypt(key)) }
+    }
+
+    fun setDiagnosticsEnabled(enabled: Boolean) {
+        _diagnosticsEnabled.value = enabled
+        prefs.edit { putBoolean(KEY_DIAGNOSTICS, enabled) }
+    }
+
+    private fun decryptSecret(stored: String?): String {
+        if (stored.isNullOrBlank()) return ""
+        return runCatching { cipher.decrypt(stored) }.getOrDefault("")
+    }
 
     /** Swipe down on the full player to dismiss it: the commit distance in
      *  dp, judged from the raw drag displacement at release. Default 150dp,
@@ -236,6 +319,13 @@ class SettingsStore(context: Context) {
         private const val KEY_CLIP_FOLDER = "clipFolderUri"
         private const val KEY_GAIN_MIGRATED = "gainMigratedTrueDb"
         private const val KEY_NEW_EXCLUDED = "newExcluded"
+        private const val KEY_COUCH_URL = "couchUrl"
+        private const val KEY_COUCH_DB = "couchDbName"
+        private const val KEY_COUCH_USER = "couchUser"
+        private const val KEY_COUCH_PASSWORD = "couchPasswordEnc"
+        private const val KEY_FEED_BASE = "feedServerBase"
+        private const val KEY_FEED_KEY = "feedServerKeyEnc"
+        private const val KEY_DIAGNOSTICS = "diagnosticsEnabled"
 
         fun defaultDeviceName(): String = android.os.Build.MODEL ?: "android"
     }
