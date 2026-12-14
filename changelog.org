@@ -1,4 +1,4 @@
-* The app becomes a standalone public repo: server settings move on-device, nothing is baked into the build
+* The app becomes a standalone public repo: server settings move on-device, nothing is baked into the build (v341)
 <2026-12-13 Sat>
 
 The Podcasts app left the monorepo for its own single public repo
