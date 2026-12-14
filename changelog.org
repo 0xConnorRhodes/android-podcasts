@@ -12,7 +12,8 @@ The feed server's api key header only goes to URLs under its base, and
 the video channel registration path stays hidden while no server is
 configured (RSS and Apple Podcasts links never needed it). Telemetry
 became local-only diagnostics: events and crash records append to
-files/telemetry/events.jsonl on the device, same doc shape as the old
+files/telemetry/
+events.jsonl on the device, same doc shape as the old
 server telemetry, behind an off-by-default Settings toggle; Telemetry
 has no network client at all now. Settings gains the three sections
 (sync first). Verified by the unit suite (350 tests, 0 failed),
