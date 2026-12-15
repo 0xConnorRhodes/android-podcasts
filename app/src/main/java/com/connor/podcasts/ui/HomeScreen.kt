@@ -148,7 +148,7 @@ fun HomeScreen(onOpenPodcast: (String) -> Unit, onOpenSettings: () -> Unit, onOp
             if (live.isEmpty() && fstate.folders.isEmpty()) {
                 Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("No subscriptions yet", style = MaterialTheme.typography.titleMedium)
-                    Text("Open the ⋮ menu to add an RSS feed or video channel", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Open the ⋮ menu to add an RSS feed or a video channel", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else if (gridView) {
                 DragGrid(items = homeItems, bySlug = bySlug, rowInfo = rowInfo, membersOf = membersOf, showTitle = gridShowTitles, onClickPodcast = onOpenPodcast, onClickFolder = { f, r -> expand = ExpandState(f, r, membersOf(f.id)) }, onCommitOrder = { keys -> app.folders.setHomeOrder(keys) }, onFile = { slug, fid -> app.folders.setAssignment(slug, fid) }, onMenu = { menuSlug = it })
@@ -331,7 +331,7 @@ private fun SubscriptionRow(sub: Subscription, coverUrl: String?, episodeCount: 
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(sub.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (episodeCount == null) Text(" ", style = MaterialTheme.typography.bodySmall) else {
-                val summary = buildString { append(episodeCount).append(" episodes"); if (unplayed > 0) append(" · $unplayed unplayed"); if (sub.source == "yt") append(" · video channel") }
+                val summary = buildString { append(episodeCount).append(" episodes"); if (unplayed > 0) append(" · $unplayed unplayed"); if (sub.source == "yt") append(" · Video channel") }
                 Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

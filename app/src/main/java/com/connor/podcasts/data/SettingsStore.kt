@@ -69,7 +69,7 @@ class SettingsStore(context: Context, cipher: SecretCipher = KeystoreCipher()) {
     private val _couchPassword = MutableStateFlow(decryptSecret(prefs.getString(KEY_COUCH_PASSWORD, null)))
     val couchPassword: StateFlow<String> = _couchPassword
 
-    /** The private feed server (base URL + api key): registers video channel
+    /** The private feed server (base URL + api key): registers video
      *  channels and carries the api key header for its own feed and file
      *  URLs. Empty base = the feature is hidden and every host is public. */
     private val _feedServerBase = MutableStateFlow(prefs.getString(KEY_FEED_BASE, "").orEmpty())
