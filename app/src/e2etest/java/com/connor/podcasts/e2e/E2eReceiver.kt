@@ -41,6 +41,9 @@ import java.io.File
  *                                  write the sync connection + enable local
  *                                  diagnostics (SettingsStore setters, the
  *                                  same path the Settings UI's Save uses)
+ *  configure_feed url= [key=]      write the feed server base + api key
+ *                                  (SettingsStore setters, the same path
+ *                                  the Settings UI's Save uses)
  *  seed feedUrl= title= count=     add the fixture feed, wait for its cache,
  *                                  queue its first `count` episodes
  *  play index=                     play queue entry / feed episode `index`
@@ -109,6 +112,15 @@ class E2eReceiver : BroadcastReceiver() {
                 app.settings.setCouchUser(user)
                 app.settings.setCouchPassword(password)
                 app.settings.setDiagnosticsEnabled(true)
+            }
+
+            // Configure the feed server the way the Settings UI's Save
+            // button does (the same SettingsStore setters), so the
+            // channel-registration path in the add dialog is live.
+            "configure_feed" -> {
+                val base = intent.getStringExtra("url") ?: error("url required")
+                app.settings.setFeedServerBase(base)
+                app.settings.setFeedServerKey(intent.getStringExtra("key") ?: "e2e-key")
             }
 
             "seed" -> {

@@ -151,6 +151,43 @@ class FeedFetcher(
         return settings.feedServerKey.value.ifBlank { null }
     }
 
+    /** POST <base>/feeds/channels on the configured feed server — register
+     *  a video channel, get its feed path. Fails fast when no server is
+     *  configured: a channel paste has no path without the feed server. */
+    suspend fun addChannelFeed(url: String): Result<String> = withContext(Dispatchers.IO) {
+        val base = settings.feedServerBase.value.trimEnd('/')
+        val key = settings.feedServerKey.value
+        if (base.isEmpty()) {
+            val e = RuntimeException("no feed server configured in Settings")
+            Log.w(TAG, "channel registration failed for $url: ${e.message}")
+            return@withContext Result.failure(e)
+        }
+        try {
+            val body = JSONObject().put("url", url).toString()
+            val req = Request.Builder()
+                .url("$base/feeds/channels")
+                .header("x-api-key", key)
+                .post(okhttp3.RequestBody.create(null, body))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "channel registration failed for $url: HTTP ${resp.code}")
+                    return@withContext Result.failure(RuntimeException("HTTP ${resp.code}"))
+                }
+                val data = JSONObject(resp.body?.string() ?: "{}")
+                val path = data.optString("feed_path", "")
+                if (path.isBlank()) {
+                    Log.w(TAG, "channel registration failed for $url: no feed_path in response")
+                    return@withContext Result.failure(RuntimeException("no feed_path in response"))
+                }
+                Result.success("$base$path")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "channel registration failed for $url: ${e.javaClass.simpleName}: ${e.message?.take(140)}")
+            Result.failure(e)
+        }
+    }
+
     /** POST <base>/feeds/resolve on the configured feed server — classify a pasted URL server-side.
      *  With no server configured the URL is used as-is. */
     suspend fun resolveFeedUrl(url: String): Result<Pair<String,String>> = withContext(Dispatchers.IO) {

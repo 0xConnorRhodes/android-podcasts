@@ -62,25 +62,24 @@ fun AddFeedDialog(
                     error = null
                     scope.launch {
                         val trimmed = url.trim()
-                        val isApple = "podcasts.apple.com" in trimmed
-                        val resolved = if (isApple) {
-                            app.fetcher.resolveApplePodcast(trimmed).getOrNull()?.let { it to "rss" }
-                        } else {
-                            app.fetcher.resolveFeedUrl(trimmed).getOrNull()
+                        val kind = classifyPastedLink(trimmed)
+                        val resolved = when (kind) {
+                            PastedLink.ChannelPage -> app.fetcher.addChannelFeed(trimmed).getOrNull()?.let { it to "channel" }
+                            PastedLink.AppleShow -> app.fetcher.resolveApplePodcast(trimmed).getOrNull()?.let { it to "rss" }
+                            PastedLink.RssFeed -> app.fetcher.resolveFeedUrl(trimmed).getOrNull()
                         }
                         val feedUrl: String? = resolved?.first
-                        val isChannel = resolved?.second == "channel"
                         if (feedUrl == null) {
-                            error = when {
-                                isChannel -> "Couldn't register that video channel"
-                                isApple -> "Couldn't resolve that Apple Podcasts link"
-                                else -> "Couldn't fetch that feed"
+                            error = when (kind) {
+                                PastedLink.ChannelPage -> "Couldn't register that video channel"
+                                PastedLink.AppleShow -> "Couldn't resolve that Apple Podcasts link"
+                                PastedLink.RssFeed -> "Couldn't fetch that feed"
                             }
                             busy = false
                             return@launch
                         }
                         val snapshot = app.fetcher.fetch(feedUrl)
-                        if (snapshot == null && !isChannel) {
+                        if (snapshot == null && kind != PastedLink.ChannelPage && resolved?.second != "channel") {
                             val why = app.fetcher.lastFailure?.let { " ($it)" } ?: ""
                             error = "Couldn't fetch that feed$why"
                             busy = false
