@@ -1,6 +1,6 @@
 # Podcasts (Android)
 
-A podcast player for Android: RSS/video channel subscriptions, downloads,
+A podcast player for Android: RSS and video channel subscriptions, downloads,
 preamp gain, clips, and optional CouchDB playback sync. Kotlin and
 Jetpack Compose on Media3/ExoPlayer.
 
@@ -8,7 +8,7 @@ Jetpack Compose on Media3/ExoPlayer.
 
 - **Subscriptions**: paste an RSS feed URL, an Apple Podcasts show link
   (resolved on the phone through the public iTunes lookup API), or a
-  video channel URL. video channels register through a private feed
+  video channel URL. Video channels register through a private feed
   server you configure in Settings (it turns the channel into a feed);
   without one configured, the video channel path stays hidden and RSS and
   Apple links work as normal.
