@@ -1,6 +1,7 @@
 package com.connor.podcasts
 
 import android.app.Application
+import androidx.compose.runtime.mutableStateOf
 import android.content.Context
 import android.os.StrictMode
 import com.connor.podcasts.data.DownloadStore
@@ -30,6 +31,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class App : Application() {
+
+    /** A settings bundle opened from outside (the synced settings
+     *  folder): MainActivity captures the VIEW intent here, navigation
+     *  pushes Settings, and the import section takes the file with
+     *  one approval tap, then this clears. */
+    val pendingImportUri = mutableStateOf<android.net.Uri?>(null)
+
     /** Scope for background work that outlives a screen. */
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 

@@ -1,3 +1,26 @@
+* Settings import and Test connection for the connection sections (v342)
+
+The Settings screen gains an Import settings section at the top: pick
+a settings bundle file from the synced folder (or open one straight
+from the folder browser, which routes into the app as a VIEW intent
+and lands on Settings), see which connection sections it fills and
+which fields this app does not use, approve once, and every value
+lands through the same store the Settings screen saves with — the
+password and the feed server API key Keystore-encrypted exactly as if
+typed. The Sync and Feed server sections are then probed with the
+values as stored and the raw outcomes shown, the same text the new
+Test connection buttons produce (OK with the HTTP status, or the raw
+error): the sync probe GETs the database with the credentials, the
+feed probe GETs the channel list with the API key header.
+
+Values are never displayed anywhere in the flow: the summary names
+fields, the results name sections. A bundle addressed to another app
+is refused by name before any approval is offered, a malformed file
+shows the raw parse error, and fields the app does not know are
+reported as unused rather than silently dropped. The bundle format is
+generic across apps: JSON with the app id, a format version, and
+simple scalar fields keyed by stable names.
+
 * The app becomes a standalone public repo: server settings move on-device, nothing is baked into the build (v341)
 <2026-12-13 Sat>
 

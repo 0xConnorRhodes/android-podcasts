@@ -25,6 +25,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import com.connor.podcasts.data.ConnectionTest
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.connor.podcasts.App
 import com.connor.podcasts.BuildConfig
@@ -43,7 +47,7 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, pendingImportUri: String? = null) {
     val app = App.get()
     val device by app.settings.deviceName.collectAsState()
     val dismissSwipeDp by app.settings.dismissSwipeDp.collectAsState()
@@ -98,6 +102,12 @@ fun SettingsScreen(onBack: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
         ) {
+            ImportSection(pendingUri = pendingImportUri)
+
+            Spacer(Modifier.height(20.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(20.dp))
+
             Text("Sync (CouchDB)", style = MaterialTheme.typography.titleSmall)
             Text(
                 "Positions, subscriptions, and the queue sync through a CouchDB " +
@@ -149,6 +159,35 @@ fun SettingsScreen(onBack: () -> Unit) {
                 if (passwordField.isNotEmpty()) app.settings.setCouchPassword(passwordField)
                 passwordField = ""
             }) { Text("Save sync settings") }
+            // Test connection: the values as typed (a just-typed password
+            // that has not saved yet still counts), raw result shown.
+            var syncTest by remember { mutableStateOf<String?>(null) }
+            var syncTesting by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
+            Row {
+                androidx.compose.material3.TextButton(onClick = {
+                    if (syncTesting) return@TextButton
+                    syncTesting = true
+                    syncTest = null
+                    scope.launch {
+                        syncTest = ConnectionTest.couch(
+                            urlField, dbField, userField,
+                            passwordField.ifEmpty { app.settings.couchPassword.value },
+                        )
+                        syncTesting = false
+                    }
+                }) { Text(if (syncTesting) "Testing..." else "Test connection") }
+                syncTest?.let {
+                    Text(
+                        it.replace("\n", " | "),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (it.startsWith("OK")) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
 
             Spacer(Modifier.height(20.dp))
             HorizontalDivider()
@@ -239,6 +278,33 @@ fun SettingsScreen(onBack: () -> Unit) {
                 if (feedKeyField.isNotEmpty()) app.settings.setFeedServerKey(feedKeyField)
                 feedKeyField = ""
             }) { Text("Save feed server") }
+            var feedTest by remember { mutableStateOf<String?>(null) }
+            var feedTesting by remember { mutableStateOf(false) }
+            val feedScope = rememberCoroutineScope()
+            Row {
+                androidx.compose.material3.TextButton(onClick = {
+                    if (feedTesting) return@TextButton
+                    feedTesting = true
+                    feedTest = null
+                    feedScope.launch {
+                        feedTest = ConnectionTest.feedServer(
+                            feedBaseField,
+                            feedKeyField.ifEmpty { app.settings.feedServerKey.value },
+                        )
+                        feedTesting = false
+                    }
+                }) { Text(if (feedTesting) "Testing..." else "Test connection") }
+                feedTest?.let {
+                    Text(
+                        it.replace("\n", " | "),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (ConnectionTest.probePassed(it)) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
 
             Spacer(Modifier.height(20.dp))
             HorizontalDivider()

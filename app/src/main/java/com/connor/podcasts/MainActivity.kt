@@ -1,6 +1,7 @@
 package com.connor.podcasts
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -18,6 +19,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -27,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.navigation.compose.NavHost
+import androidx.navigation.navArgument
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.connor.podcasts.ui.ArchiveScreen
@@ -47,10 +50,26 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         RefreshWorker.schedule(this)
         requestNotificationPermissionIfNeeded()
+        captureImportIntent(intent)
         setContent {
             PodcastsTheme {
                 AppNav()
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        captureImportIntent(intent)
+    }
+
+    /** A settings bundle opened from the synced settings folder (a
+     *  VIEW intent for a JSON file): park it on the app container for
+     *  the settings screen, which the nav pushes for the one
+     *  approval tap. */
+    private fun captureImportIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW && intent.type == "application/json") {
+            intent.data?.let { App.get().pendingImportUri.value = it }
         }
     }
 
@@ -84,6 +103,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppNav() {
     val nav = rememberNavController()
+    // A settings bundle opened from outside pushes Settings to the top
+    // so the import section is front and center with its approval tap.
+    val pendingImportUri = App.get().pendingImportUri.value
+    LaunchedEffect(pendingImportUri) {
+        if (pendingImportUri != null) nav.navigate("settings?importUri=" +
+            android.net.Uri.encode(pendingImportUri.toString()))
+    }
     // The player is NOT a nav destination: it is an overlay drawn on top of
     // the current screen, so the swipe-down dismiss reveals the live page
     // (with the mini player bar) mid-gesture instead of the window
@@ -154,8 +180,14 @@ private fun AppNav() {
                     onOpenQueue = { playerOpenPage = 1; playerOpen = true }
                 )
             }
-            composable("settings") {
-                SettingsScreen(onBack = { nav.popBackStack() })
+            composable(
+                route = "settings?importUri={importUri}",
+                arguments = listOf(navArgument("importUri") { defaultValue = "" }),
+            ) { entry ->
+                SettingsScreen(
+                    onBack = { nav.popBackStack() },
+                    pendingImportUri = entry.arguments?.getString("importUri"),
+                )
             }
         }
         AnimatedVisibility(
