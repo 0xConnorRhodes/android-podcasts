@@ -52,7 +52,27 @@
         <!-- WorkManager foreground downloads (DownloadWorker): the system
              foreground service WorkManager promotes expedited workers to,
              typed dataSync so transfers run under Doze. -->
-        <service
+                <!-- ADB settings import: the settings bundle over adb shell.
+             The provider (content call) verifies the sender's Binder
+             uid — only adb shell/root — and is the silent path with
+             the ADB-import grant armed; the activity (am start) is the
+             approval screen and never applies without the tap. See
+             data/AdbImport.kt for the security model. -->
+        <provider
+            android:name=".data.AdbImportProvider"
+            android:authorities="${applicationId}.adbimport"
+            android:exported="true"
+            android:grantUriPermissions="false" />
+
+        <activity
+            android:name=".data.AdbImportActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight" />
+
+
+    <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
