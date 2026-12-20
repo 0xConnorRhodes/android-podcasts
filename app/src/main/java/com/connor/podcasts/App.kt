@@ -239,6 +239,7 @@ class App : Application() {
             sync.flushOutdated()
             playerSync.pushIfDirty()
         }
+            AdbInitLatch.countDown()
     }
 
     /** True while MainActivity is resumed (between onResume and onPause):
@@ -413,4 +414,17 @@ class App : Application() {
         private lateinit var instance: App
         fun get(): App = instance
     }
+}
+
+/** ADB import init gate (see data/AdbImport.kt): the provider binds
+ *  during app start, so its calls can outrun onCreate. */
+object AdbInitLatch {
+    private val done = java.util.concurrent.CountDownLatch(1)
+
+    fun countDown() = done.countDown()
+
+    /** Blocks until onCreate finished (true), or times out (false)
+     *  — the caller refuses the import either way. */
+    fun await(timeoutSeconds: Long = 15): Boolean =
+        done.await(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)
 }
