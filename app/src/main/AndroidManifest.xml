@@ -26,7 +26,7 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.Podcasts">
-            <!-- No android:configChanges: fold/unfold on the foldable
+            <!-- No android:configChanges: fold/unfold on the foldable phone
                  must RELAUNCH the activity so the window is rebuilt on each
                  display switch. With in-place config handling the surviving
                  window/insets pipeline accumulated a downward offset on every
@@ -52,27 +52,7 @@
         <!-- WorkManager foreground downloads (DownloadWorker): the system
              foreground service WorkManager promotes expedited workers to,
              typed dataSync so transfers run under Doze. -->
-                <!-- ADB settings import: the settings bundle over adb shell.
-             The provider (content call) verifies the sender's Binder
-             uid — only adb shell/root — and is the silent path with
-             the ADB-import grant armed; the activity (am start) is the
-             approval screen and never applies without the tap. See
-             data/AdbImport.kt for the security model. -->
-        <provider
-            android:name=".data.AdbImportProvider"
-            android:authorities="${applicationId}.adbimport"
-            android:exported="true"
-            android:grantUriPermissions="false" />
-
-        <activity
-            android:name=".data.AdbImportActivity"
-            android:exported="true"
-            android:excludeFromRecents="true"
-            android:launchMode="singleTop"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
-
-
-    <service
+        <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
@@ -106,5 +86,6 @@
             </intent-filter>
         </service>
 
+        <provider android:name=".data.AdbImportProvider" android:authorities="com.connor.podcasts2.adbimport" android:exported="true" />
     </application>
 </manifest>

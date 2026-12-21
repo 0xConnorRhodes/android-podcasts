@@ -7,7 +7,7 @@ import com.connor.podcasts.telemetry.Telemetry
  * Who asked for that play/pause: a ledger that lets the telemetry stream
  * attribute every `play_when_ready` change to the code that caused it.
  *
- * Why this exists (2026-12-03, the foldable, session bae1375f): a
+ * Why this exists (2026-12-03, foldable phone, session bae1375f): a
  * background stop left `play_when_ready false USER_REQUEST` and nothing
  * else, and a week of reading code could not say what issued it. media3
  * reports USER_REQUEST for ANY `setPlayWhenReady`: an app controller

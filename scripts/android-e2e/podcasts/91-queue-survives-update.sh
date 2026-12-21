@@ -32,7 +32,7 @@
 #      queue is still intact in order. Pre-fix this leg empties the
 #      queue (state reads [] and queue.xml is rewritten to "[]").
 #
-# Device mode (the phone, e2etest build type) is the target; sync is
+# Device mode (phone, e2etest build type) is the target; sync is
 # disabled so the local store is the whole story. Production data is
 # never touched: the e2etest applicationId has its own data dir.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
