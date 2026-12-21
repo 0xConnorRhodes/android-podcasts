@@ -1,4 +1,4 @@
-* Add-feed URL routing decided by the feed server
+* Add-feed URL routing decided by the feed server (v346)
 
 Every pasted URL is checked by the feed server, which classifies it and returns the feed to add. The app no longer matches hostnames locally.
 
