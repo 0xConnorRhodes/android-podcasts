@@ -151,19 +151,18 @@ class FeedFetcher(
         return settings.feedServerKey.value.ifBlank { null }
     }
 
-    /** POST <base>/feeds/channels on the configured feed server — register
-     *  a video channel, get its feed path. Fails fast when no server is
+    /** POST <base>/feeds/channels on the configured feed server — classify a pasted URL server-side. Fails fast when no server is
      *  configured (the add-feed dialog hides the video channel path then). */
-    suspend fun addChannelFeed(url: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun resolveFeedUrl(url: String): Result<Pair<String,String>> = withContext(Dispatchers.IO) {
         val base = settings.feedServerBase.value.trimEnd('/')
         val key = settings.feedServerKey.value
         if (base.isEmpty()) {
-            return@withContext Result.failure(RuntimeException("no feed server configured in Settings"))
+            return@withContext Result.success(url to "rss")
         }
         try {
             val body = JSONObject().put("url", url).toString()
             val req = Request.Builder()
-                .url("$base/feeds/channels")
+                .url("$base/feeds/resolve")
                 .header("x-api-key", key)
                 .post(okhttp3.RequestBody.create(null, body))
                 .build()
@@ -173,10 +172,13 @@ class FeedFetcher(
                 }
                 val data = JSONObject(resp.body?.string() ?: "{}")
                 val path = data.optString("feed_path", "")
-                if (path.isBlank()) {
-                    return@withContext Result.failure(RuntimeException("no feed_path in response"))
+                val feedUrl = data.optString("feed_url", "")
+                val source = data.optString("source", "rss")
+                when {
+                    path.isNotBlank() -> Result.success("$base$path" to source)
+                    feedUrl.isNotBlank() -> Result.success(feedUrl to source)
+                    else -> Result.failure(RuntimeException("no feed in resolve response"))
                 }
-                Result.success("$base$path")
             }
         } catch (e: Exception) {
             Result.failure(e)

@@ -798,7 +798,7 @@ e2e_desc_count() { # DESC
     e2e_dump | grep -o "content-desc=\"$1\"" | wc -l
 }
 
-# the foldable inner display, via wm size (one display; screencap stays
+# phone inner display, via wm size (one display; screencap stays
 # valid). Resets to the AVD default when done. Relaunches [component] after
 # each size change because the activity is recreated, then checks the toggle
 # is not under the status bar — inset bugs pass a single static shot and

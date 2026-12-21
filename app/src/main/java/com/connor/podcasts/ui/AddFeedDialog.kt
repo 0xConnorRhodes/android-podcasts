@@ -62,16 +62,17 @@ fun AddFeedDialog(
                     error = null
                     scope.launch {
                         val trimmed = url.trim()
-                        val isYt = "example.com" in trimmed || "example.com" in trimmed
                         val isApple = "podcasts.apple.com" in trimmed
-                        val feedUrl: String? = when {
-                            isYt -> app.fetcher.addChannelFeed(trimmed).getOrNull()
-                            isApple -> app.fetcher.resolveApplePodcast(trimmed).getOrNull()
-                            else -> trimmed
+                        val resolved = if (isApple) {
+                            app.fetcher.resolveApplePodcast(trimmed).getOrNull()?.let { it to "rss" }
+                        } else {
+                            app.fetcher.resolveFeedUrl(trimmed).getOrNull()
                         }
+                        val feedUrl: String? = resolved?.first
+                        val isChannel = resolved?.second == "channel"
                         if (feedUrl == null) {
                             error = when {
-                                isYt -> "Couldn't register that video channel"
+                                isChannel -> "Couldn't register that video channel"
                                 isApple -> "Couldn't resolve that Apple Podcasts link"
                                 else -> "Couldn't fetch that feed"
                             }
@@ -79,7 +80,7 @@ fun AddFeedDialog(
                             return@launch
                         }
                         val snapshot = app.fetcher.fetch(feedUrl)
-                        if (snapshot == null && !isYt) {
+                        if (snapshot == null && !isChannel) {
                             val why = app.fetcher.lastFailure?.let { " ($it)" } ?: ""
                             error = "Couldn't fetch that feed$why"
                             busy = false
@@ -89,7 +90,7 @@ fun AddFeedDialog(
                         val sub = app.addSubscription(
                             feedUrl = feedUrl,
                             title = title,
-                            source = if (isYt) "yt" else "rss"
+                            source = resolved?.second ?: "rss"
                         )
                         busy = false
                         onAdded(sub.slug)

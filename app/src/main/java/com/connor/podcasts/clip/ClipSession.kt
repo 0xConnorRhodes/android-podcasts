@@ -265,7 +265,7 @@ class ClipSession(
             // onEnded -> loadEpisode sets the position flow BEFORE publish()
             // has switched nowPlaying to the next episode, and the tick
             // lands here. A seek issued now goes to the NEW item: on the
-            // the phone the next episode's first saved position was the
+            // phone the next episode's first saved position was the
             // previous episode's pre-preview position (89-transition-focus-
             // stop, leg 7b). Defer one main turn and seek only while the
             // player still holds the previewed episode. Posted, not run on
