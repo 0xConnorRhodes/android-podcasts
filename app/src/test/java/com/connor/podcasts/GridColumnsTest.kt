@@ -14,7 +14,7 @@ class GridColumnsTest {
     @Test fun unfoldedWidthsAre6() {
         assertEquals(6, gridColumnsForWidth(600f))
         assertEquals(6, gridColumnsForWidth(692f)) // e2e unfolded override: 2076px at 480dpi
-        assertEquals(6, gridColumnsForWidth(852f)) // Pixel 9 Pro Fold inner: 2076px at 390dpi
+        assertEquals(6, gridColumnsForWidth(852f)) // phone inner: 2076px at 390dpi
     }
     @Test fun cellWidthMatchesGridPaddingAndSpacing() {
         // 3 cols: (width - 2*pad - 2*gap) / 3; the old hardcoded (w - 48dp) / 3 at pad=gap=12

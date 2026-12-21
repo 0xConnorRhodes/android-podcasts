@@ -574,7 +574,7 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                         // width-constrained squares (the folded cover display)
                         // fill the pane exactly and the button used to fall
                         // past the pane clip — sliced off at the screen's
-                        // right edge on the Pixel 9 Pro Fold outer display.
+                        // right edge on the phone outer display.
                         Box(
                             Modifier
                                 .fillMaxSize()

@@ -166,7 +166,7 @@ note "queued Second and Third"
 
 # --- pause: nothing in the sheet depends on the episode advancing ---------------
 # While an episode plays, the position ticker changes the seek bar and the
-# time labels twice a second, and a uiautomator dump on the Pixel 8a then
+# time labels twice a second, and a uiautomator dump on the phone then
 # takes ~11s or gives up with "could not get idle state"; paused it takes
 # 2s. The first queue add already put the first queued episode on the
 # player, so pause whatever is playing before the dump-heavy steps

@@ -84,10 +84,10 @@ class App : Application() {
         // them: SharedPreferencesImpl starts loading on a background thread
         // at getSharedPreferences(), so the main thread then waits on
         // max(I/O) instead of paying each store's serial read (the small
-        // stores cost 186ms serially on the Pixel 8a at ~4.6k states; the
+        // stores cost 186ms serially on the phone at ~4.6k states; the
         // episodes blob's background parse also starts ~20ms earlier).
         // Small files first: the loads are serialized behind the multi-MB
-        // episodes XML on the Pixel 8a (the stores stage below waited
+        // episodes XML on the phone (the stores stage below waited
         // 220-290ms on queue/downloads/lastplayed/seek_history when it was
         // kicked ahead of them), and EpisodeStore parses off main anyway.
         for (name in listOf(

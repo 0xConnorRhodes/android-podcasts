@@ -107,7 +107,7 @@ class EpisodeStore(context: Context) {
 
     // The states blob is the app's biggest store (months of listening =
     // multi-MB JSON) and it sat on the critical path: parsing it in this
-    // constructor blocked every cold start (220ms on the Pixel 8a at ~4.6k
+    // constructor blocked every cold start (220ms on the phone at ~4.6k
     // states, ~470ms on the AVD; both measured with StartupTrace). The map
     // now parses on a background thread and MERGES into the flow under any
     // entries that landed first, so early writes (a sync adopt racing the

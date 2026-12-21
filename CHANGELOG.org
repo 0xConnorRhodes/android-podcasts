@@ -1,5 +1,8 @@
 * Settings import and Test connection for the connection sections (v342)
 
+* Unreleased
+- Add-feed URL routing is decided by the feed server for every pasted URL.
+
 The Settings screen gains an Import settings section at the top: pick
 a settings bundle file from the synced folder (or open one straight
 from the folder browser, which routes into the app as a VIEW intent
@@ -87,7 +90,7 @@ not resolve simply do not render, and the queue shrinks only through
 Connor's own actions or playback. A stored queue blob that cannot
 be parsed now surfaces as a visible error on the queue page with
 the blob preserved verbatim, instead of reading as an empty queue
-and being overwritten by the next change. Verified on the Pixel 8a
+and being overwritten by the next change. Verified on the phone
 by scenario 91-queue-survives-update: a real over-install to a
 bumped versionCode keeps the queue in order and the now-playing
 episode, and opening the queue sheet against a shrunken snapshot
@@ -101,7 +104,7 @@ Connor's video: with the Up Next sheet open, a downward swipe that starts on a q
 
 Four defects in the first version of that container, each caught before release and each with a regression test. (1) The reorder never started: the container's pointerInput was swapped out the moment the row became the reorder-dragged row, and Compose cancels every pointer input beneath a node detached mid-gesture (the reorder detector lives in that subtree; A/B against main on the emulator). The modifier stays attached and reads the flag inside the gesture. (2) With nothing consuming the arbitration window, the stock long-press detector (it ignores movement and arms on any touch still down at the timeout) turned a slow swipe or a slow pull on the sheet into a reorder when the timeout passed: the row lifted and ate the gesture, and with the detector still arbitrating, a sideways-dominant reorder drag was dismissed on release. The reorder now arms only while the finger stays within touch slop until the timeout (the platform's rule), and the arbitration drops out the moment the content owns the touch. (3) The settle launched at release (the spring-back, and the fly-out that removes the episode) was cancelled at once, because `awaitEachGesture` re-enters its block the moment a gesture ends: nothing sprang back and nothing was removed. It is cancelled only when the next touch begins, and a row flying out ignores touches until it is gone. (4) Nothing ever locked: the displacement was read in the row's own node space, which moves under the finger (the row's translation inside the window, the sheet's while it is pulled), so a 29px drag read as 19px and a 73px one as 41px and no drag reached the decision distance. The diagonal leg had passed on the emulator only because nothing locked and the unconsumed sheet dismissed anyway. Displacement is now the running sum of the per-event deltas. A row lifted for a reorder also no longer shows the red Remove background where it used to be.
 
-Test infrastructure, kept in the repo: `QueueRowArbitrationTest` (11 Robolectric tests driving the real container with pointer input, the row riding on a container that follows the drag, touches injected on a static node), where reverting each of the four fixes fails at least one test; scenario `11-queue-gesture-arbitration`, rewritten to hold the finger down at measured points (inside the window, past the lock, mid-reorder, and in a slow drag held past the long-press timeout) and to measure the row's and the sheet's offsets from the uiautomator dump into `measurements.txt`; `lib.sh` helpers for real-device sessions (`e2e_device_session_begin`/`end`: sync off, portrait lock, media volume, app-idle, all restored), since the scenario now runs on the Pixel 8a as well (`--serial <serial> --build-type e2etest`). Results: Pixel 8a (Android 17, e2etest, dark theme), decision 106px: inside the window the row followed dx=23 of a 23px drag while the sheet followed 47px of 65 (the touch slop is the difference), past the lock the row was back at 0 with the sheet 257px down, the slow drag kept the row following (dx=34 of 34) and removed it; all six legs pass, every screenshot read, status bar legible in each. Phone pool AVD (light theme), decision 132px: dx=29 of 29, sheet 59 of 81, row back at 0 with the sheet 321 down, slow drag 43 of 43; all six legs pass. On the pool AVD after the change, home, 10-queue, 12-drag-reversal, 30-fold-queue-icon, 60-dismiss-sensitivity, 65-mini-player-swipe-up, 81-void-tap-dismiss, 90-play-keeps-current and 98-two-finger-tap all pass (home on its second run: the first lost characters typing the feed URL in the pooled AVD's IME, the known flake `e2e_subscribe_feed_url` guards). Unit suite on the build host: 330 tests, 0 failed. Write-ups: $home_repo/apps/android/learnings/queue-row-arbitration-long-press-and-settle.md and $home_repo/apps/android/learnings/robolectric-compose-gesture-tests.md.
+Test infrastructure, kept in the repo: `QueueRowArbitrationTest` (11 Robolectric tests driving the real container with pointer input, the row riding on a container that follows the drag, touches injected on a static node), where reverting each of the four fixes fails at least one test; scenario `11-queue-gesture-arbitration`, rewritten to hold the finger down at measured points (inside the window, past the lock, mid-reorder, and in a slow drag held past the long-press timeout) and to measure the row's and the sheet's offsets from the uiautomator dump into `measurements.txt`; `lib.sh` helpers for real-device sessions (`e2e_device_session_begin`/`end`: sync off, portrait lock, media volume, app-idle, all restored), since the scenario now runs on the phone as well (`--serial <serial> --build-type e2etest`). Results: phone (Android 17, e2etest, dark theme), decision 106px: inside the window the row followed dx=23 of a 23px drag while the sheet followed 47px of 65 (the touch slop is the difference), past the lock the row was back at 0 with the sheet 257px down, the slow drag kept the row following (dx=34 of 34) and removed it; all six legs pass, every screenshot read, status bar legible in each. Phone pool AVD (light theme), decision 132px: dx=29 of 29, sheet 59 of 81, row back at 0 with the sheet 321 down, slow drag 43 of 43; all six legs pass. On the pool AVD after the change, home, 10-queue, 12-drag-reversal, 30-fold-queue-icon, 60-dismiss-sensitivity, 65-mini-player-swipe-up, 81-void-tap-dismiss, 90-play-keeps-current and 98-two-finger-tap all pass (home on its second run: the first lost characters typing the feed URL in the pooled AVD's IME, the known flake `e2e_subscribe_feed_url` guards). Unit suite on the build host: 330 tests, 0 failed. Write-ups: $home_repo/apps/android/learnings/queue-row-arbitration-long-press-and-settle.md and $home_repo/apps/android/learnings/robolectric-compose-gesture-tests.md.
 
 * Mini player bar height matches the Music Player (v319)
 <2026-12-04 Fri>
@@ -111,17 +114,17 @@ Connor's screenshot: the Podcasts mini player bar read shorter than the Music Pl
 * Every pause is attributed in telemetry, the clip preview can no longer stop playback for good, a pulled player:state cannot replace the episode being listened to, device e2e on a real phone (v318)
 <2026-12-03 Thu>
 
-The report: on 2026-12-03 (Pixel 9 Pro Fold, session bae1375f) an episode ended, the next one loaded and played, and 54 s later playback stopped at position 16287 and never resumed. Telemetry held `play_when_ready false USER_REQUEST`, then `app_background` 0.73 s later, then a transient audio focus loss 0.09 s after that which cleared 86 s on with playWhenReady still false. The pause could not be attributed from the stream, and a second look at the same stream showed every transition emitting a `play_when_ready false USER_REQUEST` of its own, which read as a programmatic pause at the auto-advance.
+The report: on 2026-12-03 (phone, session bae1375f) an episode ended, the next one loaded and played, and 54 s later playback stopped at position 16287 and never resumed. Telemetry held `play_when_ready false USER_REQUEST`, then `app_background` 0.73 s later, then a transient audio focus loss 0.09 s after that which cleared 86 s on with playWhenReady still false. The pause could not be attributed from the stream, and a second look at the same stream showed every transition emitting a `play_when_ready false USER_REQUEST` of its own, which read as a programmatic pause at the auto-advance.
 
-Two readings of media3 1.5.1 settle most of it. First, `onPlayWhenReadyChanged` fires when the value changes or when only the stored reason changes, and the next load's `prepare()` after the end-of-item pause changes only the reason (END_OF_MEDIA_ITEM to USER_REQUEST): the event at every transition is not a pause. Second, a pause issued through the app's own MediaController is masked locally before the binder call, so the app's isPlaying listener fires first and the final `sync_push_rollup` lands a few milliseconds BEFORE the `play_when_ready` event; a pause from any other controller reaches the player first and the app's listener 10 to 50 ms later. The incident's pause has its rollup 15 ms before the event; every focus event and the notification pause in the same session have it 12 to 20 ms after. So the 17:20:24 pause was issued by app code through the controller, with the activity resumed at the time (it received onPause 0.73 s later, which it cannot do unless it is in the foreground with the screen on). The only paths that do that are a play/pause control being touched and the clip preview's auto-stop; no transition, sync or focus code pauses playback. Three weeks of telemetry hold dozens of pauses with the same signature, each followed by the app going to the background within seconds. The incident's conditions (transition, transient focus loss shortly after, slow and failing sync pushes, screen off) produce no pause at all on the Pixel 8a, on either build.
+Two readings of media3 1.5.1 settle most of it. First, `onPlayWhenReadyChanged` fires when the value changes or when only the stored reason changes, and the next load's `prepare()` after the end-of-item pause changes only the reason (END_OF_MEDIA_ITEM to USER_REQUEST): the event at every transition is not a pause. Second, a pause issued through the app's own MediaController is masked locally before the binder call, so the app's isPlaying listener fires first and the final `sync_push_rollup` lands a few milliseconds BEFORE the `play_when_ready` event; a pause from any other controller reaches the player first and the app's listener 10 to 50 ms later. The incident's pause has its rollup 15 ms before the event; every focus event and the notification pause in the same session have it 12 to 20 ms after. So the 17:20:24 pause was issued by app code through the controller, with the activity resumed at the time (it received onPause 0.73 s later, which it cannot do unless it is in the foreground with the screen on). The only paths that do that are a play/pause control being touched and the clip preview's auto-stop; no transition, sync or focus code pauses playback. Three weeks of telemetry hold dozens of pauses with the same signature, each followed by the app going to the background within seconds. The incident's conditions (transition, transient focus loss shortly after, slow and failing sync pushes, screen off) produce no pause at all on the phone, on either build.
 
 What was missing is the ability to say so from telemetry alone. Every play/pause the app issues now goes through a command ledger (`PlaybackCommands`): PlayerConnection records the command and its origin (the player button, the cover double-tap, the two-finger tap, the mini bar, the queue sheet, a play press, the queue auto-advance, the clip preview, the empty-queue finishes, a restore or resumption play), and the session player (the ForwardingPlayer the MediaSession drives) attributes the command that reaches it: `app:<origin>`, or `external_controller` when nothing was recorded (notification, headset, watch, assistant). ExoPlayer's own changes (audio focus, becoming noisy, end of item) never reach that player and are labelled `player_internal`. `play_when_ready` carries `valueChanged`, `origin`, `foreground` and `screenInteractive`; new events are `player_command`, `app_foreground`, `clip_preview_start`, `clip_preview_stop` and `playback_stall` (a READY and isPlaying playhead that advances under half of wall time x speed over 15 s, once per stall and once on recovery: before the incident the playhead moved 16 s of media in 54 s while the state stayed READY, and nothing recorded it).
 
-The clip preview turned out to produce the incident's exact signature, and it has two fixes. Its auto-stop ended the preview on `isPlaying` dropping, with an unconditional `pause()`. A transient focus loss and a buffering stall clear isPlaying while playWhenReady stays set, and any playhead movement in that window (a skip from the notification, the seek to the clip start on a streaming episode going through BUFFERING) emits a preview tick: before the fix, on the Pixel 8a, 0.45 s into a transient loss came `clip_preview_stop reason=paused wasPlaying=True`, `player_command pause origin=clip_preview_stop`, `play_when_ready false USER_REQUEST origin=app:clip_preview_stop`, and when the loss cleared playback stayed off. A playWhenReady false with reason USER_REQUEST that no user action caused, followed by a transient suppression that never resumes: it needs a clip preview in flight, which no telemetry recorded before `clip_preview_start`/`clip_preview_stop`. The preview now ends at the clip end, an episode switch, or the listener's pause, and it does not pause a player something else already paused. Second, a preview whose clip end is the episode's own end meets the END_OF_MEDIA_ITEM pause inside the queue advance, and its "seek back to the pre-preview position" landed on the NEXT episode (the next episode's first saved position was the previous episode's pre-preview position: `queue_advance positionMs=7969`, `position_save_guarded keptMs=7969` while the controller read 0). The speed restore stays synchronous and the position restore is posted one main turn, applied only while the previewed episode is still loaded.
+The clip preview turned out to produce the incident's exact signature, and it has two fixes. Its auto-stop ended the preview on `isPlaying` dropping, with an unconditional `pause()`. A transient focus loss and a buffering stall clear isPlaying while playWhenReady stays set, and any playhead movement in that window (a skip from the notification, the seek to the clip start on a streaming episode going through BUFFERING) emits a preview tick: before the fix, on the phone, 0.45 s into a transient loss came `clip_preview_stop reason=paused wasPlaying=True`, `player_command pause origin=clip_preview_stop`, `play_when_ready false USER_REQUEST origin=app:clip_preview_stop`, and when the loss cleared playback stayed off. A playWhenReady false with reason USER_REQUEST that no user action caused, followed by a transient suppression that never resumes: it needs a clip preview in flight, which no telemetry recorded before `clip_preview_start`/`clip_preview_stop`. The preview now ends at the clip end, an episode switch, or the listener's pause, and it does not pause a player something else already paused. Second, a preview whose clip end is the episode's own end meets the END_OF_MEDIA_ITEM pause inside the queue advance, and its "seek back to the pre-preview position" landed on the NEXT episode (the next episode's first saved position was the previous episode's pre-preview position: `queue_advance positionMs=7969`, `position_save_guarded keptMs=7969` while the controller read 0). The speed restore stays synchronous and the position restore is posted one main turn, applied only while the previewed episode is still loaded.
 
-The audit of the suspect paths found one real defect. `onRemoteStateAdopted` guarded on `isPlaying` ("audible playback: never yank"), which is false during a transient focus loss and during a buffering stall, so a sync pull landing in that window (RefreshWorker, a connectivity regain, the foreground pull) loaded another device's current episode over the one about to resume, and the replacement started playing as soon as it was ready. On the Pixel 8a, before the fix: 0.8 s after a transient loss `remote_current_restore`, and 0.25 s later the other episode PLAYING while the focus holder still had its claim. The guard is now playWhenReady (`remoteAdoptDecision`); when the episode is kept, the last-played pointer is re-pointed to it with its card (the pull had already moved it to the remote current, and progress saves follow the pointer, so the card would have stopped updating and the next cold start would have restored the other device's episode) and the doc is republished. `remote_current_kept` records it.
+The audit of the suspect paths found one real defect. `onRemoteStateAdopted` guarded on `isPlaying` ("audible playback: never yank"), which is false during a transient focus loss and during a buffering stall, so a sync pull landing in that window (RefreshWorker, a connectivity regain, the foreground pull) loaded another device's current episode over the one about to resume, and the replacement started playing as soon as it was ready. On the phone, before the fix: 0.8 s after a transient loss `remote_current_restore`, and 0.25 s later the other episode PLAYING while the focus holder still had its claim. The guard is now playWhenReady (`remoteAdoptDecision`); when the episode is kept, the last-played pointer is re-pointed to it with its card (the pull had already moved it to the remote current, and progress saves follow the pointer, so the card would have stopped updating and the next cold start would have restored the other device's episode) and the doc is republished. `remote_current_kept` records it.
 
-Test infrastructure, kept in the repo: a build type `e2etest` (own applicationId `com.connor.podcasts2.e2etest`, test databases `podcasts-sync-test` and `podcasts-telemetry-test`, loopback Couch URL over adb reverse, and the test-only command receiver and audio focus probe under `src/e2etest`, in no other variant); `android-e2e --serial <adb serial> --build-type e2etest`, a real-device mode where gradle still runs on the build host and the APK is pulled back and installed over adb; `transition-fixture.py`, which synthesizes the test library (five 50 s tone episodes and their feed), recreates the test databases with the production validator, proxies to the real CouchDB with injected latency and failures, and records every request, telemetry doc and player:state push; and scenario 89-transition-focus-stop, screen off throughout: seed and play, first transition auto-advances with no playWhenReady=false besides the item end, a transient loss 5 s later with sync writes delayed 20 s and half answered 503 auto-resumes the same episode, a pulled player:state during a 40 s loss leaves the episode alone and it resumes after the loss, a second transition auto-advances under the slow-sync regime, a clip preview survives a transient loss with a seek in it and the queue advance behind a preview that ran into the episode end starts the next episode at its own start, and an attribution calibration leg (an external pause reports `origin=external_controller`, an app-issued one `origin=app:e2e_command`; the rollup order that identified the incident's pause as app-issued held in three of four device runs, external 20 to 31 ms after the event and app-issued 1 to 4 ms before, and flipped once under load, 25 ms after an app pause, so the origin field is the reading to trust). Before the fixes, on separate builds: legs 4 and 4b fail (`"e2e-trans-2" -> "e2e-trans-5"`, the replacement playing during the loss), leg 7 fails (the preview stops and pauses inside the loss), leg 7b fails (the next episode starts from the stale position). Final build: all eleven legs pass on the Pixel 8a (Android 17). The closing screenshot from that run was read: the fixture podcast with two unplayed episodes and Transition Episode 4 in the mini player, status bar legible. Emulator scenario 86-background-playback-smoke still passes after the runner refactor. Unit suite on the build host: 314 tests (new: PlaybackCommandsTest, RemoteAdoptTest, StallWatchTest, ClipPreviewStopTest), 0 failed. Write-ups: $home_repo/apps/android/learnings/transition-stop-pause-origin-and-remote-adopt.md and device-e2e-real-phone-gotchas.md.
+Test infrastructure, kept in the repo: a build type `e2etest` (own applicationId `com.connor.podcasts2.e2etest`, test databases `podcasts-sync-test` and `podcasts-telemetry-test`, loopback Couch URL over adb reverse, and the test-only command receiver and audio focus probe under `src/e2etest`, in no other variant); `android-e2e --serial <adb serial> --build-type e2etest`, a real-device mode where gradle still runs on the build host and the APK is pulled back and installed over adb; `transition-fixture.py`, which synthesizes the test library (five 50 s tone episodes and their feed), recreates the test databases with the production validator, proxies to the real CouchDB with injected latency and failures, and records every request, telemetry doc and player:state push; and scenario 89-transition-focus-stop, screen off throughout: seed and play, first transition auto-advances with no playWhenReady=false besides the item end, a transient loss 5 s later with sync writes delayed 20 s and half answered 503 auto-resumes the same episode, a pulled player:state during a 40 s loss leaves the episode alone and it resumes after the loss, a second transition auto-advances under the slow-sync regime, a clip preview survives a transient loss with a seek in it and the queue advance behind a preview that ran into the episode end starts the next episode at its own start, and an attribution calibration leg (an external pause reports `origin=external_controller`, an app-issued one `origin=app:e2e_command`; the rollup order that identified the incident's pause as app-issued held in three of four device runs, external 20 to 31 ms after the event and app-issued 1 to 4 ms before, and flipped once under load, 25 ms after an app pause, so the origin field is the reading to trust). Before the fixes, on separate builds: legs 4 and 4b fail (`"e2e-trans-2" -> "e2e-trans-5"`, the replacement playing during the loss), leg 7 fails (the preview stops and pauses inside the loss), leg 7b fails (the next episode starts from the stale position). Final build: all eleven legs pass on the phone (Android 17). The closing screenshot from that run was read: the fixture podcast with two unplayed episodes and Transition Episode 4 in the mini player, status bar legible. Emulator scenario 86-background-playback-smoke still passes after the runner refactor. Unit suite on the build host: 314 tests (new: PlaybackCommandsTest, RemoteAdoptTest, StallWatchTest, ClipPreviewStopTest), 0 failed. Write-ups: $home_repo/apps/android/learnings/transition-stop-pause-origin-and-remote-adopt.md and device-e2e-real-phone-gotchas.md.
 
 * Transport row: skip buttons 30 percent smaller, nothing overlaps the next-episode button (v317)
 <2026-12-03 Thu>
@@ -189,7 +192,7 @@ The tile grids (the home grid of folder + unfiled podcast tiles, and the grid in
 
 The folder-open proportional expand no longer hardcodes 3 columns: DragGrid and ExpandOverlay share the same helpers (gridColumnsForWidth, gridCellWidthPx: window width minus 12dp padding each side and 12dp gaps), so the morph targets the rects the opened folder grid actually uses at 6 columns unfolded as well as 3 folded. One bug the new coverage exposed and this version fixes: the open folder was plain remember state, and fold/unfold recreates the activity (no configChanges in the manifest), so folding with a folder open dropped back to the home grid. openFolderId is now rememberSaveable and the folder stays open across fold/unfold.
 
-New e2e scenario 83-grid-columns (7 home tiles, 6 folder members) counts tiles in the first row in each posture (3 folded, 6 unfolded, on both grids), hold-drag reorders in both postures, checks order and the open folder survive fold/unfold, the expand landing on the unfolded folder grid, and persistence across a force-stop relaunch, with status-bar legibility on every screenshot. It passes, and its folded/unfolded screenshots were read: 6 tiles across unfolded with the 7th wrapped, 3 across folded, no overlap or clipping. Existing 82-folders passes (its drag-onto-folder leg flaked once under concurrent e2e load and passed on the re-run). New GridColumnsTest covers the width breakpoint (including the 692dp e2e unfolded override and the 852dp Pixel 9 Pro Fold inner width) and the cell-width formula; GridColumnsTest and FolderLogicTest pass on the build host (:app:testDebugUnitTest, BUILD SUCCESSFUL).
+New e2e scenario 83-grid-columns (7 home tiles, 6 folder members) counts tiles in the first row in each posture (3 folded, 6 unfolded, on both grids), hold-drag reorders in both postures, checks order and the open folder survive fold/unfold, the expand landing on the unfolded folder grid, and persistence across a force-stop relaunch, with status-bar legibility on every screenshot. It passes, and its folded/unfolded screenshots were read: 6 tiles across unfolded with the 7th wrapped, 3 across folded, no overlap or clipping. Existing 82-folders passes (its drag-onto-folder leg flaked once under concurrent e2e load and passed on the re-run). New GridColumnsTest covers the width breakpoint (including the 692dp e2e unfolded override and the 852dp phone inner width) and the cell-width formula; GridColumnsTest and FolderLogicTest pass on the build host (:app:testDebugUnitTest, BUILD SUCCESSFUL).
 
 * v308 — Folders on the home screen (approved Podcasts Folders Mockup v3)
 <2026-11-28 Sat>
@@ -215,7 +218,7 @@ New e2e scenario 81-void-tap-dismiss covers all of this folded and unfolded, inc
 (Numbering: v305 shipped from the 2026-11-26 cold-start gardening session
 while this was in flight; its NewScreen was the one in the recording.)
 
-Connor's recording (Pixel 9 Pro Fold, large library): open the app, tap New
+Connor's recording (phone, large library): open the app, tap New
 at once → spinner forever → dead ~20 s later. Repeatable. Telemetry held
 three =OutOfMemoryError= crashes in a minute ("target footprint 268435456,
 growth limit 268435456; <1% of heap free after GC") on whichever thread
@@ -380,7 +383,7 @@ Play to Pause on and beside the artwork in both postures.
 (Numbering: v302 — the two-finger cover tap — shipped from another session
 while this work was in flight, so this is v303.)
 
-Connor's recording of v210-v212 (Pixel 9 Pro Fold, large library): tap the
+Connor's recording of v210-v212 (phone, large library): tap the
 icon, ~1 s of black, subscription rows as text, artwork and unplayed
 counts popping in later, and the bottom mini player appearing last —
 "even though parts of the app are loading, it's still several seconds
@@ -422,11 +425,11 @@ parsing anything; =ChaptersStore= ignores the card (chapter loads belong
 to playback, not launch); the last-played feed is queued first in the
 loader; and the prefs pre-kick in =App.onCreate= now runs first thing
 with the small files ahead of the multi-MB episodes XML (the stores stage
-waited 220-290 ms on the Pixel 8a; now 2-6 ms). Playback, sync and
+waited 220-290 ms on the phone; now 2-6 ms). Playback, sync and
 archive behavior are unchanged; the v211/v212 resumption and v213 gain
 push are untouched (=setCard= only ever fills the pointer's own card).
 
-**Measured on the Pixel 8a** with the real-shaped library
+**Measured on the phone** with the real-shaped library
 (=coldstart-seed.py=: 13 subscriptions, 4,641 episode states, feed caches
 up to 2.3 MB, last-played in the biggest feed), device-side timing
 (=am start -W=, app StartupTrace wall-clock markers, 250 ms media-session
@@ -495,7 +498,7 @@ v86 made the session advertise the skip-to-next/previous commands and map
 them to the ±30 s skip, and the emulator agreed — =dumpsys= showed both
 action bits, =cmd media_session dispatch= jumped ±30 — but Connor's watch
 kept both arrows dim and dead (zero =session_skip= telemetry since v86,
-and adb into the Pixel Watch 2 reproduced it live: taps sent nothing).
+and adb into the watch reproduced it live: taps sent nothing).
 
 The real gate turned out to be one layer up. The Wear companion does not
 derive the card's arrow support from the session's advertised commands at
@@ -530,7 +533,7 @@ Tests: full podcasts e2e suite on the build host; =75-wear-skip= extends
 the folded and unfolded legs with a dumpsys queue-size assertion (3+
 windows: prev + episode + next) alongside the existing 16|32 action-bits
 and ±30 s dispatch jumps. The watch side of the diagnosis is verified on
-the hardware: adb into the Pixel Watch 2 decoded the live MediaUpdate
+the hardware: adb into the watch decoded the live MediaUpdate
 booleans (all seek-to-next/previous false) and captured the dim,
 tap-swallowing card that matches Connor's report.
 
@@ -599,7 +602,7 @@ kicks every prefs file's async load before the stores read them.
 =StartupTrace= gains podcast composed/data markers for the interaction
 bench.
 
-Measured on the Pixel 8a with the real-shaped library (device-side tap
+Measured on the phone with the real-shaped library (device-side tap
 timing, logcat markers): taps before the first frame are dropped by the
 platform — first interaction lands with the frame at ~1.2-1.5s — and a
 tap after that renders the podcast page with episode data in ~150ms;
@@ -624,7 +627,7 @@ Connor's report (with a screen recording): from a cold start, the
 Podcasts icon took ~2.5s before the subscriptions list was populated
 and usable — a dim empty list, then rows and artwork popping in. With
 a realistic library (13 subs, ~4.7k episode states, ~3.9k unplayed)
-seeded on the Pixel 8a and the fold AVD, the baseline reproduced it:
+seeded on the phone and the fold AVD, the baseline reproduced it:
 StartupTrace + StrictMode named every blocker, all on the main thread
 between tap and first frame:
 
@@ -664,7 +667,7 @@ home composition) — the tooling that named the blockers here.
 
 Measured the same way before/after (force-stop; =am start -W=; poll
 the ui dump for a populated row; 5 cold starts; medians):
-Pixel 8a first frame 2.23s → 1.08s, populated-and-tappable
+phone first frame 2.23s → 1.08s, populated-and-tappable
 2.38s → 1.22s; fold AVD folded 5.6s → 3.2s, unfolded ~4.4s → ~3.3s
 (the AVD floor there is SwiftShader/art framework cost, not app work).
 
@@ -1003,7 +1006,7 @@ design failed) is in
 * v88 — background playback recovers from silent focus thieves
 <2026-11-16 Mon>
 
-Connor's report (2026-11-16 ~07:44 CST, Pixel 9 Pro Fold): while a
+Connor's report (2026-11-16 ~07:44 CST, phone): while a
 podcast plays and the app is backgrounded, playback sometimes stops on
 its own and only resumes when the app is brought back to the foreground.
 This was the third round of this symptom (v74, v82, now) and this time
@@ -1266,7 +1269,7 @@ above the displaced player); passes after.
 * v82 — background playback stops: own the audio-focus policy, resume only on focus gain, and record the stops that used to be invisible
 <2026-11-11 Wed>
 
-Connor, listening in the background on the Pixel 9 Pro Fold (v80),
+Connor, listening in the background on the phone (v80),
 twice had playback simply stop with nothing else playing. Telemetry
 (podcasts-telemetry) proved two different mechanisms:
 
@@ -1337,7 +1340,7 @@ $home_repo/apps/android/learnings/background-playback-stops-on-focus-loss.md.
 * v80 — show notes no longer render under the player header icons, unfolded or folded
 <2026-11-11 Wed>
 
-Connor's screenshot (Pixel 9 Pro Fold, unfolded, show notes open): the
+Connor's screenshot (phone, unfolded, show notes open): the
 description's first line ran edge to edge underneath the player header
 row. The Collapse chevron covered its first words and the Clip /
 Previous-positions icons covered its last word. Root cause: the header
@@ -1399,11 +1402,11 @@ whose version is not strictly greater than the highest version of that app
 already deployed in the sync folder. Full write-up in
 $home_repo/apps/android/learnings/v78-shipped-from-unmerged-branch.md.
 
-* Rebuild the window on fold/unfold — fixes the progressive player-screen drift on the Pixel 9 Pro Fold
+* Rebuild the window on fold/unfold — fixes the progressive player-screen drift on the phone
 <2026-11-10 Tue>
 
 
-Connor's Pixel 9 Pro Fold: every fold/unfold cycle shifted the player
+Connor's phone: every fold/unfold cycle shifted the player
 screen one system-bar inset further down, until the Skip silence row was
 cut off at the screen edge and rendered inside the gesture area — both
 folded and unfolded. (The chapter chip crowding the episode title in his

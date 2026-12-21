@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # podcasts: player screen geometry must not drift across fold/unfold cycles.
 #
-# Regression for the Pixel 9 Pro Fold drift (user report, 2026-11-10): every
+# Regression for the phone drift (user report, 2026-11-10): every
 # fold/unfold cycle shifted the whole player screen one system-bar inset
 # further down, until the Skip silence row was cut off at the screen edge and
 # rendered inside the gesture area. The app used to handle configuration

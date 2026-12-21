@@ -2,7 +2,7 @@
 # podcasts: queue button fully visible on the FOLDED outer display.
 #
 # The player's queue button floats 10dp past the cover art's bottom-right
-# corner. On the folded Pixel 9 Pro Fold cover display (1080x2424@390 =
+# corner. On the folded phone cover display (1080x2424@390 =
 # 443dp wide) the stacked layout's art square is width-constrained and
 # fills the cover pane exactly, so the float fell past the pane's
 # clipToBounds and the icon was sliced off at the right edge (user report;

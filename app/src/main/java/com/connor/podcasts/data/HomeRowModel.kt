@@ -23,7 +23,7 @@ data class HomeRowInfo(
  *
  * Cold start used to read + org.json-parse every feed-cache file and count
  * thousands of episodes per row inside composition — per-row StrictMode
- * DiskReadViolations, ~1.9s on the Pixel 8a and multiples of that on the AVD
+ * DiskReadViolations, ~1.9s on the phone and multiples of that on the AVD
  * between tap and a populated list. Rows now render instantly from the
  * subscriptions store (title + lettered artwork placeholder); [rows] fills
  * in counts and cover URLs as the episode states finish loading and the
