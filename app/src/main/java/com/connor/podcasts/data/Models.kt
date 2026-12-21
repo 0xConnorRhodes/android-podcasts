@@ -17,7 +17,7 @@ data class Subscription(
     val slug: String,
     val title: String,
     val feedUrl: String,
-    /** "rss" = public feed; "yt" = private api /feeds feed (video channel). */
+    /** "rss" = public feed; "channel" = private api /feeds feed (video channel). */
     val source: String = "rss",
     val autoDownload: Boolean = false,
     /** Per-podcast preamp override in dB (null = follow the global default). */
@@ -372,7 +372,7 @@ fun subFromJson(o: JSONObject): Subscription = Subscription(
     slug = o.optString("slug"),
     title = o.optString("title", o.optString("slug")),
     feedUrl = o.optString("feedUrl"),
-    source = o.optString("source", "rss"),
+    source = o.optString("source", "rss").let { if (it == "rss" || it.isBlank()) "rss" else "channel" },
     autoDownload = o.optBoolean("autoDownload", false),
     gainDb = if (o.has("gainDb") && !o.isNull("gainDb")) o.optDouble("gainDb").toFloat() else null,
     filterText = o.optString("filterText", ""),

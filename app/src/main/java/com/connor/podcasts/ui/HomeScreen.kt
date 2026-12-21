@@ -331,7 +331,7 @@ private fun SubscriptionRow(sub: Subscription, coverUrl: String?, episodeCount: 
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(sub.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (episodeCount == null) Text(" ", style = MaterialTheme.typography.bodySmall) else {
-                val summary = buildString { append(episodeCount).append(" episodes"); if (unplayed > 0) append(" · $unplayed unplayed"); if (sub.source == "yt") append(" · Video channel") }
+                val summary = buildString { append(episodeCount).append(" episodes"); if (unplayed > 0) append(" · $unplayed unplayed"); if (sub.source == "channel") append(" · Video channel") }
                 Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

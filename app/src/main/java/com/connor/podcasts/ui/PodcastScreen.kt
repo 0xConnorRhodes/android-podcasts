@@ -539,7 +539,7 @@ fun PodcastScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis)
-                            if (sub.source == "yt") {
+                            if (sub.source == "channel") {
                                 Text("Video channel",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
