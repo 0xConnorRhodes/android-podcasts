@@ -32,24 +32,40 @@ object Preamp {
 
     /**
      * LoudnessEnhancer.setTargetGain takes millibels — true conversion.
-     * FEEDS THE LE FALLBACK ONLY: per-session LoudnessEnhancer with a
+     * FEEDS THE LE BOOST PATH ONLY: per-session LoudnessEnhancer with a
      * negative target gain over-attenuates grossly on many stacks (a -5 dB
-     * dial measured ~-56 dB of real attenuation — effectively mute — and
-     * "barely audible past -4" was reported on-device), so negative gains
-     * must go through DynamicsProcessing.setInputGainAllChannelsTo (which
-     * takes true dB and attenuates exactly). Same scale as audio_preamp:
-     * 1 slider unit = 1 true dB.
+     * dial measured ~-56 dB of real attenuation — effectively mute; the
+     * 2026-12 MediaPad report heard exactly that on movie_player's
+     * identical fallback), so wherever DynamicsProcessing is unavailable
+     * (below API 28, or its constructor failed) negative gains go through
+     * [toPlayerVolume] — the player's own volume scalar, exact true dB on
+     * every stack — and the LE carries boosts only, pinned to 0 while the
+     * volume path is active. Same scale as audio_preamp: 1 slider unit
+     * = 1 true dB.
      */
-    fun toTargetGain(db: Float): Int = (db * 1000).toInt()
+    fun toTargetGain(db: Float): Int = Math.round(db * 1000f)
+
+    /** Amplitude scalar (10^(dB/20)) that applies [db] as true dB through
+     *  the player volume — the negative-gain path where no
+     *  DynamicsProcessing exists. Positive dials return 1f: boosts belong
+     *  to the LE (a >1.0 volume would clip), and the scalar must
+     *  neutralize to exactly unity first so the two paths never stack. */
+    fun toPlayerVolume(db: Float): Float =
+        if (db <= 0f) Math.pow(10.0, (db / 20.0).toDouble()).toFloat() else 1f
 }
 
 /**
  * Per-session preamp effect. DynamicsProcessing input gain is the primary
- * path (attenuates in exact true dB); LoudnessEnhancer is the sub-API-28
- * fallback. Construction failure of the primary silently degrades to the
- * fallback, and a failed attach means "no preamp" — never a crash.
+ * path (attenuates in exact true dB); wherever it is unavailable, negative
+ * dials go through the player volume scalar — exact true dB — and the
+ * LoudnessEnhancer carries boosts only (its negative targets grossly
+ * over-attenuate). A failed attach means "no effect" — never a crash; the
+ * volume path still applies.
  */
-private class SessionPreamp(sessionId: Int) {
+private class SessionPreamp(
+    sessionId: Int,
+    private val setPlayerVolume: (Float) -> Unit,
+) {
     private val dp: DynamicsProcessing?
     private val le: LoudnessEnhancer?
 
@@ -72,9 +88,20 @@ private class SessionPreamp(sessionId: Int) {
         val d = dp
         if (d != null) {
             d.setInputGainAllChannelsTo(db)
+            setPlayerVolume(1f)   // heals a stale scalar if DP only
+                                  // attached after a fallback leg
             return
         }
-        le?.setTargetGain(Preamp.toTargetGain(db))
+        // No DynamicsProcessing: per-session LE negatives grossly
+        // over-attenuate, so negatives ride the player volume scalar and
+        // the LE carries boosts only (neutralize the other path first).
+        if (db <= 0f) {
+            le?.setTargetGain(0)
+            setPlayerVolume(Preamp.toPlayerVolume(db))
+        } else {
+            setPlayerVolume(1f)
+            le?.setTargetGain(Preamp.toTargetGain(db))
+        }
     }
 
     fun release() {
@@ -173,7 +200,7 @@ class PlaybackService : MediaSessionService() {
         playerImpl.addListener(object : androidx.media3.common.Player.Listener {
             var lastSessionId = 0
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                attach(audioSessionId)
+                attach(audioSessionId, playerImpl)
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -195,7 +222,7 @@ class PlaybackService : MediaSessionService() {
                 val sid = playerImpl.audioSessionId
                 if (sid != C.AUDIO_SESSION_ID_UNSET && sid != lastSessionId) {
                     lastSessionId = sid
-                    attach(sid)
+                    attach(sid, playerImpl)
                 }
                 applyGain()
             }
@@ -219,10 +246,10 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
-    private fun attach(sessionId: Int) {
+    private fun attach(sessionId: Int, playerImpl: androidx.media3.exoplayer.ExoPlayer) {
         try {
             preamp?.release()
-            preamp = SessionPreamp(sessionId)
+            preamp = SessionPreamp(sessionId) { playerImpl.volume = it }
             appliedGain = Float.NaN
             applyGain()
         } catch (_: RuntimeException) {
