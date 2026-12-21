@@ -2,7 +2,7 @@
 # podcasts: show-notes text must never render underneath the player header
 # icons, and the title/chapter-chip row must not crowd, in either fold state.
 #
-# Regression for Connor's 2026-11-11 screenshot (Pixel 9 Pro Fold, unfolded):
+# Regression for Connor's 2026-11-11 screenshot (foldable phone, unfolded):
 # with show notes open, the description's first line ran edge to edge UNDER
 # the floating header row — the Collapse chevron covered its first words and
 # the Clip / Previous-positions icons covered its last word ("Angela").

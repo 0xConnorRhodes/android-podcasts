@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # podcasts: playback across an episode transition with the screen off, a
 # transient audio-focus loss right after it, and slow/failing sync pushes —
-# the conditions of the 2026-12-03 background stop (Pixel 9 Pro Fold,
+# the conditions of the 2026-12-03 background stop (foldable phone,
 # telemetry session bae1375f: episode 2 of The Weekly Loop loaded,
 # played, then stopped at position 16287 and never resumed).
 #

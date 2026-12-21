@@ -798,7 +798,7 @@ e2e_desc_count() { # DESC
     e2e_dump | grep -o "content-desc=\"$1\"" | wc -l
 }
 
-# Pixel 9 Pro Fold inner display, via wm size (one display; screencap stays
+# foldable phone inner display, via wm size (one display; screencap stays
 # valid). Resets to the AVD default when done. Relaunches [component] after
 # each size change because the activity is recreated, then checks the toggle
 # is not under the status bar — inset bugs pass a single static shot and
@@ -1335,7 +1335,7 @@ _E2E_DEV_USERROT=""
 # `podcasts_disable_sync` switch the podcasts scenarios set; the previous
 # value is saved). On a real device only: wake and unlock, lock the
 # display to portrait (scenarios are written against the portrait pool
-# AVD; the Pixel 8a lies on its side on the desktop machine with auto-rotate on,
+# AVD; the phone lies on its side on the desktop machine with auto-rotate on,
 # and in landscape its first run timed out on the first dump assertion),
 # mute media volume (the fixture tones are loud; previous value saved)
 # and lift app-idle (an APK installed over adb and never tapped by a user

@@ -2,7 +2,7 @@
 # podcasts: the New page opened right after a cold start — no crash, and
 # time to first content.
 #
-# Connor's recording (2026-11-27, Pixel 9 Pro Fold, large library): open the
+# Connor's recording (2026-11-27, foldable phone, large library): open the
 # app, tap New at once → spinner forever → dead ~20 s later. Telemetry
 # carried three OutOfMemoryError crashes at the 256 MB heap growth limit
 # within a minute, and no new_screen_open from any of them: the inbox build
@@ -68,7 +68,7 @@ COUCH_PORT=8132  # the fake CouchDB; the app side is 127.0.0.1:5984 via adb reve
 RUNS="${E2E_NEWPAGE_RUNS:-5}"
 # Thresholds are the emulator's (SwiftShader, 4 vCPUs, a cold first launch
 # runs interpreted, other agents' emulators on the host): the failure this
-# guards against was 50-86 s / an OOM. On the Pixel 9 Pro Fold the build is
+# guards against was 50-86 s / an OOM. On the foldable phone the build is
 # a few hundred ms.
 BUILD_MS="${E2E_NEWPAGE_BUILD_MS:-3000}"        # New screen composed → content (app marker): the app's work
 CONTENT_MS="${E2E_NEWPAGE_CONTENT_MS:-8000}"   # New tap → New page content (navigation leg included; emulator)

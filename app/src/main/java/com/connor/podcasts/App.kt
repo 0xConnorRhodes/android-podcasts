@@ -84,10 +84,10 @@ class App : Application() {
         // them: SharedPreferencesImpl starts loading on a background thread
         // at getSharedPreferences(), so the main thread then waits on
         // max(I/O) instead of paying each store's serial read (the small
-        // stores cost 186ms serially on the Pixel 8a at ~4.6k states; the
+        // stores cost 186ms serially on the phone at ~4.6k states; the
         // episodes blob's background parse also starts ~20ms earlier).
         // Small files first: the loads are serialized behind the multi-MB
-        // episodes XML on the Pixel 8a (the stores stage below waited
+        // episodes XML on the phone (the stores stage below waited
         // 220-290ms on queue/downloads/lastplayed/seek_history when it was
         // kicked ahead of them), and EpisodeStore parses off main anyway.
         for (name in listOf(
@@ -239,7 +239,6 @@ class App : Application() {
             sync.flushOutdated()
             playerSync.pushIfDirty()
         }
-            AdbInitLatch.countDown()
     }
 
     /** True while MainActivity is resumed (between onResume and onPause):
@@ -414,17 +413,4 @@ class App : Application() {
         private lateinit var instance: App
         fun get(): App = instance
     }
-}
-
-/** ADB import init gate (see data/AdbImport.kt): the provider binds
- *  during app start, so its calls can outrun onCreate. */
-object AdbInitLatch {
-    private val done = java.util.concurrent.CountDownLatch(1)
-
-    fun countDown() = done.countDown()
-
-    /** Blocks until onCreate finished (true), or times out (false)
-     *  — the caller refuses the import either way. */
-    fun await(timeoutSeconds: Long = 15): Boolean =
-        done.await(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)
 }

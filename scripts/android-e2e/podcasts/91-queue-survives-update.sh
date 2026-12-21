@@ -6,7 +6,7 @@
 # and is empty on the newly installed version. The currently playing
 # podcast is carried over between the updates, but the queue is not."
 #
-# What the reproduction on the Pixel 8a showed (see
+# What the reproduction on the phone showed (see
 # $home_repo/apps/android/learnings/queue-page-purge-silently-empties-queue.md): the stored
 # queue itself survives an over-install — QueueStore and
 # LastPlayedStore are both SharedPreferences blobs and both come
@@ -32,7 +32,7 @@
 #      queue is still intact in order. Pre-fix this leg empties the
 #      queue (state reads [] and queue.xml is rewritten to "[]").
 #
-# Device mode (Pixel 8a, e2etest build type) is the target; sync is
+# Device mode (phone, e2etest build type) is the target; sync is
 # disabled so the local store is the whole story. Production data is
 # never touched: the e2etest applicationId has its own data dir.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"

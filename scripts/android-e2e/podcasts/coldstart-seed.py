@@ -298,7 +298,7 @@ for slug, title, n in SUBS:
         "slug": slug, "title": title, "feedUrl": f"{BASE_URL}/feeds/{slug}.xml",
         "source": SOURCE.get(slug, "rss"), "autoDownload": False,
         "addedAt": "2026-01-15T10:00:00Z", "updatedAt": "2026-11-18T09:00:00Z",
-        "deleted": False, "archived": False, "device": "Pixel 9 Pro Fold",
+        "deleted": False, "archived": False, "device": "foldable phone",
     })
     server_frac = 0.38 if PROFILE == "real" else 1.0
     for i in range(int(n * server_frac)):
@@ -310,7 +310,7 @@ for slug, title, n in SUBS:
             "type": "ep", "slug": slug, "guid": guid_for(slug, i),
             "positionMs": duration * 1000 if finished else 0,
             "durationMs": duration * 1000, "speed": 1.0, "finished": finished,
-            "device": "migration-podcast_player" if migration else "Pixel 9 Pro Fold",
+            "device": "migration-podcast_player" if migration else "foldable phone",
             "updatedAt": "2026-09-15T00:00:00Z" if migration else "2026-11-20T09:00:00Z",
         })
 os.makedirs(os.path.join(fix, "couch"))
