@@ -69,7 +69,7 @@ SUBS = [
 REAL = [
     # slug, title, source, episodes, cache MB
     ("feeds_megaphone_fm-ledger0001", "The Daily Ledger", "rss", 2527, 2.1),
-    ("world_in_motion", "World in Motion", "yt", 1179, 3.0),
+    ("world_in_motion", "World in Motion", "channel", 1179, 3.0),
     ("kernel_radio", "Kernel Radio", "rss", 694, 3.0),
     ("tabletop_hours", "Tabletop Hours", "rss", 578, 0.4),
     ("coin_weekly", "Coin Weekly", "rss", 135, 0.5),
@@ -90,7 +90,7 @@ REAL = [
     ("rss_buzzsprout_com-3195", "Buzzsprout 3195", "rss", 1118, 3.4),
     ("serve_podhome_fm-rss", "Podhome", "rss", 86, 0.2),
     ("the_weekly_loop", "The Weekly Loop", "rss", 547, 5.3),
-    ("the_distributist", "The Distributist", "yt", 300, 0.6),
+    ("the_distributist", "The Distributist", "channel", 300, 0.6),
     ("www_omnycontent_com-d", "Omny Playlist", "rss", 21, 0.05),
     ("www_patreon_com-public-rss", "Patreon Public RSS", "rss", 567, 0.5),
     ("feeds_acast_com-public", "Acast Public", "rss", 231, 0.4),
@@ -108,7 +108,7 @@ LAST_DURATION_MS = 3_600_000
 QUEUE = ("kernel_radio", (684, 683, 682))
 
 if PROFILE == "real":
-    # 3-tuples here; the source stays on the real subscription (yt feeds
+    # 3-tuples here; the source stays on the real subscription (channel feeds
     # are served from the fixture like any other).
     SUBS = [(slug, title, n) for slug, title, _src, n, _mb in REAL]
     SOURCE = {slug: src for slug, _t, src, _n, _mb in REAL}

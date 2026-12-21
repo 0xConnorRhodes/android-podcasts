@@ -1,3 +1,7 @@
+* Add-feed URL routing decided by the feed server
+
+Every pasted URL is checked by the feed server, which classifies it and returns the feed to add. The app no longer matches hostnames locally.
+
 * Fix launch crash from missing ADB import provider
 
 The shipped build declared an ADB settings-import provider whose class was not in the APK, so the app crashed before any UI. The provider now exists, applies settings bundles from adb shell only, and a test asserts every manifest component class exists.
