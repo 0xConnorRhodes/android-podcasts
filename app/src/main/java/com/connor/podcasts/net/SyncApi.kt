@@ -39,7 +39,9 @@ import java.util.concurrent.TimeUnit
  * reason as the v1 podcast_player client). Writes GET-then-PUT by the
  * percent-encoded transport id with one 409 retry. All calls are
  * best-effort: failures return null/empty so playback never blocks on the
- * network. When sync is not configured in Settings, every call is a
+ * network, except that allDocs reports its failure in
+ * [SyncSnapshot.error] so a failed pull is never mistaken for an empty
+ * library. When sync is not configured in Settings, every call is a
  * no-op.
  */
 
@@ -65,11 +67,20 @@ interface SyncBackend {
 
 /** Everything one `_all_docs` round trip returns, split by prefix. The
  *  `player:` doc (the shared player-state, see sync/PlayerStateDoc) comes
- *  back raw; null when the db has none. */
+ *  back raw; null when the db has none.
+ *
+ *  [error] is non-null when the pull itself failed (an HTTP error status
+ *  or a transport exception): the lists are then empty because nothing
+ *  was fetched, NOT because the server library is empty, and the caller
+ *  must surface the raw error instead of treating the library as empty.
+ *  A successful pull of an empty database has error == null. Sync not
+ *  configured at all also has error == null: that is a no-op, not a
+ *  failure. */
 data class SyncSnapshot(
     val subs: List<JSONObject>,
     val eps: List<JSONObject>,
-    val player: JSONObject?
+    val player: JSONObject?,
+    val error: String? = null
 )
 
 /** One sync connection, read fresh from Settings for every call: filling
@@ -109,10 +120,19 @@ class SyncApi(
                     .get()
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use SyncSnapshot(emptyList(), emptyList(), null)
-                    val rows = JSONObject(resp.body?.string() ?: "{}")
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        return@use SyncSnapshot(
+                            emptyList(), emptyList(), null,
+                            error = "Failed: HTTP ${resp.code} ${resp.message}\n$body"
+                        )
+                    }
+                    val rows = JSONObject(body)
                         .optJSONArray("rows")
-                        ?: return@use SyncSnapshot(emptyList(), emptyList(), null)
+                        ?: return@use SyncSnapshot(
+                            emptyList(), emptyList(), null,
+                            error = "Failed: response had no rows array\n$body"
+                        )
                     val subs = ArrayList<JSONObject>()
                     val eps = ArrayList<JSONObject>()
                     var player: JSONObject? = null
@@ -127,8 +147,11 @@ class SyncApi(
                     }
                     SyncSnapshot(subs, eps, player)
                 }
-            } catch (_: Exception) {
-                SyncSnapshot(emptyList(), emptyList(), null)
+            } catch (e: Exception) {
+                SyncSnapshot(
+                    emptyList(), emptyList(), null,
+                    error = "Failed: ${e.javaClass.name}: ${e.message}"
+                )
             }
         }
 

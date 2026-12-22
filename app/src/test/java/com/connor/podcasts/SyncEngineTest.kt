@@ -41,8 +41,10 @@ class SyncEngineTest {
         var pushedSub: MutableList<Subscription> = mutableListOf()
         var pushedPlayer: MutableList<com.connor.podcasts.sync.PlayerState> = mutableListOf()
         var failPuts = false
+        var snapshotError: String? = null
 
-        override suspend fun allDocs() = com.connor.podcasts.net.SyncSnapshot(subDocs, epDocs, playerDoc)
+        override suspend fun allDocs() =
+            com.connor.podcasts.net.SyncSnapshot(subDocs, epDocs, playerDoc, snapshotError)
 
         override suspend fun putSub(sub: Subscription, device: String): String? {
             if (failPuts) return null
@@ -84,6 +86,7 @@ class SyncEngineTest {
     }
 
     private lateinit var episodes: EpisodeStore
+    private lateinit var subsStore: com.connor.podcasts.data.SubsStore
     private lateinit var engine: SyncEngine
     private lateinit var backend: FakeBackend
 
@@ -91,14 +94,45 @@ class SyncEngineTest {
     fun setup() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         episodes = EpisodeStore(context)
+        subsStore = com.connor.podcasts.data.SubsStore(context)
         backend = FakeBackend()
         engine = SyncEngine(
             api = backend,
-            subs = com.connor.podcasts.data.SubsStore(context),
+            subs = subsStore,
             episodes = episodes,
             online = { true },
             deviceName = { "test" }
         )
+    }
+
+    private fun remoteSubDoc(slug: String) = JSONObject().apply {
+        put("_id", "sub:$slug")
+        put("type", "sub"); put("slug", slug); put("title", slug)
+        put("feedUrl", "https://example.com/$slug.xml"); put("source", "rss")
+        put("addedAt", "2026-01-01T00:00:00Z"); put("updatedAt", "2026-01-01T00:00:00Z")
+    }
+
+    @Test
+    fun `failed pull records the raw error and adopts nothing`() = runBlocking {
+        backend.snapshotError = "Failed: HTTP 401 Unauthorized\n{\"error\":\"unauthorized\"}"
+        backend.subDocs = listOf(remoteSubDoc("hidden-feed"))
+        val err = engine.pull()
+        assertEquals(backend.snapshotError, err)
+        assertEquals(backend.snapshotError, engine.lastPullError.value)
+        assertTrue(subsStore.live().isEmpty())
+    }
+
+    @Test
+    fun `successful pull adopts subs and clears a recorded error`() = runBlocking {
+        backend.snapshotError = "Failed: HTTP 500 Server Error\nboom"
+        engine.pull()
+        assertEquals(backend.snapshotError, engine.lastPullError.value)
+        backend.snapshotError = null
+        backend.subDocs = listOf(remoteSubDoc("adopted-feed"))
+        val err = engine.pull()
+        assertEquals(null, err)
+        assertEquals(null, engine.lastPullError.value)
+        assertEquals(listOf("adopted-feed"), subsStore.live().map { it.slug })
     }
 
     private fun remoteDoc(slug: String, guid: String, positionMs: Long, updatedAt: String) =
