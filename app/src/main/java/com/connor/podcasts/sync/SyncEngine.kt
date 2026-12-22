@@ -44,6 +44,14 @@ class SyncEngine(
 ) {
     private val mutex = Mutex()
 
+    /** The raw error from the most recent failed pull (HTTP status and
+     *  body, or the transport exception), shown verbatim in the Settings
+     *  sync section. Null when the last pull succeeded, or none has run.
+     *  A failed pull adopts nothing: the local library stays exactly as
+     *  it was. */
+    private val _lastPullError = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val lastPullError: kotlinx.coroutines.flow.StateFlow<String?> = _lastPullError
+
     /** Wired by App: the shared player:state publisher/consumer. Its
      *  onPulled runs at the END of a pull, after the ep docs reconciled, so
      *  a restore of the remote current pointer reads fresh positions. */
@@ -58,10 +66,13 @@ class SyncEngine(
     }
 
     /** Pull subs + episode states + the shared player:state; merge locally.
-     *  Call on app open, foreground, and connectivity regain. Never throws. */
-    suspend fun pull() {
-        if (!isOnline) return
-        mutex.withLock {
+     *  Call on app open, foreground, and connectivity regain. Never throws.
+     *  Returns the raw pull error, or null on success (and on the offline
+     *  and not-configured no-ops). A failed pull records the error in
+     *  [lastPullError] and adopts nothing. */
+    suspend fun pull(): String? {
+        if (!isOnline) return null
+        return mutex.withLock {
             // The reconcile guards below read the local states; against a
             // store that is still parsing its blob every doc reads as
             // "never played here" and gets adopted — and a pre-load adopt
@@ -71,7 +82,13 @@ class SyncEngine(
             // the app-open pull, never on a hot path.
             episodes.loaded.first { it }
             val t0 = android.os.SystemClock.uptimeMillis()
-            val (subDocs, epDocs, playerDoc) = api.allDocs()
+            val snapshot = api.allDocs()
+            snapshot.error?.let { err ->
+                _lastPullError.value = err
+                return@withLock err
+            }
+            _lastPullError.value = null
+            val (subDocs, epDocs, playerDoc) = snapshot
             val fetchedMs = android.os.SystemClock.uptimeMillis() - t0
             if (subDocs.isNotEmpty()) {
                 subs.mergeRemote(subDocs.mapNotNull { runCatching { subFromJson(it) }.getOrNull() })
@@ -120,6 +137,7 @@ class SyncEngine(
                 "StartupTrace", "sync pull +${android.os.SystemClock.uptimeMillis() - t0}ms (fetch ${fetchedMs}ms, ${epDocs.size} docs, adopted ${toAdopt.size})"
             )
             playerSync?.onPulled(playerDoc)
+            null
         }
     }
 

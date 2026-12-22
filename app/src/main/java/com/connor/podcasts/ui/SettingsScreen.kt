@@ -152,6 +152,19 @@ fun SettingsScreen(onBack: () -> Unit, pendingImportUri: String? = null) {
                 color = if (syncOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp)
             )
+            // A failed sync pull shows its raw error here (HTTP status
+            // and body, or the transport exception) instead of the app
+            // silently looking like an empty, never-synced library.
+            val pullError by app.sync.lastPullError.collectAsState()
+            pullError?.let {
+                Text(
+                    "Last sync pull failed: ${it.replace("\n", " | ")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
             androidx.compose.material3.TextButton(onClick = {
                 app.settings.setCouchUrl(urlField)
                 app.settings.setCouchDbName(dbField)

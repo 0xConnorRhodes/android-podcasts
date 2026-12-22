@@ -152,7 +152,25 @@ fun ImportSection(pendingUri: String? = null) {
                     val b = bundle
                     if (b != null) {
                         val applied = SettingsImport.apply(b, app.settings)
-                        results = probeSections(app, applied)
+                        val lines = probeSections(app, applied).toMutableList()
+                        // A settings import that fills the sync section
+                        // pulls right away: waiting for the next scheduled
+                        // run left a fresh install showing an empty
+                        // library even though sync was configured and the
+                        // server held the subscriptions. The pull outcome
+                        // is shown raw, like the probes.
+                        if (applied.any {
+                                SettingsImport.FIELD_SECTIONS[it] == "Sync (CouchDB)"
+                            }
+                        ) {
+                            val pullError = app.sync.pull()
+                            lines += if (pullError == null) {
+                                ImportSectionResult("Sync pull", true, "OK")
+                            } else {
+                                ImportSectionResult("Sync pull", false, pullError)
+                            }
+                        }
+                        results = lines
                         bundle = null
                     }
                     applying = false
