@@ -65,6 +65,8 @@ class App : Application() {
         private set
     lateinit var playerSync: com.connor.podcasts.sync.PlayerStateSync
         private set
+    lateinit var folderSync: com.connor.podcasts.sync.FolderStateSync
+        private set
     lateinit var downloadManager: DownloadManager
         private set
     lateinit var player: PlayerConnection
@@ -207,6 +209,18 @@ class App : Application() {
                 scope = applicationScope
             )
             sync.playerSync = playerSync
+            folderSync = com.connor.podcasts.sync.FolderStateSync(
+                context = this,
+                api = api,
+                folders = folders,
+                online = { network.online.value && !e2eNoSync && settings.syncConfigured() },
+                deviceName = { settings.deviceName.value },
+                scope = applicationScope
+            )
+            sync.folderSync = folderSync
+            // Local folder mutations republish the shared folders:state
+            // doc (FolderStateSync suppresses the echo while it adopts).
+            folders.onChanged = { folderSync.onLocalChange() }
             // Local queue/settings mutations republish the shared player:state
             // doc (PlayerStateSync suppresses the echo while it adopts remote).
             queue.onChanged = { playerSync.onLocalChange() }
@@ -258,6 +272,7 @@ class App : Application() {
             sync.flushSubs()
             sync.flushOutdated()
             playerSync.pushIfDirty()
+            folderSync.pushIfDirty()
         }
     }
 
@@ -294,6 +309,7 @@ class App : Application() {
         applicationScope.launch {
             sync.pull()
             playerSync.pushIfDirty()
+            folderSync.pushIfDirty()
         }
     }
 

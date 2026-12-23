@@ -44,6 +44,9 @@ data class PullResult(
  *    session is never rewound by a stale server doc. When it does win, the
  *    doc's flags (finished, starred) adopt wholesale while the playhead
  *    keeps the further of the two positions (further-position-wins).
+ *  - The shared `folders:state` doc (folders, assignments, home and
+ *    folder orders) publishes/consumes through [FolderStateSync],
+ *    pulled here alongside the player doc.
  *  - The shared `player:state` doc (queue, current pointer, speed,
  *    exclusions, view state) publishes/consumes through
  *    [PlayerStateSync], pulled here after the ep docs so a restore of the
@@ -77,6 +80,10 @@ class SyncEngine(
      *  a restore of the remote current pointer reads fresh positions. */
     var playerSync: PlayerStateSync? = null
 
+    /** Wired by App: the shared folders:state publisher/consumer. Its
+     *  onPulled runs at the END of a pull, alongside the player doc. */
+    var folderSync: FolderStateSync? = null
+
     val isOnline: Boolean get() = online()
 
     /** GET one ep doc from the server (the before-play reconcile). */
@@ -109,7 +116,7 @@ class SyncEngine(
                 return@withLock PullResult(error = err)
             }
             _lastPullError.value = null
-            val (subDocs, epDocs, playerDoc) = snapshot
+            val (subDocs, epDocs, playerDoc, foldersDoc) = snapshot
             val fetchedMs = android.os.SystemClock.uptimeMillis() - t0
             if (subDocs.isNotEmpty()) {
                 subs.mergeRemote(subDocs.mapNotNull { runCatching { subFromJson(it) }.getOrNull() })
@@ -158,6 +165,7 @@ class SyncEngine(
                 "StartupTrace", "sync pull +${android.os.SystemClock.uptimeMillis() - t0}ms (fetch ${fetchedMs}ms, ${epDocs.size} docs, adopted ${toAdopt.size})"
             )
             playerSync?.onPulled(playerDoc)
+            folderSync?.onPulled(foldersDoc)
             PullResult()
         }
     }

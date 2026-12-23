@@ -52,11 +52,32 @@ class FolderStore(context: Context) {
     data class State(val folders: List<PodcastFolder> = emptyList(), val assignments: Map<String, String> = emptyMap(), val homeOrder: List<String> = emptyList(), val folderOrders: Map<String, List<String>> = emptyMap())
     private val _state = MutableStateFlow(load())
     val state: StateFlow<State> = _state
+    /** Wired by App: every local mutation republishes the shared
+     *  `folders:state` doc (FolderStateSync suppresses the echo while it
+     *  adopts remote state). Null in unit tests. */
+    var onChanged: (() -> Unit)? = null
     fun createFolder(name: String): PodcastFolder {
         val f = PodcastFolder(UUID.randomUUID().toString().take(8), name.trim())
         update(_state.value.copy(folders = _state.value.folders + f))
         return f
     }
+    fun renameFolder(id: String, name: String) {
+        update(_state.value.copy(folders = _state.value.folders.map { if (it.id == id) it.copy(name = name.trim()) else it }))
+    }
+    /** Delete a folder: its assignments are unfiled, its member order and
+     *  its home tile go with it. */
+    fun deleteFolder(id: String) {
+        val s = _state.value
+        update(s.copy(
+            folders = s.folders.filter { it.id != id },
+            assignments = s.assignments.filterValues { it != id },
+            homeOrder = s.homeOrder.filter { it != "f:$id" },
+            folderOrders = s.folderOrders - id
+        ))
+    }
+    /** Replace the whole state from a sync pull (wholesale, including
+     *  deletions made on the other device). */
+    fun replaceAll(s: State) = update(s)
     fun setAssignment(slug: String, folderId: String?) {
         val a = _state.value.assignments.toMutableMap()
         if (folderId == null) a.remove(slug) else a[slug] = folderId
@@ -64,7 +85,7 @@ class FolderStore(context: Context) {
     }
     fun setHomeOrder(keys: List<String>) = update(_state.value.copy(homeOrder = keys))
     fun setFolderOrder(folderId: String, slugs: List<String>) = update(_state.value.copy(folderOrders = _state.value.folderOrders + (folderId to slugs)))
-    private fun update(s: State) { _state.value = s; persist(s) }
+    private fun update(s: State) { _state.value = s; persist(s); onChanged?.invoke() }
     private fun load(): State = runCatching {
         val raw = prefs.getString(KEY, null) ?: return State()
         val o = JSONObject(raw)
