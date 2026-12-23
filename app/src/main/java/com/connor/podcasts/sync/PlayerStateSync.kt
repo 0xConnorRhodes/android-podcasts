@@ -31,12 +31,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  * drags mutate in bursts); pushes are whole-doc, so any single change
  * carries every field.
  *
- * Bootstrap: a device that has never written nor pulled player state
- * (empty meta) treats its own existing queue/pointer/speed as the source
- * of truth — it publishes instead of adopting. That keeps the first
- * contact with a shared doc (a seed write, the web player's first doc) to
- * read as "adopt nothing, push local", so years of local Up Next state
- * can't be wiped by the doc appearing.
+ * Bootstrap: a device that has never pulled player state (a reinstall,
+ * or a device whose local writes all predate its first pull) MERGES
+ * with the shared doc at first contact instead of choosing a winner
+ * (see [mergeFirstContact]): an established device
+ * keeps its queue/pointer/speed, a reinstall (empty stores) adopts the
+ * doc's state, and the exclusion sets union. No publish from a fresh
+ * device may overwrite doc state it has not pulled yet: [pushNow]
+ * fetches and merges first. Publishing local wholesale at first contact
+ * is what wiped the server's New-inbox exclusions on reinstall — the
+ * fresh device's empty set overwrote the server's at its first pull.
  */
 class PlayerStateSync(
     context: Context,
@@ -62,8 +66,13 @@ class PlayerStateSync(
     fun lastSync(): String = meta.getString(KEY_LAST_SYNC, "") ?: ""
     fun localUpdatedAt(): String = meta.getString(KEY_LOCAL_UPDATED_AT, "") ?: ""
 
-    /** True when this device has never pulled nor written player state. */
-    fun isFresh(): Boolean = lastSync().isEmpty() && localUpdatedAt().isEmpty()
+    /** True when this device has never pulled player state. lastSync is
+     *  recorded after every successful push AND pull, so this is really
+     *  "never synced": a local write alone does NOT clear it — that is
+     *  the point, since a write before the first pull must not license
+     *  publishing over a doc the device has never seen (the write stamps
+     *  localUpdatedAt, which would also win the adopt guard forever). */
+    fun neverPulled(): Boolean = lastSync().isEmpty()
 
     /**
      * A queue/speed/exclusion/view/pointer change happened locally. During
@@ -93,6 +102,25 @@ class PlayerStateSync(
      *  commit; stays dirty otherwise (retried on the next trigger/app open). */
     suspend fun pushNow(): Boolean {
         if (!online()) return false
+        if (neverPulled()) {
+            // First publish ever: this device has not pulled the shared
+            // doc yet, so publishing now would overwrite server state it
+            // has never seen. Fetch and merge the doc first; a failed
+            // fetch defers the push instead of letting it go out blind.
+            val snap = runCatching { api.allDocs() }.getOrNull()
+            if (snap == null || snap.error != null) return false
+            val remote = snap.player?.let {
+                runCatching { playerDocToState(it) }.getOrNull()
+            }
+            if (remote != null) {
+                val merged = mergeFirstContact(remote)
+                if (sameContent(merged, remote)) {
+                    dirty.set(false)
+                    return true
+                }
+                // Fall through: publish the merged stores below.
+            }
+        }
         val at = nowIso()
         val state = snapshot(at, deviceName())
         val t0 = android.os.SystemClock.elapsedRealtime()
@@ -119,13 +147,13 @@ class PlayerStateSync(
             // No usable shared doc: bootstrap ours (fresh device publishes
             // its existing state; a device that already synced has nothing
             // to do — its doc will come back on the next pull).
-            if (isFresh()) {
+            if (neverPulled()) {
                 dirty.set(true)
                 pushNow()
             }
             return
         }
-        val fresh = isFresh()
+        val fresh = neverPulled()
         val guardPassed = isNewerTs(remote.updatedAt, lastSync()) &&
             isNewerTs(remote.updatedAt, localUpdatedAt())
         // Record the pull on every successful read, adopted or not — but
@@ -134,11 +162,23 @@ class PlayerStateSync(
             meta.edit { putString(KEY_LAST_SYNC, remote.updatedAt) }
         }
         if (fresh) {
-            // First contact WITH a shared doc: local state predates it —
-            // publish local instead of adopting wholesale (adopting a seed
-            // doc would wipe the queue/pointer/speed this device has).
-            dirty.set(true)
-            pushNow()
+            // First contact WITH a shared doc: merge, never overwrite
+            // (see mergeFirstContact). The merged state is published only
+            // when it adds something the doc does not already carry.
+            val merged = mergeFirstContact(remote)
+            if (!sameContent(merged, remote)) {
+                dirty.set(true)
+                pushNow()
+            }
+            Telemetry.event(
+                "player_state_adopt",
+                mapOf(
+                    "device" to remote.device,
+                    "queue" to merged.queue.size,
+                    "hasCurrent" to (merged.current != null)
+                )
+            )
+            player?.onRemoteStateAdopted(merged)
             return
         }
         if (!guardPassed) return
@@ -166,10 +206,53 @@ class PlayerStateSync(
         player?.onRemoteStateAdopted(remote)
     }
 
-    private fun snapshot(at: String, device: String): PlayerState {
+    /**
+     * Merge a shared doc this device has never pulled into the local
+     * stores, field by field, and return the merged state:
+     * - queue and pointer: local wins when present (an established
+     *   device's Up Next predates the doc; a reinstall has neither and
+     *   adopts the doc's), otherwise the doc's.
+     * - speed: local wins when it differs from the 1x default (an
+     *   explicit local pick), otherwise the doc's.
+     * - exclusions: the union. A hide on either side survives; an
+     *   un-hide cannot predate first contact (a slug only becomes
+     *   visible to un-hide once adopted), so unioning cannot resurrect
+     *   a hide the user removed.
+     * - view state: the doc's entries overlaid with local explicit
+     *   picks, local winning per slug.
+     * The stores write through the adoption path, so no echo publish is
+     * scheduled and no local-write stamp is taken; lastSync records the
+     * doc as pulled.
+     */
+    private fun mergeFirstContact(remote: PlayerState): PlayerState {
+        adopting.set(true)
+        try {
+            if (queue.items.value.isEmpty()) queue.replaceAll(remote.queue)
+            if (lastPlayed.get() == null) {
+                remote.current?.let { lastPlayed.set(it.slug, it.guid) }
+            }
+            if (settings.playbackSpeed.value == 1f) {
+                settings.setPlaybackSpeed(remote.speed)
+            }
+            settings.setNewExcludedAll(settings.newExcluded.value + remote.newExcluded)
+            settings.setViewStateAll(remote.viewState + localViewState())
+        } finally {
+            adopting.set(false)
+        }
+        meta.edit { putString(KEY_LAST_SYNC, remote.updatedAt) }
+        return snapshot(remote.updatedAt, deviceName())
+    }
+
+    /** Content equality, ignoring the writer stamps (updatedAt/device). */
+    private fun sameContent(a: PlayerState, b: PlayerState): Boolean =
+        a.queue == b.queue && a.current == b.current && a.speed == b.speed &&
+            a.newExcluded == b.newExcluded && a.viewState == b.viewState
+
+    /** The local per-podcast view state in the doc's canonical form. */
+    private fun localViewState(): Map<String, ViewState> {
         val filters = settings.explicitFilters()
         val sorts = settings.explicitSorts()
-        val viewState = buildMap {
+        return buildMap {
             (filters.keys + sorts.keys).forEach { slug ->
                 put(
                     slug,
@@ -180,12 +263,15 @@ class PlayerStateSync(
                 )
             }
         }
+    }
+
+    private fun snapshot(at: String, device: String): PlayerState {
         return PlayerState(
             queue = queue.items.value,
             current = lastPlayed.get()?.let { QueueItem(it.slug, it.guid) },
             speed = settings.playbackSpeed.value,
             newExcluded = settings.newExcluded.value,
-            viewState = viewState,
+            viewState = localViewState(),
             updatedAt = at,
             device = device
         )
