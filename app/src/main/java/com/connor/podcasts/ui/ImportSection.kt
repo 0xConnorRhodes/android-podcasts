@@ -163,11 +163,17 @@ fun ImportSection(pendingUri: String? = null) {
                                 SettingsImport.FIELD_SECTIONS[it] == "Sync (CouchDB)"
                             }
                         ) {
-                            val pullError = app.sync.pull()
-                            lines += if (pullError == null) {
-                                ImportSectionResult("Sync pull", true, "OK")
-                            } else {
-                                ImportSectionResult("Sync pull", false, pullError)
+                            val r = app.sync.pull()
+                            // A skipped pull (offline, sync disabled) reports
+                            // as a failure, never as OK: both used to read
+                            // null and a device with sync silently disabled
+                            // showed "Sync pull: OK" over an empty library
+                            // (the 2026-12-22 zero-subscriptions bug).
+                            lines += when {
+                                r.error != null -> ImportSectionResult("Sync pull", false, r.error)
+                                r.skippedReason != null ->
+                                    ImportSectionResult("Sync pull", false, "Skipped: ${r.skippedReason}")
+                                else -> ImportSectionResult("Sync pull", true, "OK")
                             }
                         }
                         results = lines

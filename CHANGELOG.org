@@ -1,3 +1,18 @@
+* Fix sync silently disabled by a stale e2e test flag (v348)
+
+Sync read the device-global `podcasts_disable_sync` test flag in every
+build. The flag is set by e2e scenarios with `adb shell settings put
+global`, persists across reboots, and survives crashed scenario runs —
+so a device carrying a stale flag pulled nothing forever while
+Settings still showed "Configured — sync on" and both Test connection
+buttons returned 200: subscriptions never arrived and no error was
+ever shown (the 2026-12-22 zero-subscriptions report from a real install).
+Only the e2etest build honors the flag now; production (release and
+debug) builds ignore it completely. A pull skipped by a gate
+(offline, sync disabled) is reported as skipped with the reason
+instead of reading as success, so the settings-import summary can no
+longer show "Sync pull: OK" for a pull that never ran.
+
 * Sync pull after settings import, and failed pulls show their error (v347)
 
 Importing a settings file that fills the sync section now runs a sync

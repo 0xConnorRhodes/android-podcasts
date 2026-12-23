@@ -153,14 +153,26 @@ class App : Application() {
         trace("fetcher+sync-engines", {
             fetcher = FeedFetcher(client, network, settings)
             // E2E hermeticity: `adb shell settings put global podcasts_disable_sync 1`
-            // (on the emulator) makes every sync call a no-op so fixtures can never
-            // read or write the real CouchDB. Nothing else checks this flag.
-            // Sync runs only when the connection is configured in Settings; the
-            // flag is re-read per call, so filling the fields in turns sync on
-            // without a process restart.
-            val e2eNoSync = runCatching {
-                android.provider.Settings.Global.getString(contentResolver, "podcasts_disable_sync")
-            }.getOrNull() == "1"
+            // makes every sync call a no-op so fixtures can never read or
+            // write the real CouchDB. Nothing else checks this flag.
+            // Sync runs only when the connection is configured in Settings;
+            // that gate is re-read per call, so filling the fields in turns
+            // sync on without a process restart. (The flag itself is read
+            // once at process start, like the rest of onCreate wiring.)
+            // The flag is honored ONLY by the e2etest build (applicationId
+            // com.connor.podcasts2.e2etest — the only build the e2e harness
+            // installs): `settings put global` writes a device-global that
+            // persists across reboots, and scenarios that die before their
+            // restore step leave it behind. v347 read it in every build, so
+            // a device carrying a stale flag pulled nothing forever while
+            // Settings still showed "Configured — sync on" and both Test
+            // connection buttons returned 200 — the 2026-12-22
+            // zero-subscriptions bug. Production (release AND debug) builds
+            // ignore the flag completely.
+            val e2eNoSync = BuildConfig.APPLICATION_ID.endsWith(".e2etest") &&
+                runCatching {
+                    android.provider.Settings.Global.getString(contentResolver, "podcasts_disable_sync")
+                }.getOrNull() == "1"
             val api = SyncApi(client) {
                 if (settings.syncConfigured()) SyncConfig(
                     url = settings.couchUrl.value,
@@ -174,7 +186,15 @@ class App : Application() {
                 subs = subs,
                 episodes = episodes,
                 online = { network.online.value && !e2eNoSync && settings.syncConfigured() },
-                deviceName = { settings.deviceName.value }
+                deviceName = { settings.deviceName.value },
+                offlineReason = {
+                    when {
+                        !network.online.value -> "device offline"
+                        e2eNoSync -> "sync disabled by the podcasts_disable_sync test flag (e2e builds only)"
+                        !settings.syncConfigured() -> "sync not configured"
+                        else -> null
+                    }
+                }
             )
             playerSync = com.connor.podcasts.sync.PlayerStateSync(
                 context = this,
