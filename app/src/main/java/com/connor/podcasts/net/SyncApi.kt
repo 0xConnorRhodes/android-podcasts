@@ -3,8 +3,11 @@ package com.connor.podcasts.net
 import android.util.Base64
 import com.connor.podcasts.data.EpisodeState
 import com.connor.podcasts.data.Subscription
+import com.connor.podcasts.sync.FOLDERS_DOC_ID
+import com.connor.podcasts.sync.FolderSyncState
 import com.connor.podcasts.sync.PLAYER_DOC_ID
 import com.connor.podcasts.sync.PlayerState
+import com.connor.podcasts.sync.folderStateToJson
 import com.connor.podcasts.sync.playerStateToJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -55,6 +58,12 @@ interface SyncBackend {
      *  [putEp]. Returns the server `updatedAt` on success, else null. */
     suspend fun putPlayer(state: com.connor.podcasts.sync.PlayerState, device: String): String?
 
+    /** PUT the shared `folders:state` doc. Same GET-then-PUT discipline
+     *  as [putPlayer]. Returns the server `updatedAt` on success, else
+     *  null. Default is a no-op so test fakes that do not exercise
+     *  folder sync keep compiling. */
+    suspend fun putFolders(state: FolderSyncState, device: String): String? = null
+
     /** GET one `ep:` doc by slug+guid (the before-play reconcile; null on
      *  miss or failure). */
     suspend fun fetchEpDoc(slug: String, guid: String): JSONObject?
@@ -80,6 +89,7 @@ data class SyncSnapshot(
     val subs: List<JSONObject>,
     val eps: List<JSONObject>,
     val player: JSONObject?,
+    val folders: JSONObject? = null,
     val error: String? = null
 )
 
@@ -136,6 +146,7 @@ class SyncApi(
                     val subs = ArrayList<JSONObject>()
                     val eps = ArrayList<JSONObject>()
                     var player: JSONObject? = null
+                    var foldersDoc: JSONObject? = null
                     for (i in 0 until rows.length()) {
                         val doc = rows.optJSONObject(i)?.optJSONObject("doc") ?: continue
                         val id = doc.optString("_id")
@@ -143,9 +154,10 @@ class SyncApi(
                             id.startsWith("sub:") -> subs.add(doc)
                             id.startsWith("ep:") -> eps.add(doc)
                             id == com.connor.podcasts.sync.PLAYER_DOC_ID -> player = doc
+                            id == FOLDERS_DOC_ID -> foldersDoc = doc
                         }
                     }
-                    SyncSnapshot(subs, eps, player)
+                    SyncSnapshot(subs, eps, player, foldersDoc)
                 }
             } catch (e: Exception) {
                 SyncSnapshot(
@@ -264,6 +276,41 @@ class SyncApi(
                     doc.put("_id", PLAYER_DOC_ID)
                     val put = Request.Builder()
                         .url("$dbPath/${android.net.Uri.encode(PLAYER_DOC_ID, "")}")
+                        .header("Authorization", authHeader)
+                        .put(doc.toString().toRequestBody("application/json".toMediaType()))
+                        .build()
+                    client.newCall(put).execute().use { resp ->
+                        if (resp.isSuccessful) return@withContext state.updatedAt
+                        if (resp.code != 409) return@withContext null
+                    }
+                } catch (_: Exception) {
+                    return@withContext null
+                }
+            }
+            null
+        }
+
+    /** PUT the shared `folders:state` doc. Same GET-then-PUT discipline
+     *  as [putPlayer]: preserves server-added fields (_rev) and retries
+     *  once on 409. */
+    override suspend fun putFolders(
+        state: FolderSyncState,
+        device: String
+    ): String? =
+        withContext(Dispatchers.IO) {
+            val (dbPath, authHeader) = session() ?: return@withContext null
+            for (attempt in 0 until 2) {
+                try {
+                    val base = fetchDoc(dbPath, authHeader, FOLDERS_DOC_ID)
+                        ?: JSONObject().put("_id", FOLDERS_DOC_ID)
+                    val doc = JSONObject(base.toString())
+                    val body = folderStateToJson(state)
+                    for (key in body.keys()) {
+                        doc.put(key, body.get(key))
+                    }
+                    doc.put("_id", FOLDERS_DOC_ID)
+                    val put = Request.Builder()
+                        .url("$dbPath/${android.net.Uri.encode(FOLDERS_DOC_ID, "")}")
                         .header("Authorization", authHeader)
                         .put(doc.toString().toRequestBody("application/json".toMediaType()))
                         .build()

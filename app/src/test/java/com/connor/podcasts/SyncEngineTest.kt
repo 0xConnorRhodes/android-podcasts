@@ -44,7 +44,7 @@ class SyncEngineTest {
         var snapshotError: String? = null
 
         override suspend fun allDocs() =
-            com.connor.podcasts.net.SyncSnapshot(subDocs, epDocs, playerDoc, snapshotError)
+            com.connor.podcasts.net.SyncSnapshot(subDocs, epDocs, playerDoc, error = snapshotError)
 
         override suspend fun putSub(sub: Subscription, device: String): String? {
             if (failPuts) return null
