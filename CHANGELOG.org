@@ -1,3 +1,18 @@
+* Fix podcasts hidden from New coming back after a reinstall
+
+The shared player state sync treated a device that had never pulled
+as a bootstrap publisher: at its first pull it wrote its local state
+over the server doc instead of adopting it. A reinstall is such a
+device with empty local state, so the server doc's New-inbox
+exclusion set was overwritten with an empty set at the first pull
+and every hidden podcast came back. First contact with the shared
+doc now merges instead: the exclusion sets union, the queue and
+pointer come from the server doc when the device has none, and a
+device with its own queue and pointer keeps them. The first publish
+a device makes before any pull fetches and merges the server doc
+first, so no publish can overwrite state the device has not pulled
+yet.
+
 * Fix sync silently disabled by a stale e2e test flag (v349)
 
 Sync read the device-global `podcasts_disable_sync` test flag in every

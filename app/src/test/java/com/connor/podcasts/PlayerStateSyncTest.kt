@@ -212,7 +212,7 @@ class PlayerStateSyncTest {
     }
 
     @Test
-    fun `fresh device seeing a remote doc publishes local instead of adopting`() = runBlocking {
+    fun `fresh device with local state merges with a remote doc instead of overwriting it`() = runBlocking {
         // years of local state, then first contact with a shared doc
         queue.addLast(QueueItem("mine", "g1"))
         settings.setPlaybackSpeed(2f)
@@ -222,10 +222,81 @@ class PlayerStateSyncTest {
 
         sync.onPulled(backend.playerDoc)
 
-        // local queue/speed preserved, published over the seed
+        // local queue/speed preserved, and the remote exclusions are
+        // adopted (unioned), never overwritten by the local publish
         assertEquals(listOf(QueueItem("mine", "g1")), queue.items.value)
         assertEquals(2f, settings.playbackSpeed.value)
+        assertEquals(setOf("a", "b"), settings.newExcluded.value)
         assertEquals(1, backend.pushedPlayer.size)
+        val pushed = backend.pushedPlayer[0]
+        assertEquals(listOf(QueueItem("mine", "g1")), pushed.queue)
+        assertEquals(2f, pushed.speed)
+        assertEquals(setOf("a", "b"), pushed.newExcluded)
+    }
+
+    @Test
+    fun `reinstall adopts the remote exclusion set and does not clobber it`() = runBlocking {
+        // The reinstall sequence: no local state at all, sync meta fresh,
+        // and the server already carries a doc with hidden podcasts.
+        val sync = newSync()
+        backend.playerDoc = doc(newExcluded = listOf("pod-a", "pod-b"))
+
+        sync.onPulled(backend.playerDoc)
+
+        assertEquals(setOf("pod-a", "pod-b"), settings.newExcluded.value)
+        // no publish may carry an exclusion set missing the remote slugs
+        for (pushed in backend.pushedPlayer) {
+            assertTrue(pushed.newExcluded.containsAll(setOf("pod-a", "pod-b")))
+        }
+    }
+
+    @Test
+    fun `first contact unions local and remote exclusion sets`() = runBlocking {
+        // hidden on this device before sync was ever configured, and
+        // hidden on another device: both hides survive first contact
+        settings.setNewExcluded("local-pod", true)
+        val sync = newSync()
+        backend.playerDoc = doc(newExcluded = listOf("remote-pod"))
+
+        sync.onPulled(backend.playerDoc)
+
+        assertEquals(setOf("local-pod", "remote-pod"), settings.newExcluded.value)
+        assertEquals(1, backend.pushedPlayer.size)
+        assertEquals(setOf("local-pod", "remote-pod"), backend.pushedPlayer[0].newExcluded)
+    }
+
+    @Test
+    fun `un-hide after the reinstall pull still publishes`() = runBlocking {
+        val sync = newSync()
+        backend.playerDoc = doc(newExcluded = listOf("pod-a", "pod-b"))
+        sync.onPulled(backend.playerDoc)
+        assertEquals(setOf("pod-a", "pod-b"), settings.newExcluded.value)
+        backend.pushedPlayer.clear()
+
+        settings.setNewExcluded("pod-a", false)
+        sync.pushIfDirty()
+
+        assertEquals(1, backend.pushedPlayer.size)
+        assertEquals(setOf("pod-b"), backend.pushedPlayer[0].newExcluded)
+    }
+
+    @Test
+    fun `first publish before any pull merges the server doc instead of overwriting it`() = runBlocking {
+        // A local change lands before the first pull ever runs (the app
+        // publishes dirty state on open): the publish must fetch and
+        // merge the shared doc first, not overwrite it blind.
+        val sync = newSync()
+        backend.playerDoc = doc(newExcluded = listOf("pod-a", "pod-b"))
+        settings.setNewExcluded("local-pod", true)
+
+        assertTrue(sync.pushIfDirty())
+
+        assertEquals(setOf("local-pod", "pod-a", "pod-b"), settings.newExcluded.value)
+        assertEquals(1, backend.pushedPlayer.size)
+        assertEquals(
+            setOf("local-pod", "pod-a", "pod-b"),
+            backend.pushedPlayer[0].newExcluded
+        )
     }
 
     @Test
