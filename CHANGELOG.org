@@ -1,4 +1,4 @@
-* Sync pull after settings import, and failed pulls show their error
+* Sync pull after settings import, and failed pulls show their error (v347)
 
 Importing a settings file that fills the sync section now runs a sync
 pull as soon as the import finishes, so a fresh install shows the
