@@ -1,3 +1,16 @@
+* Home-screen folders sync through CouchDB
+
+Folders were stored only on the device, so folders created on one
+device never appeared on another. The folder list, which podcast
+belongs to which folder, the home grid order, and each folder's
+member order now sync through the same CouchDB database as
+subscriptions and episode progress, in one shared folders document.
+Creating, renaming, or deleting a folder, filing a podcast into or
+out of a folder, and reordering all publish the document. A pull
+adopts a newer remote document whole, including deletions, and an
+absent remote document never clears local folders: the local state
+becomes the first document on the next push.
+
 * Fix sync silently disabled by a stale e2e test flag (v349)
 
 Sync read the device-global `podcasts_disable_sync` test flag in every
