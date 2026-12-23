@@ -116,8 +116,9 @@ class SyncEngineTest {
     fun `failed pull records the raw error and adopts nothing`() = runBlocking {
         backend.snapshotError = "Failed: HTTP 401 Unauthorized\n{\"error\":\"unauthorized\"}"
         backend.subDocs = listOf(remoteSubDoc("hidden-feed"))
-        val err = engine.pull()
-        assertEquals(backend.snapshotError, err)
+        val r = engine.pull()
+        assertEquals(backend.snapshotError, r.error)
+        assertEquals(null, r.skippedReason)
         assertEquals(backend.snapshotError, engine.lastPullError.value)
         assertTrue(subsStore.live().isEmpty())
     }
@@ -129,10 +130,52 @@ class SyncEngineTest {
         assertEquals(backend.snapshotError, engine.lastPullError.value)
         backend.snapshotError = null
         backend.subDocs = listOf(remoteSubDoc("adopted-feed"))
-        val err = engine.pull()
-        assertEquals(null, err)
+        val r = engine.pull()
+        assertEquals(null, r.error)
+        assertEquals(null, r.skippedReason)
         assertEquals(null, engine.lastPullError.value)
         assertEquals(listOf("adopted-feed"), subsStore.live().map { it.slug })
+    }
+
+    @Test
+    fun `skipped pull reports why and never reads as success`() = runBlocking {
+        // The 2026-12-22 zero-subscriptions bug: pull() returned null both
+        // for "merged clean" and for "skipped by a gate", so a device with
+        // sync silently disabled (a stale device-global test flag) showed
+        // "Sync pull: OK" in the settings import while adopting nothing —
+        // with no error anywhere, probes passing, and zero requests sent.
+        // A skipped pull must name its gate.
+        backend.subDocs = listOf(remoteSubDoc("never-adopted"))
+        val gated = SyncEngine(
+            api = backend,
+            subs = subsStore,
+            episodes = episodes,
+            online = { false },
+            deviceName = { "test" },
+            offlineReason = { "sync disabled by the podcasts_disable_sync test flag (e2e builds only)" }
+        )
+        val r = gated.pull()
+        assertEquals(null, r.error)
+        assertEquals(
+            "sync disabled by the podcasts_disable_sync test flag (e2e builds only)",
+            r.skippedReason
+        )
+        // Nothing adopted, and a skip is not an error: the store and the
+        // error surface both stay clean.
+        assertTrue(subsStore.live().isEmpty())
+        assertEquals(null, gated.lastPullError.value)
+    }
+
+    @Test
+    fun `skipped pull without a named reason falls back to the generic wording`() = runBlocking {
+        val gated = SyncEngine(
+            api = backend,
+            subs = subsStore,
+            episodes = episodes,
+            online = { false },
+            deviceName = { "test" }
+        )
+        assertEquals("sync offline", gated.pull().skippedReason)
     }
 
     private fun remoteDoc(slug: String, guid: String, positionMs: Long, updatedAt: String) =

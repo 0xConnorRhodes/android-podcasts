@@ -14,6 +14,22 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
+/** The outcome of one [SyncEngine.pull]. `error` non-null = the pull RAN
+ *  and failed (the raw failure, also in [SyncEngine.lastPullError]).
+ *  `skippedReason` non-null = the pull never ran: a gate (offline / sync
+ *  disabled) stopped it before any network call, nothing was adopted and
+ *  nothing will be retried by this call. Both null = ran and merged.
+ *
+ *  The distinction is load-bearing: pull() used to return a bare null for
+ *  both "merged clean" and "skipped", so a device with sync silently
+ *  disabled showed "Sync pull: OK" in the settings import while adopting
+ *  nothing — indistinguishable from a clean pull of an empty server
+ *  (the 2026-12-22 zero-subscriptions bug). */
+data class PullResult(
+    val error: String? = null,
+    val skippedReason: String? = null
+)
+
 /**
  * Cross-device sync over CouchDB (`podcasts-sync`), local-first:
  *
@@ -40,7 +56,11 @@ class SyncEngine(
     private val subs: SubsStore,
     private val episodes: EpisodeStore,
     private val online: () -> Boolean,
-    private val deviceName: () -> String
+    private val deviceName: () -> String,
+    /** Why sync is gated right now, for the pull-skip report (the engine
+     *  only sees the boolean; the wiring knows which gate closed). Null =
+     *  generic "offline" wording. */
+    private val offlineReason: () -> String? = { null }
 ) {
     private val mutex = Mutex()
 
@@ -67,11 +87,12 @@ class SyncEngine(
 
     /** Pull subs + episode states + the shared player:state; merge locally.
      *  Call on app open, foreground, and connectivity regain. Never throws.
-     *  Returns the raw pull error, or null on success (and on the offline
-     *  and not-configured no-ops). A failed pull records the error in
-     *  [lastPullError] and adopts nothing. */
-    suspend fun pull(): String? {
-        if (!isOnline) return null
+     *  Returns the outcome: ran-and-failed (error), skipped-by-a-gate
+     *  (skippedReason), or ran-and-merged (both null). A failed pull
+     *  records the error in [lastPullError] and adopts nothing; a skipped
+     *  pull adopts nothing too, and says so. */
+    suspend fun pull(): PullResult {
+        if (!isOnline) return PullResult(skippedReason = offlineReason() ?: "sync offline")
         return mutex.withLock {
             // The reconcile guards below read the local states; against a
             // store that is still parsing its blob every doc reads as
@@ -85,7 +106,7 @@ class SyncEngine(
             val snapshot = api.allDocs()
             snapshot.error?.let { err ->
                 _lastPullError.value = err
-                return@withLock err
+                return@withLock PullResult(error = err)
             }
             _lastPullError.value = null
             val (subDocs, epDocs, playerDoc) = snapshot
@@ -137,7 +158,7 @@ class SyncEngine(
                 "StartupTrace", "sync pull +${android.os.SystemClock.uptimeMillis() - t0}ms (fetch ${fetchedMs}ms, ${epDocs.size} docs, adopted ${toAdopt.size})"
             )
             playerSync?.onPulled(playerDoc)
-            null
+            PullResult()
         }
     }
 
