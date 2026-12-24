@@ -116,7 +116,7 @@ device's events file.
 * the assistant's remote "play" command: the assistant launcher intent resumes the last episode (v338)
 <2026-12-09 Wed>
 
-A new remote front door mirrors the Music Player's pattern. the assistant launcher fires the launcher's `intent` command — component `com.connor.podcasts.remote.RemoteCommandActivity` (namespace class path, NOT the applicationId shorthand: the e2etest suffix would break it), action `com.connor.podcasts2.remote.COMMAND`, extras `cmd` = `{"action":"play"}` and `command_id` = the assistant's id — at a translucent exported trampoline guarded by the shared Forge signature permission `com.connor.forge.permission.REMOTE_COMMAND` (declared in the assistant launcher, so adb shell is denied; e2e stands in with `adb root`). The command opens MainActivity and plays the last-played episode through PlayerConnection.remotePlay(): a loaded episode just plays; on a cold start the restore runs with playback (the same playWhenRestored flag a play press on the cold-start mini-player card sets), so the pointer, saved position and restore decisions are exactly the app's own resume; nothing ever played or restorable (finished episode) opens the app without playing and without error. The activity logs `remote command id=<id> status=started|failed reason=<raw>` under the RemoteCommand tag; a failed command posts a notification with the raw reason (Connor's rule: no sanitized errors). Contract documented in the launcher's intent documentation; verified by new e2e scenario 36-remote-play (cold force-stop, exact launcher intent, asserts the logcat status line, session PLAYING with the episode title, the miniplayer playing and the persisted positionMs advancing past the saved one; fails on pre-change code where the component does not exist).
+A new remote front door mirrors the Music Player's pattern. the assistant launcher fires the launcher's `intent` command — component `com.connor.podcasts.remote.RemoteCommandActivity` (namespace class path, NOT the applicationId shorthand: the e2etest suffix would break it), action `com.connor.podcasts2.remote.COMMAND`, extras `cmd` = `{"action":"play"}` and `command_id` = the assistant's id — at a translucent exported trampoline guarded by the shared Forge signature permission `com.connor.forge.permission.REMOTE_COMMAND` (declared in the assistant launcher, so adb shell is denied; e2e stands in with `adb root`). The command opens MainActivity and plays the last-played episode through PlayerConnection.remotePlay(): a loaded episode just plays; on a cold start the restore runs with playback (the same playWhenRestored flag a play press on the cold-start mini-player card sets), so the pointer, saved position and restore decisions are exactly the app's own resume; nothing ever played or restorable (finished episode) opens the app without playing and without error. The activity logs `remote command id=<id> status=started|failed reason=<raw>` under the RemoteCommand tag; a failed command posts a notification with the raw reason (no sanitized errors). Contract documented in the launcher's intent documentation; verified by new e2e scenario 36-remote-play (cold force-stop, exact launcher intent, asserts the logcat status line, session PLAYING with the episode title, the miniplayer playing and the persisted positionMs advancing past the saved one; fails on pre-change code where the component does not exist).
 
 * Starred episodes: long-press star menu, synced starred flag, Starred filter chips (v337)
 <2026-12-09 Wed>
@@ -134,7 +134,7 @@ Verified by scenario 100-star-episodes (sync ON against the fake CouchDB, the su
 
 * Queue survives an app update: the queue page no longer deletes stored entries, and an unreadable stored queue is an error, not an empty list (v322)
 
-Connor's report: installing an update wiped the Up Next queue while
+On one device, installing an update wiped the Up Next queue while
 the currently playing episode carried over. The stored queue itself
 survived the over-install all along (both it and the last-played
 pointer are SharedPreferences blobs); what emptied it was the queue
@@ -145,7 +145,7 @@ episodes (older episodes roll off a feed's window) made the whole
 list unresolvable, and the first open of the queue sheet deleted it
 all, permanently and republished. The purge is gone: entries that do
 not resolve simply do not render, and the queue shrinks only through
-Connor's own actions or playback. A stored queue blob that cannot
+the user's own actions or playback. A stored queue blob that cannot
 be parsed now surfaces as a visible error on the queue page with
 the blob preserved verbatim, instead of reading as an empty queue
 and being overwritten by the next change. Verified on the phone
@@ -158,7 +158,7 @@ $home_repo/apps/android/learnings/queue-page-purge-silently-empties-queue.md.
 * Queue sheet: a diagonal-down swipe on a row dismisses the sheet instead of swiping the row (v320)
 <2026-12-06 Sun>
 
-Connor's video: with the Up Next sheet open, a downward swipe that starts on a queue row with slight sideways drift got captured by the row's swipe-to-dismiss. The sheet never dismissed, and the episode sometimes got swiped off the queue by accident. The rows no longer use Material3's SwipeToDismissBox, whose anchored draggable claims a gesture on horizontal movement alone. A custom container arbitrates direction at the start of every row touch: while the drag is inside the decision distance (48dp of travel) the row already follows the finger's horizontal component and the sheet and list follow the vertical component (nothing is consumed, so there is no dead zone), and at the decision distance the total displacement decides once, stickily; a release inside the distance decides by the final displacement, so short flicks still work. Only a clearly sideways-dominant drag (within about 30 degrees of horizontal, |dx| > 1.73 * |dy|) becomes a row swipe; anything steeper belongs to the sheet, which dismisses with the queue untouched while the row springs back. A horizontal claim also puts the sheet back where the drag started. Release commits a removal past the same rule as before (25% of the row width, or a fling). Long-press reorder with a still finger, taps, list scrolling, and the sheet's other drags are unchanged.
+With the Up Next sheet open, a downward swipe that starts on a queue row with slight sideways drift got captured by the row's swipe-to-dismiss. The sheet never dismissed, and the episode sometimes got swiped off the queue by accident. The rows no longer use Material3's SwipeToDismissBox, whose anchored draggable claims a gesture on horizontal movement alone. A custom container arbitrates direction at the start of every row touch: while the drag is inside the decision distance (48dp of travel) the row already follows the finger's horizontal component and the sheet and list follow the vertical component (nothing is consumed, so there is no dead zone), and at the decision distance the total displacement decides once, stickily; a release inside the distance decides by the final displacement, so short flicks still work. Only a clearly sideways-dominant drag (within about 30 degrees of horizontal, |dx| > 1.73 * |dy|) becomes a row swipe; anything steeper belongs to the sheet, which dismisses with the queue untouched while the row springs back. A horizontal claim also puts the sheet back where the drag started. Release commits a removal past the same rule as before (25% of the row width, or a fling). Long-press reorder with a still finger, taps, list scrolling, and the sheet's other drags are unchanged.
 
 Four defects in the first version of that container, each caught before release and each with a regression test. (1) The reorder never started: the container's pointerInput was swapped out the moment the row became the reorder-dragged row, and Compose cancels every pointer input beneath a node detached mid-gesture (the reorder detector lives in that subtree; A/B against main on the emulator). The modifier stays attached and reads the flag inside the gesture. (2) With nothing consuming the arbitration window, the stock long-press detector (it ignores movement and arms on any touch still down at the timeout) turned a slow swipe or a slow pull on the sheet into a reorder when the timeout passed: the row lifted and ate the gesture, and with the detector still arbitrating, a sideways-dominant reorder drag was dismissed on release. The reorder now arms only while the finger stays within touch slop until the timeout (the platform's rule), and the arbitration drops out the moment the content owns the touch. (3) The settle launched at release (the spring-back, and the fly-out that removes the episode) was cancelled at once, because `awaitEachGesture` re-enters its block the moment a gesture ends: nothing sprang back and nothing was removed. It is cancelled only when the next touch begins, and a row flying out ignores touches until it is gone. (4) Nothing ever locked: the displacement was read in the row's own node space, which moves under the finger (the row's translation inside the window, the sheet's while it is pulled), so a 29px drag read as 19px and a 73px one as 41px and no drag reached the decision distance. The diagonal leg had passed on the emulator only because nothing locked and the unconsumed sheet dismissed anyway. Displacement is now the running sum of the per-event deltas. A row lifted for a reorder also no longer shows the red Remove background where it used to be.
 
@@ -167,7 +167,7 @@ Test infrastructure, kept in the repo: `QueueRowArbitrationTest` (11 Robolectric
 * Mini player bar height matches the Music Player (v319)
 <2026-12-04 Fri>
 
-Connor's screenshot: the Podcasts mini player bar read shorter than the Music Player's. The bar's row goes from 76.dp to 91.dp, the artwork from 56.dp to 67.dp, and the play/pause button takes the Music bar's 58.dp button with a 36.dp icon (it was the default IconButton size). Those are the Music Player MiniPlayer's exact values, so the two bars now match. Nothing else changes: the queue button and its badge, the text styles, the 3.dp progress line, tap to open the player, and the expand-on-drag gesture all stay.
+The Podcasts mini player bar read shorter than the Music Player's. The bar's row goes from 76.dp to 91.dp, the artwork from 56.dp to 67.dp, and the play/pause button takes the Music bar's 58.dp button with a 36.dp icon (it was the default IconButton size). Those are the Music Player MiniPlayer's exact values, so the two bars now match. Nothing else changes: the queue button and its badge, the text styles, the 3.dp progress line, tap to open the player, and the expand-on-drag gesture all stay.
 
 * Every pause is attributed in telemetry, the clip preview can no longer stop playback for good, a pulled player:state cannot replace the episode being listened to, device e2e on a real phone (v318)
 <2026-12-03 Thu>
@@ -187,7 +187,7 @@ Test infrastructure, kept in the repo: a build type `e2etest` (own applicationId
 * Transport row: skip buttons 30 percent smaller, nothing overlaps the next-episode button (v317)
 <2026-12-03 Thu>
 
-Connor's screenshot: on his folded phone, on an episode with chapters, the forward-30 button ran into the next-episode button at the right edge of the transport row, and the next-chapter button sat under that pinned button entirely (the two icons drew on top of each other; uiautomator dropped the occluded node from the dump).
+On a folded phone, on an episode with chapters, the forward-30 button ran into the next-episode button at the right edge of the transport row, and the next-chapter button sat under that pinned button entirely (the two icons drew on top of each other; uiautomator dropped the occluded node from the dump).
 
 The two 30-second skip buttons shrink 30 percent: 104.dp -> 72.8.dp buttons, 64.dp -> 44.8.dp icons in proportion. The gaps beside play/pause narrow 16.dp -> 8.dp and the chapter gaps 12.dp -> 6.dp. The centered row is now sized against the width left after reserving the pinned next-episode button on both sides (the left reserve keeps play exactly mid-screen), so the row can never slide under the pinned button. Where the full row does not fit the reserved width (a folded phone, the unfolded side-by-side controls column), the row tightens: chapter buttons 52.dp -> 40.dp (24.dp icons), play/pause 76.dp -> 68.dp (40.dp icon), the pinned button 52.dp -> 44.dp (28.dp icon), and the skip buttons take the width that remains (41.dp on this AVD's 346.dp content width, 46.dp in the unfolded column); on the narrowest screens the chapter buttons shrink once more, to 32.dp (20.dp icons, 4.dp gaps). Play/pause and the pinned button keep their full sizes wherever the row fits; their tight-case trims are the smallest change that removes the overlap, since six controls cannot fit a 346.dp row at full size with play centered. Playback behavior is unchanged.
 
@@ -197,7 +197,7 @@ Scenario 87-transport-gap updated to the new geometry and passing folded and unf
 * Player speed and preamp panels open and close as one motion (v316)
 <2026-12-02 Wed>
 
-Connor's recording (2026-12-02, Podcasts next to the Audiobook player): tapping the speed pill to show or hide the variable-speed slider ran as several things in sequence. The Shownotes and dB pills folded away on their own timing, the chevron steppers appeared separately, the slider opened in its slot as its own event, and on hide the pills popped back in stages, one frame showing the dB pill as an empty outline. In Audiobooks the same action is one motion. Both toolbar panels now change as one, on one clock.
+Tapping the speed pill to show or hide the variable-speed slider ran as several things in sequence. The Shownotes and dB pills folded away on their own timing, the chevron steppers appeared separately, the slider opened in its slot as its own event, and on hide the pills popped back in stages, one frame showing the dB pill as an empty outline. In Audiobooks the same action is one motion. Both toolbar panels now change as one, on one clock.
 
 Four things were wrong in PlayerScreen, all on the same state change. Every pill had its own AnimatedVisibility with scaleIn/scaleOut. Scale is a graphics transform, not a layout change, so a folding pill kept its slot until its fade ended and the row then snapped into place, while an entering chevron took its slot on the first frame. For those 220 ms the row held five pills and four gaps (about 1200 px) in a 948 px content width, and Row measures children in order and hands each one the width still left, so the last child, dB, was measured at zero width: the empty outline. The speed slider's own AnimatedVisibility ran its default spring with a corner expand against the pills' 220 ms tween. The preamp panel was composition-conditional and had no animation at all: it appeared and vanished in one frame.
 
@@ -241,7 +241,7 @@ Downloads now run in a WorkManager expedited job (DownloadWorker) that promotes 
 
 Resume is hardened in the new DownloadEngine. A resume sends Range plus If-Range with the stored ETag. A 206 is trusted only when its Content-Range starts exactly at the partial length. A 200 answer, or a 206 from the wrong offset, discards the partial and restarts cleanly instead of splicing. The partial is promoted to the final file only when the written bytes equal the known total, and it is fsynced before the rename, so a short body stays a resumable partial instead of becoming a truncated download. A 416 whose total equals the partial length promotes the partial as complete. Failures now persist the partial file's real byte count (the old code wrote back the stale in-memory record and lost the progress), and Retry keeps the partial and the ETag instead of starting over.
 
-New DownloadEngineTest (MockWebServer) covers the full download, Range plus If-Range resume, 200-to-Range restart, wrong-offset 206 restart, truncated body keeping the partial, 416 promotion, and 404 keeping the partial. The full unit suite passes on the build host (:app:testDebugUnitTest, BUILD SUCCESSFUL). New e2e scenario 84-download-background passes: leg A starts a slow download, backgrounds the app and turns the screen off, and the file completes on disk at full size with a matching sha256 while the screen is still asleep, with the sheet showing Downloaded in folded and unfolded screenshots (both read, status bar legible). Leg B drops a second download at 40 percent; Retry sends Range bytes=419430- and the finished file's sha256 matches the fixture. Emulator limit, stated plainly: keyevent screen-off plus force-idle approximates sleep, but an emulator does not reproduce a real phone's Doze process kill faithfully. The deciding test for real sleep behaviour is Connor's phone.
+New DownloadEngineTest (MockWebServer) covers the full download, Range plus If-Range resume, 200-to-Range restart, wrong-offset 206 restart, truncated body keeping the partial, 416 promotion, and 404 keeping the partial. The full unit suite passes on the build host (:app:testDebugUnitTest, BUILD SUCCESSFUL). New e2e scenario 84-download-background passes: leg A starts a slow download, backgrounds the app and turns the screen off, and the file completes on disk at full size with a matching sha256 while the screen is still asleep, with the sheet showing Downloaded in folded and unfolded screenshots (both read, status bar legible). Leg B drops a second download at 40 percent; Retry sends Range bytes=419430- and the finished file's sha256 matches the fixture. Emulator limit, stated plainly: keyevent screen-off plus force-idle approximates sleep, but an emulator does not reproduce a real phone's Doze process kill faithfully. The deciding test for real sleep behaviour is the phone.
 
 * v309 — Tile grid: 3 columns folded, 6 columns unfolded
 <2026-11-28 Sat>
@@ -276,7 +276,7 @@ New e2e scenario 81-void-tap-dismiss covers all of this folded and unfolded, inc
 (Numbering: v305 shipped from the 2026-11-26 cold-start gardening session
 while this was in flight; its NewScreen was the one in the recording.)
 
-Connor's recording (foldable phone, large library): open the app, tap New
+On a foldable phone with a large library: open the app, tap New
 at once → spinner forever → dead ~20 s later. Repeatable. Telemetry held
 three =OutOfMemoryError= crashes in a minute ("target footprint 268435456,
 growth limit 268435456; <1% of heap free after GC") on whichever thread
@@ -441,7 +441,7 @@ Play to Pause on and beside the artwork in both postures.
 (Numbering: v302 — the two-finger cover tap — shipped from another session
 while this work was in flight, so this is v303.)
 
-Connor's recording of v210-v212 (foldable phone, large library): tap the
+On v210-v212 (foldable phone, large library): tap the
 icon, ~1 s of black, subscription rows as text, artwork and unplayed
 counts popping in later, and the bottom mini player appearing last —
 "even though parts of the app are loading, it's still several seconds
@@ -554,7 +554,7 @@ $home_repo/apps/android/learnings/android-release-bumps-from-local-version-prope
 
 v86 made the session advertise the skip-to-next/previous commands and map
 them to the ±30 s skip, and the emulator agreed — =dumpsys= showed both
-action bits, =cmd media_session dispatch= jumped ±30 — but Connor's watch
+action bits, =cmd media_session dispatch= jumped ±30 — but the watch
 kept both arrows dim and dead (zero =session_skip= telemetry since v86,
 and adb into the watch reproduced it live: taps sent nothing).
 
@@ -593,15 +593,15 @@ windows: prev + episode + next) alongside the existing 16|32 action-bits
 and ±30 s dispatch jumps. The watch side of the diagnosis is verified on
 the hardware: adb into the watch decoded the live MediaUpdate
 booleans (all seek-to-next/previous false) and captured the dim,
-tap-swallowing card that matches Connor's report.
+tap-swallowing card from the field report.
 
 * v213 — Use default actually changes the volume
 <2026-11-24 Tue>
 
 The per-podcast dB editor's Use default button cleared the stored
 override but never touched the live session preamp, so the playing
-volume stayed at the old offset until the next episode loaded — Connor
-had to drag the slider to 0 dB by hand to get the same effect. The
+volume stayed at the old offset until the next episode loaded, and the
+slider had to be dragged to 0 dB by hand to get the same effect. The
 cause: the player derives the gain only on episode load
 (=adoptSessionItem= / =setItems=), and only the player-screen slider
 pushed it inline; Use default (and the podcast screen's GainPanel)
@@ -681,7 +681,7 @@ attenuates captured output 5.39 dB, reference ~5 dB).
 * v210 — cold start renders the subscriptions list instantly
 <2026-11-23 Mon>
 
-Connor's report (with a screen recording): from a cold start, the
+From a cold start, the
 Podcasts icon took ~2.5s before the subscriptions list was populated
 and usable — a dim empty list, then rows and artwork popping in. With
 a realistic library (13 subs, ~4.7k episode states, ~3.9k unplayed)
@@ -741,7 +741,7 @@ wav-booted AVD (podcasts −5 dB dial attenuates captured output
 * v209 — Settings shows the running version
 <2026-11-23 Mon>
 
-Connor asked to see what version the app is in Settings. The Library
+The Library
 section at the bottom now has a =Version= row under its own divider
 reading e.g. =209 (code 209)=, read at runtime from the app's own
 package info (BuildConfig.VERSION_NAME / VERSION_CODE) so it is always
@@ -755,7 +755,7 @@ Settings screen in every posture with status-bar legibility checks.
 * v207 — Archive menu items drop the accent tint
 <2026-11-23 Sun>
 
-Connor's v206 screenshot of the Sharp Notes podcast page menu: the
+On the v206 Sharp Notes podcast page menu: the
 =Archive= item rendered in the accent blue while every other item in
 that menu (filters, Sort order, Show in New, Content filter…, Skip
 intro and outro…, Preamp…, Unsubscribe) is the standard menu text
@@ -824,8 +824,7 @@ the moved Add/Settings actions and the renamed podcast menu.
 The podcast page's episode list now marks the loaded episode (the one
 in the mini player, playing or paused): its title turns the accent
 blue and a small =NOW PLAYING= label in the same blue sits above its
-date line. This is mockup option B, the treatment Connor approved from
-the mockup Space on 2026-11-22. No background fill, no border, no other
+date line. This is mockup option B (2026-11-22). No background fill, no border, no other
 row changes, and the highlight follows =PlayerConnection.nowPlaying=
 (the same StateFlow the mini player reads), so it moves live when
 playback moves to another episode and is absent when nothing is
@@ -843,7 +842,7 @@ status-bar legibility checks.
 * v204 — mark-played becomes a tap-to-confirm dialog
 <2026-11-21 Sat>
 
-Connor round three on the header button: the press-and-hold gesture is
+Round three on the header button: the press-and-hold gesture is
 GONE — no threshold, no progress ring, no haptics (the =LocalHaptic
 Feedback= calls from v203 are removed with it). A plain tap now opens
 an M3 =AlertDialog= (the SaveClipDialog/AddFeedDialog pattern) asking
@@ -948,7 +947,7 @@ What syncs now, and how:
   playWhenReady flip, so notification/wear/UI all funnel there), a
   background pull capped at 2 s and throttled to one per 5 s checks
   the server (Audiobooks' reconcileBeforeResume numbers). The
-  deliberate difference Connor chose: NO prompt — when another device
+  deliberate difference: NO prompt — when another device
   has a genuinely newer write at a further position, the app
   auto-jumps, snapshotting the local position into the seek history
   first so the jump is undoable. Local-further still wins on the play
@@ -975,7 +974,7 @@ the existing scenarios cover the local surfaces, incl. both postures.
 * v90 — Play on a new episode keeps the loaded episode in the queue
 <2026-11-20 Fri>
 
-Connor: pressing Play on another episode while one was playing used to
+Pressing Play on another episode while one was playing used to
 overwrite it — the previously playing episode fell out of the queue
 entirely and had to be found by hand. Now a play press keeps the loaded
 episode queued, right after the one just pressed: the order becomes the
@@ -1024,15 +1023,14 @@ restore interplay) + an update to
 * v89 — custom audio-focus handling removed, media3-native restored
 <2026-11-16 Mon>
 
-Connor directed (2026-11-16) that the custom focus handling go away as
-a deliberate simplification: the v82 focus controller
+The custom focus handling goes away as
+a deliberate simplification (2026-11-16): the v82 focus controller
 (=PlaybackFocus.kt=) and the v88 stall watchdog inside it are deleted,
 and playback focus is media3's own again — the player is built with
 ===setAudioAttributes(attrs, /* handleAudioFocus = */ true)===, same
 USAGE_MEDIA + CONTENT_TYPE_SPEECH attributes, the pattern Music Player,
-Audiobook Player, and Movie Player already use. Connor will run the
-media3-native build and watch whether the background stops reoccur;
-custom focus handling returns only if the issue proves long-running in
+Audiobook Player, and Movie Player already use. Whether the background stop reoccurs gets watched on the
+media3-native build; custom focus handling returns only if the issue proves long-running in
 practice.
 
 Behavior now: a transient focus claim pauses and auto-resumes on the
@@ -1064,7 +1062,7 @@ design failed) is in
 * v88 — background playback recovers from silent focus thieves
 <2026-11-16 Mon>
 
-Connor's report (2026-11-16 ~07:44 CST, foldable phone): while a
+On 2026-11-16 ~07:44 CST, foldable phone: while a
 podcast plays and the app is backgrounded, playback sometimes stops on
 its own and only resumes when the app is brought back to the foreground.
 This was the third round of this symptom (v74, v82, now) and this time
@@ -1075,8 +1073,8 @@ paused_transient_loss, otherActive: 1}= — a TRANSIENT audio-focus claim
 from outside the app while playing, nobody else audible (one active
 playback configuration, our own). Then 76.7 SECONDS of nothing: no gain
 callback, no AUDIO_BECOMING_NOISY, no playback_state or suppression
-change — the player sat paused and clean — until Connor foregrounded
-the app and pressed play (=play_when_ready= true USER_REQUEST with NO
+change — the player sat paused and clean — until the app was foregrounded
+and play was pressed (=play_when_ready= true USER_REQUEST with NO
 focus decision = the granted silent path). The v82 controller pauses on
 any focus loss and resumes ONLY on the system's AUDIOFOCUS_GAIN
 callback; a claimant that takes focus and never abandons it keeps
@@ -1131,7 +1129,7 @@ seen on the AVD at a gain-resume 8 s after backgrounding). Playback
 continues, but a resumed session without the foreground promotion is
 less protected from later process freezing than a continuously-playing
 one. The 10-minute pause foreground timeout
-(=DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS=) covers Connor's observed
+(=DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS=) covers the observed
 pause-to-resume gaps.
 
 * v87 — clip saves without transcoding: stream-copy fast path
@@ -1168,7 +1166,7 @@ snap error is at most half a frame — about 26 ms for MP3, 23 ms for
 AAC.
 
 E2E (AVD, 80-clip-save-speed): an 8m29s MP3 clip from a downloaded
-episode saves in 3.1 s (duration 508.97 s vs 509 s requested, head
+episode saves in 3.1 s (duration 508.97 s vs the declared 509 s, head
 tone matches the source at the cut point); a 2-minute streamed MP3
 clip saves in 1.1 s; a 9-minute AAC clip goes through the
 extractor-muxer path in 25.6 s on the software emulator (per-sample
@@ -1207,7 +1205,7 @@ queue burn-through), and skip last stays off until a real duration is
 known. A paused seek into the outro does not advance; only playing
 through the threshold does.
 
-Playback speed persistence: the speed Connor last chose is now one
+Playback speed persistence: the last-chosen speed is now one
 global value (SettingsStore.playbackSpeed, persisted). Root cause of
 the reset: loadEpisode initialized the player's playback parameters
 from the incoming episode's own EpisodeState.speed, which is the 1f
@@ -1293,7 +1291,7 @@ at 50dp, with the Settings screen captured.
 * v81 — reversing a player drag mid-touch no longer strands the player and the queue sheet
 <2026-11-11 Wed>
 
-Connor: on the full player, swipe partially down to start closing it,
+On the full player, swipe partially down to start closing it,
 then swipe back up, all in one touch without lifting the finger. The
 player stayed stuck partway down the screen and the queue sheet sat
 partway over it; dismissing the sheet left the player still stuck, and
@@ -1327,8 +1325,8 @@ above the displaced player); passes after.
 * v82 — background playback stops: own the audio-focus policy, resume only on focus gain, and record the stops that used to be invisible
 <2026-11-11 Wed>
 
-Connor, listening in the background on the foldable phone (v80),
-twice had playback simply stop with nothing else playing. Telemetry
+Listening in the background on the foldable phone (v80),
+playback twice simply stopped with nothing else playing. Telemetry
 (podcasts-telemetry) proved two different mechanisms:
 
 Stop 1 (20:50:50 CST): play_when_ready went false with reason
@@ -1345,7 +1343,7 @@ open/prepare minutes before it played anything audible.
 
 Stop 2 (about 21:19:20 CST): no event at all. Sync pushes fire every
 5 s while isPlaying; the rollup at 21:19:09 was full (count=13), then
-only 2 pushes arrived in the 52 s before Connor's pause press at
+only 2 pushes arrived in the 52 s before the pause press at
 21:20:01, with playWhenReady still true and the position frozen. A
 transient-focus suppression (or a buffering stall) has exactly that
 shape, and the old telemetry, which recorded only playWhenReady
@@ -1374,8 +1372,8 @@ Comparing against the loss-time count asks the right question: is
 anybody playing now who was not already there when we stopped?) A user pause, a headphone unplug, or the end of the
 episode cancels the resume and abandons focus.
 
-This is not the v74 guard that Connor had removed in v75: that one
-re-requested focus on a 1.5 s timer whenever no playback
+This is not the v74 guard removed in v75: that one
+re-took focus on a 1.5 s timer whenever no playback
 configuration was active, and dictation is not a playback
 configuration, so it pressed play mid-dictation. This controller has
 no timer and never re-requests focus, so it cannot start playback
@@ -1398,7 +1396,7 @@ $home_repo/apps/android/learnings/background-playback-stops-on-focus-loss.md.
 * v80 — show notes no longer render under the player header icons, unfolded or folded
 <2026-11-11 Wed>
 
-Connor's screenshot (foldable phone, unfolded, show notes open): the
+On a foldable phone, unfolded, show notes open: the
 description's first line ran edge to edge underneath the player header
 row. The Collapse chevron covered its first words and the Clip /
 Previous-positions icons covered its last word. Root cause: the header
@@ -1464,7 +1462,7 @@ $home_repo/apps/android/learnings/v78-shipped-from-unmerged-branch.md.
 <2026-11-10 Tue>
 
 
-Connor's foldable phone: every fold/unfold cycle shifted the player
+On the foldable phone: every fold/unfold cycle shifted the player
 screen one system-bar inset further down, until the Skip silence row was
 cut off at the screen edge and rendered inside the gesture area — both
 folded and unfolded. (The chapter chip crowding the episode title in his
