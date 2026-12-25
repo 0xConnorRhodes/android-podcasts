@@ -1,3 +1,18 @@
+* Feed-link routing moves into a git-crypt gated file
+
+<2026-12-24 Wed>
+
+The table that routes a pasted add-feed link (channel page, Apple
+Podcasts link, or plain feed) moved out of the add dialog into its own
+source file, which the repository carries only as git-crypt ciphertext
+under the estate key: a checkout unlocked with the key builds and
+tests normally, and a clone without the key sees only encrypted
+bytes. Routing behavior is unchanged: channel pages register through
+the feed server, Apple Podcasts links resolve through the iTunes
+lookup, and other URLs resolve through the feed server when one is
+configured and are used as-is otherwise. Stored source tags follow the
+canonical rss/channel values.
+
 * Fix podcasts hidden from New coming back after a reinstall (v351)
 
 The shared player state sync treated a device that had never pulled
