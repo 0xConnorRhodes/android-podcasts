@@ -543,7 +543,19 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                 // panes, unfolded foldables): cover left, controls right.
                 // The stacked portrait layout starves the weighted cover
                 // pane there and still overflows the screen bottom.
-                val sideBySide = maxWidth >= 480.dp && maxHeight <= 760.dp
+                //
+                // The split only earns its artwork pane when the controls
+                // column keeps a phone width worth of room (55% of 600dp
+                // is ~330dp). In narrower short windows — the bottom pane
+                // of split screen — that column crushed the titles and
+                // controls (Connor, 2026-12-23): there the artwork drops
+                // out and the controls take the full pane width. Both
+                // branches re-derive from the incoming constraints on
+                // every resize, so fold, rotate, and split-screen
+                // enter/exit reflow live, not just at launch.
+                val shortWindow = maxHeight <= 760.dp
+                val sideBySide = shortWindow && maxWidth >= 600.dp
+                val controlsOnly = shortWindow && maxWidth < 600.dp
 
                 // Cover art or show notes occupy the pane, AntennaPod-style.
                 val paneContent: @Composable () -> Unit = {
@@ -866,7 +878,12 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Spacer(Modifier.weight(1f))
-                    if (toolbarButtonVisible(ToolbarButton.Shownotes, overlay)) {
+                    // The shownotes pill swaps the pane between artwork
+                    // and notes; without a pane (compact layout) it has
+                    // nothing to swap, so it hides.
+                    if (toolbarButtonVisible(ToolbarButton.Shownotes, overlay) &&
+                        !controlsOnly
+                    ) {
                         OutlinedButton(onClick = {
                             if (episode?.description != null) showNotes = !showNotes
                         }) {
@@ -1188,7 +1205,35 @@ fun PlayerScreen(onBack: () -> Unit, initialPage: Int = 0) {
                     }
                 }
 
-                if (sideBySide) {
+                if (controlsOnly) {
+                    // Compact pane (split screen): no artwork; the
+                    // controls span the full pane width. The fill=false
+                    // weight spacers center the block in whatever slack
+                    // the pane leaves and collapse to zero when the
+                    // content outgrows it (an expanded speed/preamp/clip
+                    // panel), so the column then scrolls from the top
+                    // instead of clipping a centered block's upper half.
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Spacer(Modifier.weight(1f, fill = false))
+                        if (now == null) {
+                            Text(
+                                "Nothing playing",
+                                style = MaterialTheme.typography.headlineSmall,
+                                textAlign = TextAlign.Center
+                            )
+                        } else {
+                            controls()
+                        }
+                        Spacer(Modifier.weight(1f, fill = false))
+                    }
+                } else if (sideBySide) {
                     Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
                         CoverPane(
                             Modifier
