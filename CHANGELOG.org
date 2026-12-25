@@ -1,4 +1,4 @@
-* Fix podcasts hidden from New coming back after a reinstall (v350)
+* Fix podcasts hidden from New coming back after a reinstall (v351)
 
 The shared player state sync treated a device that had never pulled
 as a bootstrap publisher: at its first pull it wrote its local state
