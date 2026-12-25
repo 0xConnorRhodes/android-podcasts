@@ -1,3 +1,16 @@
+* Player drops the artwork and spans the width in compact panes
+
+In the bottom pane of split screen the player kept its desktop-style
+split: artwork left, everything else squeezed into the narrow right
+column, where titles truncated and the transport controls crowded
+each other. The side-by-side split now only applies when the window
+leaves the controls column a phone width worth of room (600dp);
+below that the artwork drops out entirely and the controls take the
+full pane width, centered in whatever slack remains and scrolling
+when an expanded panel overflows. Full-screen and landscape layouts
+are unchanged, and the layout re-derives on every resize, so moving
+the app into or out of a split pane reflows live.
+
 * Fix podcasts hidden from New coming back after a reinstall (v351)
 
 The shared player state sync treated a device that had never pulled
