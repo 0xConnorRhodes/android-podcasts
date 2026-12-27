@@ -4,16 +4,16 @@ Subscription identity was the feed URL's host plus first path segment,
 which is not unique on multi-tenant podcast hosts: Shell Game and Power
 On with Mark Gurman are both Bloomberg Omny feeds (every Omny feed sits
 at omnycontent.com/d/playlist/…), so both computed the same slug and
-the second addSubscription overwrote the first — one subscription whose
-header said Shell Game while artwork and episodes were Power On's, and
-both shows' play states keyed under one slug. Public-feed slugs now end
-in a short hash of the full feed URL, so distinct feeds map to distinct
-subscriptions while keeping the readable host prefix; server /feeds
-slugs are unchanged, and subscriptions added before this fix keep their
-stored slugs and keep working. Re-adding a feed dedupes on the feed
-URL itself (tracking params ignored) instead of the slug, so re-adding
-an existing subscription updates nothing and re-adding after this fix
-finds the old-format subscription instead of duplicating it.
+the second addSubscription overwrote the first. One subscription kept
+the Shell Game header while its artwork and episodes were Power On's,
+and both shows' play states keyed under one slug. Public-feed slugs now
+end in a short hash of the full feed URL, so distinct feeds map to
+distinct subscriptions while keeping the readable host prefix; server
+/feeds slugs are unchanged, and subscriptions added before this fix
+keep their stored slugs and keep working. Re-adding a feed dedupes on
+the feed URL itself (tracking params ignored) instead of the slug, so
+re-adding an existing subscription changes nothing and re-adding after
+this fix finds the old-format subscription instead of duplicating it.
 
 * Player drops the artwork and spans the width in compact panes
 
