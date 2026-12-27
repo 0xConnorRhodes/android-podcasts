@@ -10,6 +10,7 @@ import com.connor.podcasts.data.FeedCache
 import com.connor.podcasts.data.SubsStore
 import com.connor.podcasts.data.Subscription
 import com.connor.podcasts.data.archiveHiddenGuids
+import com.connor.podcasts.data.sameFeedUrl
 import com.connor.podcasts.data.slugFromFeedUrl
 import com.connor.podcasts.data.matchesContentFilter
 import com.connor.podcasts.data.nowIso
@@ -325,19 +326,28 @@ class App : Application() {
         }
     }
 
-    /** Add a subscription: local write + best-effort push. Re-adding a
-     *  feed that belongs to an archived podcast unarchives that podcast
-     *  in place instead of creating a duplicate subscription — episodes,
-     *  played state, downloads and settings stay exactly as they were. */
+    /** Add a subscription: local write + best-effort push. The identity of
+     *  "already subscribed" is the feed URL (query/fragment stripped), not the
+     *  slug: slugs of subscriptions added before a slug-format change don't
+     *  match newly computed ones, and pre-hash slugs could collide across two
+     *  distinct shows on one host — the Power On add then overwrote the Shell
+     *  Game subscription wholesale (2026-12). Re-adding a feed that belongs to
+     *  an archived podcast unarchives that podcast in place; re-adding a live
+     *  one returns it untouched (title edits and per-podcast settings keep)
+     *  and refreshes so a stale cache heals. */
     fun addSubscription(feedUrl: String, title: String, source: String): Subscription {
         val slug = slugFromFeedUrl(feedUrl)
-        val existing = subs.subs.value.firstOrNull { it.slug == slug && !it.deleted }
-        if (existing != null && existing.archived) {
-            val next = existing.copy(archived = false, updatedAt = nowIso())
-            subs.upsert(next)
-            applicationScope.launch { sync.pushSub(next) }
-            applicationScope.launch { refreshSubscription(next) }
-            return next
+        val existing = subs.subs.value.firstOrNull { !it.deleted && sameFeedUrl(it.feedUrl, feedUrl) }
+        if (existing != null) {
+            if (existing.archived) {
+                val next = existing.copy(archived = false, updatedAt = nowIso())
+                subs.upsert(next)
+                applicationScope.launch { sync.pushSub(next) }
+                applicationScope.launch { refreshSubscription(next) }
+                return next
+            }
+            applicationScope.launch { refreshSubscription(existing) }
+            return existing
         }
         val sub = Subscription(
             slug = slug,

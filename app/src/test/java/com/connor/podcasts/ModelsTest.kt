@@ -9,9 +9,9 @@ import com.connor.podcasts.player.Preamp
 class ModelsTest {
 
     @Test
-    fun `slug from public feed uses host and first segment`() {
+    fun `slug from public feed uses host and first segment plus url hash`() {
         assertEquals(
-            "feeds_jupiterbroadcasting_com-lup",
+            "feeds_jupiterbroadcasting_com-lup-79216bab",
             slugFromFeedUrl("https://feeds.jupiterbroadcasting.com/lup")
         )
     }
@@ -27,9 +27,49 @@ class ModelsTest {
     @Test
     fun `slug sanitizes hostile characters and strips query strings`() {
         assertEquals(
-            "example_com-feed",
+            "example_com-feed-08e53840",
             slugFromFeedUrl("https://example.com/FEED?x=1&y=2")
         )
+    }
+
+    @Test
+    fun `two distinct shows on one host never share a slug`() {
+        // Regression: Shell Game and Power On with Mark Gurman are both
+        // Bloomberg Omny feeds (omnycontent.com/d/playlist/<uuid>/...), so
+        // host + first path segment gave both www_omnycontent_com-d and the
+        // second add overwrote the first subscription (2026-12). The URLs are
+        // the real live feed URLs.
+        val shellGame = slugFromFeedUrl(
+            "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/" +
+                "d3d3abca-191a-4010-8160-b3530112d393/c639b22c-ee8c-43dd-86c1-b3530112d3a3/podcast.rss"
+        )
+        val powerOn = slugFromFeedUrl(
+            "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/" +
+                "e31d322b-24f8-40df-a703-b4c60101b0de/5069e705-0bf3-40d7-8b9f-b4c60101b50f/podcast.rss"
+        )
+        assertTrue(shellGame.startsWith("www_omnycontent_com-d-"))
+        assertTrue(powerOn.startsWith("www_omnycontent_com-d-"))
+        assertTrue(shellGame != powerOn)
+    }
+
+    @Test
+    fun `slug is stable across calls and ignores tracking params`() {
+        val url = "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/" +
+            "d3d3abca-191a-4010-8160-b3530112d393/c639b22c-ee8c-43dd-86c1-b3530112d3a3/podcast.rss"
+        assertEquals(slugFromFeedUrl(url), slugFromFeedUrl(url))
+        assertEquals(
+            slugFromFeedUrl(url),
+            slugFromFeedUrl("$url?utm_source=share")
+        )
+    }
+
+    @Test
+    fun `same feed url dedup matches query-stripped and rejects other shows`() {
+        val shellGame = "https://www.omnycontent.com/d/playlist/o/s/c/podcast.rss"
+        val powerOn = "https://www.omnycontent.com/d/playlist/o/p/p/podcast.rss"
+        assertTrue(sameFeedUrl(shellGame, "$shellGame?utm_source=x"))
+        assertTrue(sameFeedUrl(shellGame, shellGame))
+        assertTrue(!sameFeedUrl(shellGame, powerOn))
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.connor.podcasts.data
 
+import java.security.MessageDigest
+
 import android.util.JsonReader
 import android.util.JsonToken
 import org.json.JSONArray
@@ -115,7 +117,15 @@ data class EpisodeState(
 
 /** Stable per-subscription id from a feed URL. For /feeds feeds this is the
  *  channel slug from the path; for public feeds it is host + first path
- *  segment, which is unique in practice and readable in sync docs. */
+ *  segment plus a short hash of the full URL. The prefix alone is NOT unique:
+ *  multi-tenant hosts share it across shows (every Omny feed lives at
+ *  omnycontent.com/d/playlist/…, every Megaphone feed one level deep), and
+ *  Shell Game vs Power On (both Bloomberg Omny, 2026-12) then merged into one
+ *  subscription — the second add overwrote the first's title and feed URL, and
+ *  both shows' artwork and episodes rendered under one slug. The hash makes
+ *  distinct feed URLs map to distinct slugs; the prefix keeps sync docs
+ *  readable. The hash is over the clean URL (query and fragment stripped), so
+ *  tracking-param re-adds still dedupe. */
 fun slugFromFeedUrl(url: String): String {
     val clean = url.substringBefore('?').substringBefore('#')
     val host = Regex("//([^/]+)/").find("$clean/")?.groupValues?.get(1) ?: "feed"
@@ -123,7 +133,23 @@ fun slugFromFeedUrl(url: String): String {
     if (feeds != null) return feeds.groupValues[1]
     val firstSeg = Regex("//[^/]+/([^./]+)").find(clean)?.groupValues?.get(1) ?: ""
     val raw = if (firstSeg.isBlank()) host else "$host-$firstSeg"
-    return raw.lowercase().replace(Regex("[^a-z0-9_-]+"), "_").trim('_').take(64)
+    val readable = raw.lowercase().replace(Regex("[^a-z0-9_-]+"), "_").trim('_').take(48)
+    val hash = MessageDigest.getInstance("SHA-256")
+        .digest(clean.toByteArray(Charsets.UTF_8))
+        .take(4)
+        .joinToString("") { "%02x".format(it) }
+    return "$readable-$hash"
+}
+
+/** True when two feed URLs denote the same feed: query and fragment are
+ *  tracking noise, everything else must match exactly. The subscription
+ *  dedup uses this instead of the slug, because a subscription added before
+ *  a slug-format change carries the old slug and slug equality would miss
+ *  it (or, pre-hash, wrongly merge two shows sharing a host prefix). */
+fun sameFeedUrl(a: String, b: String): Boolean {
+    val cleanA = a.substringBefore('?').substringBefore('#')
+    val cleanB = b.substringBefore('?').substringBefore('#')
+    return cleanA == cleanB
 }
 
 /** Effective preamp gain in dB for a subscription: per-podcast override or
