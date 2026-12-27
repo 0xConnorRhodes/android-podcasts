@@ -1,3 +1,16 @@
+* Podcast downloads identify themselves to CDNs
+
+Buzzsprout's media CDN started blocking generic library user agents
+around mid-December 2026: the enclosure URL 302s to
+audio.buzzsprout.com, which answers 403 "Request blocked" to
+"okhttp/4.x" and serves the full file to identified clients. The app
+sent no User-Agent, so every download from a Buzzsprout podcast (The
+Enterprise AI Show) failed with the red error badge while playback and
+the feed itself kept working. The shared podcast HTTP client now sends
+"Podcasts/<version> (Android)" on every request unless a caller set its
+own header, the same way other podcast clients identify themselves, and
+a regression test mirrors the CDN's redirect-then-block behavior.
+
 * Two shows from one host can no longer merge into one subscription
 
 Subscription identity was the feed URL's host plus first path segment,

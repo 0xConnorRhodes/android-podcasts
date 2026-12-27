@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.util.Log
+import com.connor.podcasts.BuildConfig
 import com.connor.podcasts.data.Episode
 import com.connor.podcasts.data.SettingsStore
 import com.connor.podcasts.data.FeedSnapshot
@@ -223,8 +224,31 @@ class FeedFetcher(
     }
 }
 
-fun podcastsHttpClient(): OkHttpClient = OkHttpClient.Builder()
-    .connectTimeout(10, TimeUnit.SECONDS)
-    .readTimeout(30, TimeUnit.SECONDS)
-    .followRedirects(true)
-    .build()
+/** The app's HTTP client for podcast traffic: feeds, enclosure downloads,
+ *  chapters, clip sources.
+ *
+ *  User-Agent: podcast media CDNs block generic library user agents.
+ *  Buzzsprout (the Enterprise AI Show host) began doing this behind
+ *  CloudFront around mid-December 2026: the enclosure URL 302s to
+ *  audio.buzzsprout.com, which answers 403 "Request blocked" to
+ *  "okhttp/4.x" and 200 with the full file to identified clients — so
+ *  every Buzzsprout download failed with the red error badge while
+ *  playback (ExoPlayer's own UA) and the feed host kept working. Every
+ *  podcast client identifies itself; send "Podcasts/<version> (Android)"
+ *  unless the caller set its own header. */
+fun podcastsHttpClient(): OkHttpClient {
+    val userAgent = "Podcasts/${BuildConfig.VERSION_NAME} (Android)"
+    return OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .addInterceptor { chain ->
+            val req = chain.request()
+            chain.proceed(
+                if (req.header("User-Agent") == null)
+                    req.newBuilder().header("User-Agent", userAgent).build()
+                else req
+            )
+        }
+        .build()
+}
