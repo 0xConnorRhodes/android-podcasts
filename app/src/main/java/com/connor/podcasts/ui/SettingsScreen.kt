@@ -21,9 +21,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import android.content.Intent
+import androidx.core.content.FileProvider
+import androidx.compose.ui.platform.LocalContext
+import com.connor.podcasts.telemetry.Telemetry
 import androidx.compose.runtime.Composable
 import com.connor.podcasts.data.ConnectionTest
 import kotlinx.coroutines.launch
@@ -56,6 +63,8 @@ fun SettingsScreen(onBack: () -> Unit, pendingImportUri: String? = null) {
     val diagnosticsOn by app.settings.diagnosticsEnabled.collectAsState()
     val subs by app.subs.subs.collectAsState()
     val states by app.episodes.states.collectAsState()
+    val context = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
     var storageText by remember { mutableStateOf("…") }
     var deviceField by remember(device) { mutableStateOf(device) }
 
@@ -84,6 +93,7 @@ fun SettingsScreen(onBack: () -> Unit, pendingImportUri: String? = null) {
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("Settings") },
@@ -384,6 +394,29 @@ fun SettingsScreen(onBack: () -> Unit, pendingImportUri: String? = null) {
                     onCheckedChange = { app.settings.setDiagnosticsEnabled(it) }
                 )
             }
+
+            // Share the events file as it exists right now; an empty
+            // history shows its own state instead of sharing nothing.
+            val shareScope = rememberCoroutineScope()
+            TextButton(onClick = {
+                shareScope.launch {
+                    val file = withContext(Dispatchers.IO) { Telemetry.eventsFile() }
+                    if (file == null) {
+                        snackbar.showSnackbar("No diagnostics file yet")
+                        return@launch
+                    }
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        context.packageName + ".diagnosticsprovider",
+                        file
+                    )
+                    val send = Intent(Intent.ACTION_SEND)
+                        .setType("application/json")
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    context.startActivity(Intent.createChooser(send, null))
+                }
+            }) { Text("Share diagnostics") }
 
             Spacer(Modifier.height(20.dp))
             HorizontalDivider()

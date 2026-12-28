@@ -52,7 +52,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object Telemetry {
     private const val TAG = "Telemetry"
-    private const val EVENTS_FILE = "telemetry/events.jsonl"
+    const val EVENTS_FILE = "telemetry/events.jsonl"
     private const val CRASH_FILE = "last_crash.json"
     private const val ANR_FILE = "last_anr.json"
     private const val COALESCE_MS = 75L
@@ -105,6 +105,13 @@ object Telemetry {
     /** This process's diagnostics session id (every doc's `session` field).
      *  For tests and e2e scenarios that need to pull their own events. */
     fun sessionId(): String = session
+
+    /** The local diagnostics events file to share, or null when nothing
+     *  was recorded yet. Never fabricates an empty file. */
+    fun eventsFile(): File? {
+        val dir = filesDir ?: return null
+        return shareableEventsFile(dir)
+    }
 
     /** Fire-and-forget. Cheap enough to call from a Compose pointer handler:
      *  one queue add + one trySend. Dropped when recording is off. */
@@ -268,6 +275,13 @@ object Telemetry {
             priority = Thread.NORM_PRIORITY - 1
             start()
         }
+    }
+
+    /** The events file under an app files dir that is safe to share, or
+     *  null when nothing was recorded yet. The missing-file case stays a
+     *  null and is never turned into an empty file. */
+    fun shareableEventsFile(filesDir: File): File? {
+        return File(filesDir, EVENTS_FILE).takeIf { it.exists() }
     }
 
     private fun mainStackEntry(): Map.Entry<Thread, Array<StackTraceElement>>? =
