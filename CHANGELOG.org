@@ -1,4 +1,4 @@
-* Telemetry can be shared from Settings
+* Telemetry can be shared from Settings (v352)
 
 The Local diagnostics section in Settings gained a Share diagnostics button. It opens the Android share sheet with the app's local events file as it exists when the button is tapped, so the diagnostics a device has recorded can be sent from the app into any other app. When nothing has been recorded yet, the screen shows that state instead of sharing nothing.
 
