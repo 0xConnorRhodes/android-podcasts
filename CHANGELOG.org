@@ -1,4 +1,4 @@
-* The silent-focus resume now reclaims audio focus
+* The silent-focus resume now reclaims audio focus (v355)
 
 The previous release made background playback survive an audio focus grab: when a grabber held focus without playing anything, playback came back on its own after two quiet checks confirmed nobody was playing and no microphone was recording. Those checks did not take the focus back with the resume, though, and audio focus losses are only delivered to the current owner, so an app that claimed focus afterwards could start making sound over the resumed episode without pausing it (reproduced during verification with a second claim after a resume). The silent resume now re-requests audio focus after releasing the old one, because re-requesting an active request always fails; if Android refuses the request from a background process, the episode keeps playing exactly as before and nothing pauses. The resume's diagnostics event records whether the re-request was granted.
 
