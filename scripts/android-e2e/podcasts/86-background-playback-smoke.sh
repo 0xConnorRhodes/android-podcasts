@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# podcasts: background playback smoke for the media3-native build (v89).
+# podcasts: background playback smoke (the v89 media3-native experiment is
+# over; the focus policy is back).
 #
-# v89 removed the app's custom audio-focus handling (the v82 controller
-# and the v88 stall watchdog) and restored media3's own handling
-# (setAudioAttributes(attrs, /* handleAudioFocus = */ true) — the
-# Audiobook Player pattern). This scenario replaces
-# 86-background-focus-stall, which existed solely to verify that custom
-# handling. It asserts the behavior media3 gives for free:
+# History: v89 removed the app's custom audio-focus handling (the v82
+# controller and the v88 stall watchdog) and restored media3's own handling
+# (setAudioAttributes(attrs, /* handleAudioFocus = */ true)), on the
+# condition that custom handling return if background stops proved
+# recurrent. They did: the 2026-12-23..29 Pixel 8a telemetry recorded 7
+# permanent-loss stops in one week, every one stranded until an in-app play
+# press, and PlaybackFocusController returned (see PlaybackFocus.kt).
+# This scenario now verifies the controller's transient gain path — the
+# behavior a listener needs, whichever layer provides it:
 #
 #   1  playback starts from the episode row's play icon.
 #   2  backgrounded + screen off, playback keeps advancing (session
@@ -14,15 +18,7 @@
 #   3  a simulated focus event — an incoming GSM call through the
 #      emulator console, which takes transient telephony focus — pauses
 #      playback, and cancelling the call (holder releases focus)
-#      auto-resumes it: stock media3's transient loss → gain path.
-#
-# A PERMANENT focus claim now pauses until the user presses play
-# (media3 abandons focus on a permanent loss, so no gain can arrive).
-# That is the accepted v89 behavior: Connor runs the media3-native build
-# and watches on-device whether background stops recur; custom focus
-# handling returns only if the issue proves long-running in practice
-# (see $home_repo/apps/android/learnings/
-# background-playback-stops-on-focus-loss.md).
+#      auto-resumes it: the transient loss → gain path.
 #
 # Posture: runs as-is on the phone AVD and via --device-class fold for
 # the fold posture. Asserts read dumpsys media_session PlaybackState,
@@ -191,7 +187,7 @@ adb_e emu gsm cancel 15551234 >/dev/null || {
     exit 1
 }
 wait_state "PLAYING(3)" 30 "focus event: auto-resumed after the holder released"
-note "stock media3 pause/resume across the simulated focus event OK"
+note "focus policy pause/resume across the simulated focus event OK"
 
 # --- foreground sanity: manual control still works ---------------------------
 adb_e shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true

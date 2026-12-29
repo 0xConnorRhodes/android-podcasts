@@ -12,22 +12,31 @@ import org.junit.Test
 class ClipPreviewStopTest {
     @Test
     fun `keeps going while the listener still intends to play`() {
-        assertNull(clipPreviewStopReason(switchedEpisode = false, playWhenReady = true, endReached = false))
+        assertNull(clipPreviewStopReason(switchedEpisode = false, playWhenReady = true, endReached = false, focusPaused = false))
     }
 
     @Test
     fun `ends at the clip end`() {
-        assertEquals("end", clipPreviewStopReason(false, true, endReached = true))
+        assertEquals("end", clipPreviewStopReason(false, true, endReached = true, focusPaused = false))
     }
 
     @Test
     fun `ends when the player moved to another episode`() {
-        assertEquals("episode", clipPreviewStopReason(switchedEpisode = true, playWhenReady = true, endReached = false))
+        assertEquals("episode", clipPreviewStopReason(switchedEpisode = true, playWhenReady = true, endReached = false, focusPaused = false))
     }
 
     @Test
     fun `ends when the listener paused`() {
-        assertEquals("paused", clipPreviewStopReason(false, playWhenReady = false, endReached = false))
+        assertEquals("paused", clipPreviewStopReason(false, playWhenReady = false, endReached = false, focusPaused = false))
+    }
+
+    @Test
+    fun `a focus pause pending resume is not the listener's pause`() {
+        // The focus policy (PlaybackFocusController) pauses via playWhenReady;
+        // a claim it intends to resume must not end the preview — the same
+        // rule media3's suppression reason covered when playWhenReady stayed
+        // set through a transient loss.
+        assertNull(clipPreviewStopReason(false, playWhenReady = false, endReached = false, focusPaused = true))
     }
 
     @Test

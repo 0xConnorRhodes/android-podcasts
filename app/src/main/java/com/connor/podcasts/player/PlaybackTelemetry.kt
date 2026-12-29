@@ -20,8 +20,10 @@ import com.connor.podcasts.telemetry.Telemetry
  * focus controller (gain-only resume) and v88 added a stall watchdog to
  * it; on 2026-11-16 Connor directed removing both as a deliberate
  * simplification, and v89 restored media3's own focus handling
- * (handleAudioFocus = true), matching Music Player, Audiobook Player,
- * and Movie Player — see
+ * (handleAudioFocus = true). v89's experiment is over: the 2026-12
+ * week of telemetry recorded 7 permanent-loss background stops, all
+ * stranded until an in-app play press, and the controller returned —
+ * see PlaybackFocus.kt and
  * $home_repo/apps/android/learnings/background-playback-stops-on-focus-loss.md.
  * This class stays passive: it never calls play or pause.
  *
@@ -35,8 +37,8 @@ import com.connor.podcasts.telemetry.Telemetry
  *    PlayerConnection.commandPlay/commandPause and attributed on the
  *    service side by WearSkipPlayer), `external_controller` (a notification
  *    / headset / watch / assistant command reached the session player),
- *    `unattributed` (a USER_REQUEST change with no command seen — should
- *    not happen), or `player_internal` (audio focus, becoming noisy, end of
+ *    `unattributed` (a USER_REQUEST change with no command seen — the
+ *    focus policy's own pause/resume, see PlaybackFocusController), or `player_internal` (audio focus, becoming noisy, end of
  *    media item). `foreground` and `screenInteractive` record whether an
  *    in-app control could even have been touched at that instant. Before
  *    this, the 2026-12-03 background stop left a bare `USER_REQUEST` and
@@ -44,7 +46,8 @@ import com.connor.podcasts.telemetry.Telemetry
  *  - `playback_focus`: a focus-loss pause (decision=paused_focus_loss),
  *    with the position and how many audio players are active elsewhere.
  *    Covers the playWhenReady-level AUDIO_FOCUS_LOSS reason — with the
- *    v82/v88 controller gone, this is the only playback_focus emitter,
+ *    controller's own handling, focus pauses are its internal USER_REQUEST
+ *    pauses, so this only fires if media3's handling ever comes back;
  *    kept for continuity with the v74–v88 records.
  *  - `playback_error`: decoder/source failures.
  *  - `playback_activity`: every isPlaying change, with playWhenReady,

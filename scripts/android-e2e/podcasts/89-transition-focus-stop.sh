@@ -33,8 +33,9 @@
 #      and plays; no playWhenReady=false of any kind besides the item end
 #   3  5 s after the transition: sync pushes slowed to 20 s and half failed,
 #      a transient audio-focus claim (the app's own probe, like a second
-#      media app) held 15 s — suppression, then the gain auto-resumes the
-#      SAME episode with playWhenReady true throughout
+#      media app) held 15 s — the focus policy (PlaybackFocusController)
+#      pauses via playWhenReady (decision=paused_transient_loss), then the
+#      gain resumes the SAME episode (decision=resumed_focus_gain)
 #   4  during a 40 s transient loss another device's player:state (a
 #      different current episode) is pulled in — the loaded episode must
 #      NOT be replaced. This is the leg that failed before the
@@ -301,19 +302,19 @@ sleep 5
 T3="$(utc_now)"
 cmd --es cmd focus --el holdMs 15000
 FOCUS_AT="$(date +%s)"
-wait_tel playback_suppression 1 20 suppression=TRANSIENT_AUDIO_FOCUS_LOSS \
+wait_tel playback_focus 1 20 decision=paused_transient_loss \
     && note "transient focus loss after $(( $(date +%s) - FOCUS_AT ))s" \
-    || leg_fail 3 "no TRANSIENT_AUDIO_FOCUS_LOSS within 20 s of the probe"
+    || leg_fail 3 "no paused_transient_loss decision within 20 s of the probe"
 SUP_PWR="$(false_pauses_since "$T3")"
-if [ "$SUP_PWR" = "[]" ]; then
-    note "playWhenReady never went false during the suppression"
+if [ "$SUP_PWR" != "[]" ]; then
+    note "focus pause landed via playWhenReady: $SUP_PWR"
 else
-    leg_fail 3 "playWhenReady went false during the transient loss: $SUP_PWR"
+    leg_fail 3 "the focus pause never reached playWhenReady"
 fi
-wait_tel playback_suppression 1 40 suppression=NONE || leg_fail 3 "suppression never cleared (probe release)"
+wait_tel playback_focus 1 40 decision=resumed_focus_gain || leg_fail 3 "no gain resume after the probe release"
 sleep 3
 if [ "$(sess_state)" = "PLAYING(3)" ] && [ "$(state | jget - nowPlaying guid)" = '"e2e-trans-2"' ]; then
-    leg_ok 3 "auto-resumed e2e-trans-2 after the transient loss (playWhenReady true throughout)"
+    leg_ok 3 "auto-resumed e2e-trans-2 after the transient loss (paused_transient_loss -> resumed_focus_gain)"
 else
     leg_fail 3 "did not auto-resume the same episode: state=$(sess_state) now=$(state | jget - nowPlaying guid)"
 fi
@@ -322,7 +323,7 @@ cmd --es cmd mark --es msg "'L3 transient loss + slow sync done'"
 # ---- 4: a pulled player:state during a transient loss must not replace the episode
 LEG4_BEFORE="$(state | jget - nowPlaying guid)"
 cmd --es cmd focus --el holdMs 40000
-wait_tel playback_suppression 2 20 suppression=TRANSIENT_AUDIO_FOCUS_LOSS || leg_fail 4 "probe: no transient loss"
+wait_tel playback_focus 2 20 decision=paused_transient_loss || leg_fail 4 "probe: no transient loss"
 if fx last-player-doc "$FX" > "$E2E_OUT/player-state-device.json"; then
     python3 - "$E2E_OUT/player-state-device.json" "$EPISODES" <<'PY' > "$E2E_OUT/player-state-remote.json"
 import json, sys
@@ -353,7 +354,7 @@ PY
     GUID_DURING="$(state | jget - nowPlaying guid)"
     ADOPTED="$(fx telemetry "$FX" --since "$T4" --types player_state_adopt | wc -l)"
     KEPT="$(fx telemetry "$FX" --since "$T4" --types remote_current_kept | wc -l)"
-    note "during suppression: loaded=$GUID_DURING, player_state_adopt events=$ADOPTED, remote_current_kept events=$KEPT, state=$(state | jget - playbackState) pwr=$(state | jget - playWhenReady)"
+    note "during the focus pause: loaded=$GUID_DURING, player_state_adopt events=$ADOPTED, remote_current_kept events=$KEPT, state=$(state | jget - playbackState) pwr=$(state | jget - playWhenReady)"
     if [ "$GUID_DURING" = "$LEG4_BEFORE" ]; then
         leg_ok 4 "loaded episode unchanged by the pulled player:state during a transient loss ($GUID_DURING, doc adopts=$ADOPTED, remote_current_kept=$KEPT)"
     else
@@ -363,7 +364,7 @@ else
     leg_fail 4 "the device never pushed a player:state to answer"
 fi
 cmd --es cmd focus_release
-wait_tel playback_suppression 2 40 suppression=NONE || leg_fail 4 "release: suppression never cleared"
+wait_tel playback_focus 2 40 decision=resumed_focus_gain || leg_fail 4 "release: no gain resume"
 sleep 3
 GUID_AFTER="$(state | jget - nowPlaying guid)"
 if [ "$GUID_AFTER" = "$LEG4_BEFORE" ] && [ "$(sess_state)" = "PLAYING(3)" ]; then
@@ -371,7 +372,7 @@ if [ "$GUID_AFTER" = "$LEG4_BEFORE" ] && [ "$(sess_state)" = "PLAYING(3)" ]; the
 else
     leg_fail 4b "after the loss: playing=$(sess_state) loaded=$GUID_AFTER (was $LEG4_BEFORE)"
 fi
-cmd --es cmd mark --es msg "'L4 remote adopt during suppression done'"
+cmd --es cmd mark --es msg "'L4 remote adopt during focus pause done'"
 
 # ---- 5: a second transition under the slow-sync regime --------------------
 N_END="$(fx telemetry "$FX" --since "$SINCE" --types play_when_ready | grep -c "reason=END_OF_MEDIA_ITEM" || true)"
@@ -393,29 +394,31 @@ fx write-control "$FX" delay_ms=0 fail_ratio=0.0 >/dev/null
 # ---- 7: a clip preview survives a transient loss ---------------------------
 # The preview's auto-stop used to end the preview (with an unconditional
 # pause) on any tick that saw isPlaying false. A transient loss clears
-# isPlaying while playWhenReady stays set, and a seek during the loss moves
-# the playhead, so the next tick lands in that window: pre-fix, the preview
-# stopped and paused playback for good (a programmatic USER_REQUEST pause,
-# no user action, and the suppression could not resume); post-fix the
-# preview runs on and the designed stop at the clip end follows.
+# isPlaying, and a seek during the loss moves the playhead, so the next
+# tick lands in that window: pre-fix, the preview stopped and paused
+# playback for good (a programmatic USER_REQUEST pause, no user action).
+# Under the focus policy the claim pauses via playWhenReady (FocusPause
+# flags it as resume-pending), and the tick must treat that exactly like
+# the old suppression: no preview stop, and the gain resumes playback
+# after the probe releases — the leg is the strand's canary.
 cmd --es cmd mark --es msg "'L7 clip preview starting'"
 T7="$(utc_now)"
 cmd --es cmd clip_preview --el startDeltaMs -10000 --el endDeltaMs 90000
 wait_tel_since "$T7" clip_preview_start 10 || leg_fail 7 "no clip_preview_start"
 sleep 4                                   # previewing at 2x
 cmd --es cmd focus --el holdMs 12000
-wait_tel playback_suppression 3 20 suppression=TRANSIENT_AUDIO_FOCUS_LOSS || leg_fail 7 "probe: no transient loss"
-cmd --es cmd seek --el positionMs 2000    # moves the playhead while suppressed
+wait_tel playback_focus 3 20 decision=paused_transient_loss || leg_fail 7 "probe: no transient loss"
+cmd --es cmd seek --el positionMs 2000    # moves the playhead while focus-paused
 sleep 3
 PWR_DURING="$(state | jget - playWhenReady)"
 STOP_EARLY="$(fx telemetry "$FX" --since "$T7" --types clip_preview_stop | wc -l)"
 cmd --es cmd focus_release
-wait_tel playback_suppression 3 30 suppression=NONE || leg_fail 7 "release: suppression never cleared"
+wait_tel playback_focus 3 30 decision=resumed_focus_gain || leg_fail 7 "release: no gain resume"
 sleep 4
-if [ "$PWR_DURING" = "true" ] && [ "$STOP_EARLY" = "0" ] && [ "$(state | jget - playWhenReady)" = "true" ]; then
-    leg_ok 7 "clip preview survived the transient loss (playWhenReady true throughout, no stop while suppressed)"
+if [ "$PWR_DURING" = "false" ] && [ "$STOP_EARLY" = "0" ] && [ "$(state | jget - playWhenReady)" = "true" ]; then
+    leg_ok 7 "clip preview survived the focus pause (FocusPause kept it, playback resumed on the gain)"
 else
-    leg_fail 7 "clip preview ended in the transient loss: playWhenReady during=$PWR_DURING clip_preview_stop events while suppressed=$STOP_EARLY playWhenReady after=$(state | jget - playWhenReady)"
+    leg_fail 7 "clip preview did not survive the focus pause: playWhenReady during=$PWR_DURING clip_preview_stop events=$STOP_EARLY playWhenReady after=$(state | jget - playWhenReady)"
 fi
 # The designed end: the clip end here is the episode's end, so the preview
 # runs into END_OF_MEDIA_ITEM and the queue advances while the preview is

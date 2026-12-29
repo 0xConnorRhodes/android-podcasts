@@ -43,6 +43,12 @@ private const val DEFAULT_PREVIEW_SPEED = 2f
  * USER_REQUEST, that turned the auto-resuming interruption into a permanent
  * stop. playWhenReady is the listener's intent; only its fall ends the
  * preview. Unit-tested in ClipPreviewStopTest.
+ *
+ * With the focus policy back (PlaybackFocusController), a focus claim
+ * pauses via playWhenReady too — so the tick also reads FocusPause: a
+ * focus pause the controller intends to resume is not the listener's
+ * intent and must not end the preview (the same role media3's
+ * suppression reason played when this rule was written).
  */
 /** Whether a stopped preview's pre-preview position may be seeked back to:
  *  only while the player still holds the previewed episode. (The stop that
@@ -56,10 +62,12 @@ internal fun previewRestoreApplies(
 internal fun clipPreviewStopReason(
     switchedEpisode: Boolean,
     playWhenReady: Boolean,
-    endReached: Boolean
+    endReached: Boolean,
+    focusPaused: Boolean
 ): String? = when {
     switchedEpisode -> "episode"
     endReached -> "end"
+    focusPaused -> null
     !playWhenReady -> "paused"
     else -> null
 }
@@ -303,7 +311,12 @@ class ClipSession(
         } ?: true
         val endReached = endMs != null && pos >= endMs
         val playWhenReady = app.player.controller.value?.playWhenReady == true
-        val stopFor = clipPreviewStopReason(switchedEpisode, playWhenReady, endReached)
+        val stopFor = clipPreviewStopReason(
+            switchedEpisode,
+            playWhenReady,
+            endReached,
+            focusPaused = com.connor.podcasts.player.FocusPause.active.value
+        )
         if (stopFor != null) {
             // Restoring the old position after the user moved to another
             // episode mid-preview would yank playback back; just stop.
