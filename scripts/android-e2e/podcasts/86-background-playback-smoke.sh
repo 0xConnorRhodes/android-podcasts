@@ -6,7 +6,7 @@
 # controller and the v88 stall watchdog) and restored media3's own handling
 # (setAudioAttributes(attrs, /* handleAudioFocus = */ true)), on the
 # condition that custom handling return if background stops proved
-# recurrent. They did: the 2026-12-23..29 Pixel 8a telemetry recorded 7
+# recurrent. They did: the 2026-12-23..29 phone telemetry recorded 7
 # permanent-loss stops in one week, every one stranded until an in-app play
 # press, and PlaybackFocusController returned (see PlaybackFocus.kt).
 # This scenario now verifies the controller's transient gain path — the

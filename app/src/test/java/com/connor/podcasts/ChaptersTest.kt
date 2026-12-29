@@ -28,7 +28,7 @@ class ChaptersTest {
             {"version":"1.1.0","chapters":[
               {"startTime":0,"title":"Intro"},
               {"startTime":6.5,"endTime":30,"title":"News"},
-              {"startTime":61.5,"title":"Deep dive"}
+              {"startTime":61.5,"title":"Chapter 3"}
             ]}
         """.trimIndent()
         val chapters = parseChaptersJson(json)

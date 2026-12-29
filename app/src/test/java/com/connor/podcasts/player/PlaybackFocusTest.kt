@@ -377,16 +377,19 @@ class PlaybackFocusTest {
         assertEquals(1, gateway.requestCalls)
         assertEquals(listOf(PlaybackFocusController.STALL_RECHECK_MS), alarm.scheduleLog.drop(1))
 
-        // Check 2 (80 s): still quiet — resume. NO focus request: the
-        // focus hardening on Android 16 denies requests from background
-        // processes (the regain variants failed on the AVD), and the
-        // double silence proof makes ownership moot — a holder that
-        // wakes up for real evicts us through the normal loss path.
+        // Check 2 (80 s): still quiet — resume. The resume itself never
+        // waits on a focus request (the hardening on Android 16 denies
+        // requests from background processes — the regain variants failed
+        // on the AVD), and ownership is then reclaimed best-effort:
+        // abandon first (re-requesting an active request fails outright),
+        // request — a later claimant only evicts the CURRENT owner, so an
+        // unowned resumed player would be played over (on-device,
+        // 2026-12-29). A denied reclaim must not pause anything.
         now += PlaybackFocusController.STALL_RECHECK_MS
         c.onStallCheck()
         assertTrue(fake.playWhenReady)
-        assertEquals(1, gateway.requestCalls)
-        assertEquals(0, gateway.abandonCalls)
+        assertEquals(1, gateway.abandonCalls)
+        assertEquals(2, gateway.requestCalls)
         assertEquals(
             listOf("paused_transient_loss", "resumed_focus_stall"),
             events.decisions()
@@ -395,6 +398,29 @@ class PlaybackFocusTest {
         assertEquals("transient", resume["lossType"])
         assertEquals(80_000L, resume["lossAgeMs"])
         assertEquals(0, resume["otherActive"])
+        assertEquals("granted", resume["reclaim"])
+    }
+
+    @Test
+    fun `stall resume with a denied reclaim keeps playing`() {
+        val fake = FakePlayer(); val gateway = FakeGateway(); val events = Events()
+        val alarm = FakeAlarm()
+        val c = stalledBySilentHold(fake, gateway, events, alarm)
+        // Hardening denies the reclaim (a background process cannot even
+        // ask); it must not pause the resumed playback.
+        gateway.requestResult = AudioManager.AUDIOFOCUS_REQUEST_FAILED
+
+        now += PlaybackFocusController.STALL_RESUME_MS
+        c.onStallCheck()
+        now += PlaybackFocusController.STALL_RECHECK_MS
+        c.onStallCheck()
+        // The reclaim failed; the resume stands. One pause total: the
+        // original loss pause, never a second one from the failed reclaim.
+        assertTrue(fake.playWhenReady)
+        assertEquals(1, fake.pauseCalls)
+        val resume = events.recorded.last().second
+        assertEquals("resumed_focus_stall", resume["decision"])
+        assertEquals("denied", resume["reclaim"])
     }
 
     @Test
@@ -447,7 +473,8 @@ class PlaybackFocusTest {
         now += PlaybackFocusController.STALL_RECHECK_MS
         c.onStallCheck()
         assertTrue(fake.playWhenReady)
-        assertEquals(1, gateway.requestCalls)
+        // The setup play's request + the resume's ownership reclaim.
+        assertEquals(2, gateway.requestCalls)
         assertEquals("resumed_focus_stall", events.decisions().last())
     }
 

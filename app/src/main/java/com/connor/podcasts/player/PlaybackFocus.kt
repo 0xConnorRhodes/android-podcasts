@@ -33,7 +33,7 @@ object FocusPause {
  *
  * Why this is BACK (2026-12-29, telemetry-driven; v89 removed it on the
  * explicit condition that it return if the stops proved recurrent — they
- * did): the 2026-12-23..29 Pixel 8a export records 7 PERMANENT focus-loss
+ * did): the 2026-12-23..29 phone export records 7 PERMANENT focus-loss
  * stops in one week (playWhenReady true->false, reason AUDIO_FOCUS_LOSS,
  * otherActive 0..2, all within ~40 s of backgrounding), every one stranded
  * until an in-app play press. That is media3's permanent-loss path working
@@ -46,7 +46,7 @@ object FocusPause {
  *
  * First arrival (2026-11-11, telemetry-driven):
  *
- * Tonight's telemetry (podcasts-telemetry, Pixel 9 Pro Fold)
+ * Tonight's telemetry (podcasts-telemetry, the foldable)
  * recorded playback stopping twice in the background. Stop 1 at 20:50:50
  * CST: play_when_ready went false with reason AUDIO_FOCUS_LOSS and
  * playback_focus{otherActive=1} — a PERMANENT focus loss from a requester
@@ -118,9 +118,12 @@ object FocusPause {
  *    dictation holds transient focus, is not a playback configuration,
  *    and would have been talked over). An audible holder (ringing
  *    call, another player) blocks the watchdog outright. Playing
- *    without owning focus is safe here: a holder that wakes up for
- *    real must request focus, and that request evicts us through the
- *    ordinary loss path.
+ *    without owning focus is unavoidable here (the resume cannot wait
+ *    on a request the hardening may deny), but ownership is then
+ *    reclaimed best-effort — losses are only delivered to the current
+ *    owner, so an unowned resumed player would never be evicted by a
+ *    later claimant (found on-device 2026-12-29); a denied reclaim
+ *    changes nothing and playback continues either way.
  *
  * Every transition is emitted as telemetry (`playback_focus`, including
  * which loss type arrived: transient / can_duck / permanent), and
@@ -275,7 +278,7 @@ class PlaybackFocusController(
         val mic = gateway.micActiveCount()
         val other = gateway.otherActiveCount()
         // While PAUSED our own player's configuration is NOT in the
-        // active list on this platform (AVD + Pixel, 2026-11-16: check
+        // active list on this platform (AVD + phone, 2026-11-16: check
         // time counts were 0 with our player paused), so any active
         // configuration now is SOMEONE ELSE making sound.
         if (mic > 0 || other > 0) {
@@ -332,20 +335,28 @@ class PlaybackFocusController(
         }
         // Two consecutive quiet checks on a hold older than
         // [STALL_RESUME_MS]: silent, mic-free — nobody is making sound
-        // and nobody is listening for it. Resume WITHOUT requesting
-        // focus: Android 16's focus hardening denies requests from
-        // background processes (AS.HardeningEnforcer, procState:10 on
-        // the AVD — regain returned FAILED even after abandoning our
-        // own still-active request), and ownership does not matter
-        // when the silence proof just passed: a holder that wakes up
-        // for real requests focus and evicts us through the normal
-        // loss path.
+        // and nobody is listening for it. Resume WITHOUT WAITING on a
+        // focus request: Android 16's focus hardening denies requests
+        // from background processes (AS.HardeningEnforcer, procState:10
+        // on the AVD — regain returned FAILED even after abandoning our
+        // own still-active request), so the resume itself is player.play().
+        // Ownership, though, is NOT moot (found on-device 2026-12-29, the
+        // return verification): focus losses are delivered to the CURRENT
+        // owner, and a resumed-but-unowned player is never evicted — a
+        // later claimant just plays over it. So after resuming, reclaim
+        // ownership best-effort: abandon first (re-requesting an
+        // active request fails outright, even in the foreground), then
+        // request; hardening may deny it from the background, and a
+        // denial changes nothing — playback continues either way and is
+        // never paused on a failed reclaim.
         resumeOnGain = false
         baselineActiveCount = -1
         stallChecks = -1
-        alarm.cancel()
         FocusPause.set(false)
+        alarm.cancel()
         internalPlay()
+        gateway.abandon()
+        val reclaimed = gateway.requestGain() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         onEvent(
             "playback_focus",
             mapOf(
@@ -353,7 +364,8 @@ class PlaybackFocusController(
                 "positionMs" to player.currentPosition,
                 "otherActive" to gateway.otherActiveCount(),
                 "lossType" to lossType,
-                "lossAgeMs" to ageMs
+                "lossAgeMs" to ageMs,
+                "reclaim" to if (reclaimed) "granted" else "denied"
             )
         )
     }
