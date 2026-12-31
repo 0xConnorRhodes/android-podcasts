@@ -283,16 +283,38 @@ class PlaybackService : MediaSessionService() {
     // start, while the queue-advance and focus-gain resumes played on cached
     // and froze).
     //
-    // The service here is already RUNNING (the session keeps it alive), so
+    // v356's premise — "the service is already RUNNING, so
     // Service.startForeground() is legal from the background — it is a new
-    // foreground STATE for a started service, not a new service start. This
-    // override therefore owns the notification entirely: media3 still computes
-    // when the foreground is required (shouldRunInForeground: playWhenReady +
-    // READY/BUFFERING) and still triggers every update, but the notify and
-    // startForeground calls go through Service.startForeground, which never
-    // trips the restriction. Its own provider builds the notification (same
-    // id and channel as media3's default), and its media-button actions ride
-    // the same dispatch path media3's own buttons use.
+    // foreground STATE for a started service, not a new service start" — is
+    // FALSE. Since Android 12, promoting an already-started service to the
+    // foreground from the background is restricted the same way as starting
+    // one: Service.startForeground() itself throws
+    // ForegroundServiceStartNotAllowedException unless an exemption applies
+    // (only a service already holding the foreground state may re-call it
+    // freely). The 2026-12-31 telemetry recorded the refusal —
+    // playback_foreground_refused, six times that day — with the cached-app
+    // freezer suspending the playing process behind it, and Connor had to
+    // foreground the app to thaw playback. The v356 fix did not hold on this
+    // path because every pause (postPlaybackNotification) deliberately left
+    // the foreground state, so every background resume had to re-enter it and
+    // the re-entry was the refused call.
+    //
+    // The fix is therefore to never need a background promotion:
+    //  - a focus pause does not leave the foreground state (see
+    //    postPlaybackNotification): the focus-gain resume — and the
+    //    silent-hold watchdog resume — re-enter an EXISTING foreground
+    //    service, a notification update, never a background promotion;
+    //  - every other background resume rides a live exemption: a tapped
+    //    notification's PendingIntent.getForegroundService (user
+    //    interaction) or a media-button press (watch/headset).
+    // This override still owns the notification entirely: media3 still
+    // computes when the foreground is required (shouldRunInForeground:
+    // playWhenReady + READY/BUFFERING) and still triggers every update, but
+    // the notify and startForeground calls go through Service.startForeground
+    // only where the state above makes that legal. Its own provider builds
+    // the notification (same id and channel as media3's default), and its
+    // media-button actions ride the same dispatch path media3's own buttons
+    // use.
     private val notificationProvider by lazy {
         DefaultMediaNotificationProvider(applicationContext)
     }
@@ -334,10 +356,12 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** Enter/hold the foreground state for a playing player: legal from the
-     *  background because the service is already started (never a new start). */
-    private fun startPlaybackForeground(notificationId: Int, notification: Notification) {
-        PlaybackForeground.set(true)
+    /** Enter/hold the foreground state for a playing player. Only legal where
+     *  the caller guarantees it — already holding the foreground state (no
+     *  transition), or an exempt trigger (notification tap, media button):
+     *  Android 12+ refuses the background promotion (see the notification
+     *  comment above). */
+    internal fun startPlaybackForeground(notificationId: Int, notification: Notification) {
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -345,24 +369,42 @@ class PlaybackService : MediaSessionService() {
                 startForeground(notificationId, notification)
             }
         } catch (e: RuntimeException) {
-            // A refused foreground must never kill playback; record and play on.
+            // A refused foreground must never kill playback; record and play
+            // on — with the flag telling the truth: after the refusal the
+            // process is unprotected, and the 2026-12-31 freeze read
+            // serviceForeground true exactly while it was exposed here.
+            PlaybackForeground.set(false)
             com.connor.podcasts.telemetry.Telemetry.event(
                 "playback_foreground_refused",
                 mapOf("error" to (e.message ?: e.javaClass.name))
             )
+            return
         }
+        PlaybackForeground.set(true)
     }
 
-    /** The paused shape, mirroring media3's manager: post the notification and
-     *  detach (keep it visible) while leaving the foreground state. */
-    private fun postPlaybackNotification(notificationId: Int, notification: Notification) {
+    /** The paused shape, mirroring media3's manager: post the notification
+     *  and detach (keep it visible) while leaving the foreground state —
+     *  EXCEPT a focus pause, which holds the foreground state: its resume
+     *  fires from the background (the system's gain callback, the
+     *  silent-hold watchdog), and Android 12+ refuses the promotion back
+     *  (the 2026-12-31 freezes). The hold costs only foreground-service
+     *  priority for the length of the focus hold — usually seconds, at
+     *  most the controller's 30-minute resume window; the notification is
+     *  unchanged. A user pause still detaches (every resume from it is a
+     *  notification tap or media button, which are exempt). */
+    internal fun postPlaybackNotification(notificationId: Int, notification: Notification) {
+        if (FocusPause.active.value) {
+            notificationManager.notify(notificationId, notification)
+            return
+        }
         PlaybackForeground.set(false)
         notificationManager.notify(notificationId, notification)
         stopForeground(STOP_FOREGROUND_DETACH)
     }
 
     /** End/no-timeline shape: remove the notification and the foreground state. */
-    private fun hidePlaybackNotification() {
+    internal fun hidePlaybackNotification() {
         notificationEpoch++
         PlaybackForeground.set(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -671,6 +713,8 @@ class PlaybackService : MediaSessionService() {
             release()
         }
         mediaSession = null
+        // The service is gone; a stale true would outlive the state it names.
+        PlaybackForeground.set(false)
         super.onDestroy()
     }
 }

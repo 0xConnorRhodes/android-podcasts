@@ -318,6 +318,18 @@ if [ "$(sess_state)" = "PLAYING(3)" ] && [ "$(state | jget - nowPlaying guid)" =
 else
     leg_fail 3 "did not auto-resume the same episode: state=$(sess_state) now=$(state | jget - nowPlaying guid)"
 fi
+# The 2026-12-31 defect shape: the resume re-entered the foreground from the
+# background (refused on Android 12+), the process dropped to cached and the
+# freezer suspended it mid-audio. Neither event may exist on this path — the
+# focus pause holds the foreground state, so there is no re-entry to refuse
+# and no demotion to freeze.
+REFUSED_N="$(fx telemetry "$FX" --since "$SINCE" --types playback_foreground_refused | wc -l)"
+SUSPENDED_N="$(fx telemetry "$FX" --since "$T3" --types playback_suspend | wc -l)"
+if [ "$REFUSED_N" = "0" ] && [ "$SUSPENDED_N" = "0" ]; then
+    leg_ok 3b "no playback_foreground_refused, no playback_suspend across the focus pause/resume"
+else
+    leg_fail 3b "the 2026-12-31 defect shape: foreground refused=$REFUSED_N, suspend=$SUSPENDED_N across the focus pause/resume"
+fi
 cmd --es cmd mark --es msg "'L3 transient loss + slow sync done'"
 
 # ---- 4: a pulled player:state during a transient loss must not replace the episode

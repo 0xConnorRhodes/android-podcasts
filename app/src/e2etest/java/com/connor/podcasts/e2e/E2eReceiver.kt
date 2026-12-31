@@ -241,6 +241,10 @@ class E2eReceiver : BroadcastReceiver() {
                     put("suppression", c.playbackSuppressionReason)
                     put("speed", c.playbackParameters.speed)
                 }
+                // The service-foreground flag (PlaybackForeground): the 2026-12-31
+                // freeze read true while the process was unprotected — the
+                // scenario asserts it against the platform's own service record.
+                put("serviceForeground", PlaybackForeground.active.value)
                 focusResult?.let { put("focus", it) }
             }
         }
