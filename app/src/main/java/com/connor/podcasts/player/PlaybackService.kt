@@ -1,12 +1,24 @@
 package com.connor.podcasts.player
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.os.Build
+import android.view.KeyEvent
+import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.connor.podcasts.MainActivity
@@ -14,6 +26,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import android.os.Bundle
 
 /**
  * Shared preamp state: the effective dB gain for whatever is playing. The
@@ -110,6 +123,118 @@ private class SessionPreamp(
     }
 }
 
+/**
+ * Process-wide service-foreground flag (the FocusPause pattern): true exactly
+ * while the playback service holds the foreground state. Nothing else can
+ * observe a service's foreground state, and the 2026-12-30 stalls turned out
+ * to be exactly this flag silently false while the player claimed isPlaying —
+ * the process was demoted to cached and the cached-app freezer suspended it
+ * mid-audio. The stall/suspension telemetry carries it as evidence.
+ */
+object PlaybackForeground {
+    private val _active = MutableStateFlow(false)
+    val active: StateFlow<Boolean> = _active
+
+    fun set(value: Boolean) {
+        _active.value = value
+    }
+}
+
+/**
+ * Notification action factory mirroring media3's DefaultActionFactory: media
+ * actions are ACTION_MEDIA_BUTTON KeyEvents delivered to the service, where
+ * MediaSessionService.onStartCommand's own pipeline dispatches them into the
+ * session (no dispatch code of ours). That is the same media-button path a
+ * watch or headset uses, so a notification press carries the same background
+ * FGS-start exemption that lets those devices resume playback.
+ */
+internal class NotificationActionFactory(private val service: PlaybackService) :
+    MediaNotification.ActionFactory {
+
+    override fun createMediaAction(
+        session: MediaSession,
+        icon: IconCompat,
+        title: CharSequence,
+        command: Int
+    ): NotificationCompat.Action =
+        NotificationCompat.Action(icon, title, createMediaActionPendingIntent(session, command.toLong()))
+
+    override fun createMediaActionPendingIntent(session: MediaSession, command: Long): PendingIntent {
+        val keyCode = mediaButtonKeyCode(command)
+        val intent = Intent(Intent.ACTION_MEDIA_BUTTON)
+            .setComponent(ComponentName(service, service.javaClass))
+            .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        // Same split media3 makes: the play button must start the service as a
+        // FOREGROUND service, because a user tap on a notification is exempt
+        // from the background FGS-start restriction and a plain start is not.
+        return if (
+            Build.VERSION.SDK_INT >= 26 &&
+            command == Player.COMMAND_PLAY_PAUSE.toLong() &&
+            !session.player.playWhenReady
+        ) {
+            PendingIntent.getForegroundService(service, keyCode, intent, PendingIntent.FLAG_IMMUTABLE)
+        } else {
+            PendingIntent.getService(service, keyCode, intent, PendingIntent.FLAG_IMMUTABLE)
+        }
+    }
+
+    // This app defines no custom notification actions (no media button
+    // preferences), so these two are shaped but never exercised; they mirror
+    // DefaultActionFactory's custom-action contract for completeness.
+    override fun createCustomAction(
+        session: MediaSession,
+        icon: IconCompat,
+        title: CharSequence,
+        customAction: String,
+        extras: Bundle
+    ): NotificationCompat.Action =
+        NotificationCompat.Action(icon, title, customActionPendingIntent(session, customAction, extras))
+
+    override fun createCustomActionFromCustomCommandButton(
+        session: MediaSession,
+        customCommandButton: CommandButton
+    ): NotificationCompat.Action {
+        val sessionCommand = customCommandButton.sessionCommand
+            ?: throw IllegalArgumentException("custom command button without a session command")
+        return NotificationCompat.Action(
+            IconCompat.createWithResource(service, customCommandButton.iconResId),
+            customCommandButton.displayName,
+            customActionPendingIntent(session, sessionCommand.customAction, sessionCommand.customExtras)
+        )
+    }
+
+    private fun customActionPendingIntent(session: MediaSession, action: String, extras: Bundle): PendingIntent {
+        val intent = Intent(ACTION_CUSTOM)
+            .setComponent(ComponentName(service, service.javaClass))
+            .putExtra(EXTRAS_KEY_ACTION_CUSTOM, action)
+            .putExtra(EXTRAS_KEY_ACTION_CUSTOM_EXTRAS, extras)
+        return PendingIntent.getService(service, action.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    companion object {
+        /** Mirror of media3's DefaultActionFactory.toKeyCode — the command to
+         *  media-button keycode table the notification buttons ride on. */
+        internal fun mediaButtonKeyCode(command: Long): Int =
+            when (command) {
+                Player.COMMAND_SEEK_TO_NEXT.toLong(),
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM.toLong() -> KeyEvent.KEYCODE_MEDIA_NEXT
+                Player.COMMAND_SEEK_TO_PREVIOUS.toLong(),
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM.toLong() -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                Player.COMMAND_STOP.toLong() -> KeyEvent.KEYCODE_MEDIA_STOP
+                Player.COMMAND_SEEK_FORWARD.toLong() -> KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+                Player.COMMAND_SEEK_BACK.toLong() -> KeyEvent.KEYCODE_MEDIA_REWIND
+                Player.COMMAND_PLAY_PAUSE.toLong() -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                else -> KeyEvent.KEYCODE_UNKNOWN
+            }
+
+        private const val ACTION_CUSTOM = "androidx.media3.session.CUSTOM_NOTIFICATION_ACTION"
+        private const val EXTRAS_KEY_ACTION_CUSTOM =
+            "androidx.media3.session.EXTRAS_KEY_CUSTOM_NOTIFICATION_ACTION"
+        private const val EXTRAS_KEY_ACTION_CUSTOM_EXTRAS =
+            "androidx.media3.session.EXTRAS_KEY_CUSTOM_NOTIFICATION_ACTION_EXTRAS"
+    }
+}
+
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var preamp: SessionPreamp? = null
@@ -135,6 +260,122 @@ class PlaybackService : MediaSessionService() {
 
         override fun cancel() {
             stallHandler.removeCallbacks(stallCheck)
+        }
+    }
+
+    // --- the playback notification (app-owned, bypassing media3's manager) ---
+    //
+    // media3 1.5.1's MediaNotificationManager re-arms the foreground state with
+    // ContextCompat.startForegroundService every time playback (playWhenReady +
+    // READY/BUFFERING) follows a pause. From the background that is a
+    // background FGS start, which Android denies:
+    // ForegroundServiceStartNotAllowedException. Media3 swallows it in
+    // MediaSessionService.onUpdateNotificationInternal (listener no-op — the
+    // service silently never regains the foreground) and crashes on it in its
+    // async artwork path (the 2026-12-28 crash record). With the service out of
+    // the foreground, the UI backgrounded and the player still claiming
+    // isPlaying, the process sits in the CACHED state and the OS cached-app
+    // freezer suspends every thread of it — audio dies mid-playback with the
+    // player still READY (both 2026-12-30 stops; resumes through the watch's
+    // media buttons survived, because a media button press is an exempt FGS
+    // start, while the queue-advance and focus-gain resumes played on cached
+    // and froze).
+    //
+    // The service here is already RUNNING (the session keeps it alive), so
+    // Service.startForeground() is legal from the background — it is a new
+    // foreground STATE for a started service, not a new service start. This
+    // override therefore owns the notification entirely: media3 still computes
+    // when the foreground is required (shouldRunInForeground: playWhenReady +
+    // READY/BUFFERING) and still triggers every update, but the notify and
+    // startForeground calls go through Service.startForeground, which never
+    // trips the restriction. Its own provider builds the notification (same
+    // id and channel as media3's default), and its media-button actions ride
+    // the same dispatch path media3's own buttons use.
+    private val notificationProvider by lazy {
+        DefaultMediaNotificationProvider(applicationContext)
+    }
+    private val notificationActionFactory by lazy { NotificationActionFactory(this) }
+    private val notificationManager by lazy {
+        getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+    }
+
+    /** Supersedes pending artwork callbacks: the provider reports bitmap loads
+     *  late, and a notification posted for a superseded update would resurrect
+     *  a removed one (media3 guards the same way, by sequence count). */
+    private var notificationEpoch = 0
+
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        val player = session.player
+        if (!isSessionAdded(session) || player.currentTimeline.isEmpty ||
+            player.playbackState == Player.STATE_IDLE
+        ) {
+            hidePlaybackNotification()
+            return
+        }
+        val epoch = ++notificationEpoch
+        val notification = notificationProvider.createNotification(
+            session,
+            session.mediaButtonPreferences,
+            notificationActionFactory,
+            MediaNotification.Provider.Callback { candidate ->
+                // Artwork landed late (main thread). Re-post; startForeground
+                // if the player intends to play — never startForegroundService,
+                // the denied call that crashed the app on 2026-12-28.
+                if (epoch != notificationEpoch) return@Callback
+                rePostPlaybackNotification(candidate)
+            }
+        )
+        if (startInForegroundRequired) {
+            startPlaybackForeground(notification.notificationId, notification.notification)
+        } else {
+            postPlaybackNotification(notification.notificationId, notification.notification)
+        }
+    }
+
+    /** Enter/hold the foreground state for a playing player: legal from the
+     *  background because the service is already started (never a new start). */
+    private fun startPlaybackForeground(notificationId: Int, notification: Notification) {
+        PlaybackForeground.set(true)
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(notificationId, notification)
+            }
+        } catch (e: RuntimeException) {
+            // A refused foreground must never kill playback; record and play on.
+            com.connor.podcasts.telemetry.Telemetry.event(
+                "playback_foreground_refused",
+                mapOf("error" to (e.message ?: e.javaClass.name))
+            )
+        }
+    }
+
+    /** The paused shape, mirroring media3's manager: post the notification and
+     *  detach (keep it visible) while leaving the foreground state. */
+    private fun postPlaybackNotification(notificationId: Int, notification: Notification) {
+        PlaybackForeground.set(false)
+        notificationManager.notify(notificationId, notification)
+        stopForeground(STOP_FOREGROUND_DETACH)
+    }
+
+    /** End/no-timeline shape: remove the notification and the foreground state. */
+    private fun hidePlaybackNotification() {
+        notificationEpoch++
+        PlaybackForeground.set(false)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        notificationManager.cancel(DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID)
+    }
+
+    private fun rePostPlaybackNotification(notification: MediaNotification) {
+        val player = mediaSession?.player ?: return
+        val required = player.playWhenReady && (
+            player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING
+            )
+        if (required) {
+            startPlaybackForeground(notification.notificationId, notification.notification)
+        } else {
+            postPlaybackNotification(notification.notificationId, notification.notification)
         }
     }
 

@@ -1024,6 +1024,7 @@ class PlayerConnection(
     private fun startTicker() {
         ticker?.cancel()
         val stallWatch = StallWatch()
+        val suspendGapWatch = SuspendGapWatch()
         ticker = scope.launch {
             while (true) {
                 val c = _controller.value
@@ -1032,12 +1033,36 @@ class PlayerConnection(
                 // empty player's 0.
                 if (c?.currentMediaItem != null) _positionMs.value = c.currentPosition
                 checkSkipLast()
+                val now = SystemClock.elapsedRealtime()
+                // Whole-process suspension: the ticker runs at a 500 ms cadence,
+                // so a far larger gap means every thread of this process stopped
+                // at once — the cached-app freezer suspending a process demoted
+                // to cached state (the 2026-12-30 stops: media3 had lost the
+                // foreground service and could not regain it from the
+                // background, and the player kept claiming isPlaying while the
+                // frozen process produced no audio). A frozen process records
+                // nothing while frozen, so this only lands on unfreeze, with the
+                // evidence the frozen state left behind. A long main-thread
+                // stall stretches the same gap; the anr watcher's events tell
+                // the two apart in analysis.
+                suspendGapWatch.onTick(c?.currentPosition ?: -1L, now)?.let { gap ->
+                    Telemetry.event(
+                        "playback_suspend",
+                        mapOf(
+                            "gapMs" to gap.gapMs,
+                            "positionBeforeMs" to gap.positionMsBefore,
+                            "positionMs" to gap.positionMsAfter,
+                            "positionAdvancedMs" to (gap.positionMsAfter - gap.positionMsBefore)
+                                .coerceAtLeast(0)
+                        ) + stallEvidence(c)
+                    )
+                }
                 if (c != null && c.currentMediaItem?.mediaId?.startsWith(SENTINEL_MEDIA_ID_PREFIX) != true) {
                     // Sink stall: READY + isPlaying, but the playhead crawls (no
                     // BUFFERING event exists for it). Reported once per stall and
                     // once on recovery — the 2026-12-03 stop ran on 16 s of media
                     // in 54 s of wall time and nothing recorded that.
-                    stallWatch.onTick(c.currentPosition, c.isPlaying, c.playbackParameters.speed, SystemClock.elapsedRealtime())
+                    stallWatch.onTick(c.currentPosition, c.isPlaying, c.playbackParameters.speed, now)
                         ?.let { s ->
                             Telemetry.event(
                                 "playback_stall",
@@ -1048,8 +1073,27 @@ class PlayerConnection(
                                     "advancedMs" to s.advancedMs,
                                     "positionMs" to c.currentPosition,
                                     "speed" to c.playbackParameters.speed
-                                )
+                                ) + stallEvidence(c)
                             )
+                            // The renderer stalled while the intent to play is
+                            // intact and nothing suppresses it: a seek to the
+                            // current position restarts the render pipeline
+                            // without moving the playhead. Fires once per stall
+                            // episode (StallWatch emits STALLED once); if the
+                            // sink recovered on its own this never runs, and if
+                            // it plays on afterwards the following windows
+                            // record RECOVERED.
+                            if (
+                                s.event == StallWatch.Event.STALLED &&
+                                c.playWhenReady &&
+                                c.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                            ) {
+                                c.seekTo(c.currentPosition)
+                                Telemetry.event(
+                                    "playback_stall_recover",
+                                    mapOf("positionMs" to c.currentPosition) + stallEvidence(c)
+                                )
+                            }
                         }
                 }
                 delay(500)
@@ -1065,6 +1109,41 @@ class PlayerConnection(
                 }
             }
         }
+    }
+
+    /** Renderer and focus state at the moment of a stall/suspension detection:
+     *  the shared evidence payload — renderer state, suppression, focus flag,
+     *  service-foreground state — none of which the silent 2026-12-30 stops
+     *  carried. Names match PlaybackTelemetry's vocabulary. */
+    private fun stallEvidence(c: MediaController?): Map<String, Any?> {
+        val a = app.applicationContext as? App
+        val suppression = c?.playbackSuppressionReason
+        return mapOf(
+            "state" to when (c?.playbackState) {
+                Player.STATE_IDLE -> "IDLE"
+                Player.STATE_BUFFERING -> "BUFFERING"
+                Player.STATE_READY -> "READY"
+                Player.STATE_ENDED -> "ENDED"
+                null -> "NONE"
+                else -> "UNKNOWN(${c.playbackState})"
+            },
+            "suppression" to when (suppression) {
+                null, Player.PLAYBACK_SUPPRESSION_REASON_NONE -> "NONE"
+                Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS ->
+                    "TRANSIENT_AUDIO_FOCUS_LOSS"
+                Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_OUTPUT ->
+                    "UNSUITABLE_AUDIO_OUTPUT"
+                Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_ROUTE ->
+                    "UNSUITABLE_AUDIO_ROUTE"
+                else -> "UNKNOWN($suppression)"
+            },
+            "playWhenReady" to (c?.playWhenReady == true),
+            "isPlaying" to (c?.isPlaying == true),
+            "serviceForeground" to PlaybackForeground.active.value,
+            "focusPaused" to FocusPause.active.value,
+            "foreground" to (a?.uiResumed == true),
+            "screenInteractive" to (a?.screenInteractive() == true)
+        )
     }
 
     private fun onEnded() {
