@@ -100,7 +100,9 @@ private class SessionPreamp(
     fun setGainDb(db: Float) {
         val d = dp
         if (d != null) {
-            d.setInputGainAllChannelsTo(db)
+            // dp is only built on API 28+ (see init); the explicit SDK check
+            // is that same fact stated where lint can see it.
+            if (Build.VERSION.SDK_INT >= 28) d.setInputGainAllChannelsTo(db)
             setPlayerVolume(1f)   // heals a stale scalar if DP only
                                   // attached after a fallback leg
             return
@@ -443,24 +445,50 @@ class PlaybackService : MediaSessionService() {
             .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
             .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
-        focusRequest = android.media.AudioFocusRequest
-            .Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(focusAttrs)
-            .setWillPauseWhenDucked(true)
-            .setAcceptsDelayedFocusGain(true)
-            .setOnAudioFocusChangeListener(focusChangeListener)
-            .build()
+        // AudioFocusRequest is API 26+; below it the legacy
+        // requestAudioFocus form is the only path — no delayed-gain support,
+        // so a DELAYED case lands as a plain pause (never a crash or a
+        // fight), and can-duck steals duck instead of pausing. The 26+ path
+        // is unchanged.
+        if (Build.VERSION.SDK_INT >= 26) {
+            focusRequest = android.media.AudioFocusRequest
+                .Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(focusAttrs)
+                .setWillPauseWhenDucked(true)
+                .setAcceptsDelayedFocusGain(true)
+                .setOnAudioFocusChangeListener(focusChangeListener)
+                .build()
+        }
         val gateway = object : PlaybackFocusController.FocusGateway {
-            override fun requestGain(): Int =
+            override fun requestGain(): Int = if (Build.VERSION.SDK_INT >= 26) {
                 focusRequest?.let { audioManager.requestAudioFocus(it) }
                     ?: android.media.AudioManager.AUDIOFOCUS_REQUEST_FAILED
+            } else {
+                audioManager.requestAudioFocus(
+                    focusChangeListener,
+                    android.media.AudioManager.STREAM_MUSIC,
+                    android.media.AudioManager.AUDIOFOCUS_GAIN
+                )
+            }
 
             override fun abandon() {
-                focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                if (Build.VERSION.SDK_INT >= 26) {
+                    focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                } else {
+                    audioManager.abandonAudioFocus(focusChangeListener)
+                }
             }
 
             override fun otherActiveCount(): Int =
-                audioManager.activePlaybackConfigurations.size
+                if (Build.VERSION.SDK_INT >= 26) {
+                    audioManager.activePlaybackConfigurations.size
+                } else {
+                    // Pre-26 has no active-config list; isMusicActive is the
+                    // coarse proxy (any live audio) the stall/gain guards only
+                    // need a count for. shortcut: no per-app attribution,
+                    // upgrade if a pre-26 device ever needs it exact.
+                    if (audioManager.isMusicActive) 1 else 0
+                }
 
             override fun micActiveCount(): Int =
                 audioManager.activeRecordingConfigurations.size

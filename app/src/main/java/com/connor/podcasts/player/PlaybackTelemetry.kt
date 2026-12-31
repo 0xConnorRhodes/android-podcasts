@@ -2,6 +2,7 @@ package com.connor.podcasts.player
 
 import android.content.Context
 import android.media.AudioManager
+import android.os.Build
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import com.connor.podcasts.telemetry.Telemetry
@@ -104,7 +105,11 @@ class PlaybackTelemetry(
                     mapOf(
                         "decision" to "paused_focus_loss",
                         "positionMs" to player.currentPosition,
-                        "otherActive" to audioManager.activePlaybackConfigurations.size
+                        "otherActive" to
+                            // Telemetry only; mirrors the service gateway's
+                            // pre-26 proxy (PlaybackService.otherActiveCount).
+                            if (Build.VERSION.SDK_INT >= 26) audioManager.activePlaybackConfigurations.size
+                            else if (audioManager.isMusicActive) 1 else 0
                     )
                 )
             }

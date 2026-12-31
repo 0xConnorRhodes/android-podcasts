@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -58,7 +59,8 @@ class RemoteCommandActivity : ComponentActivity() {
 
     private fun notifyFailure(ctx: Context, reason: String) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+        // Channels are 26+; NotificationCompat below ignores the id.
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "Remote commands", NotificationManager.IMPORTANCE_DEFAULT),
             )

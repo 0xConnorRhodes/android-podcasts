@@ -26,7 +26,9 @@ android {
         // the next APK as a brand-new app and the phone would need a fresh
         // install, losing local downloads/settings. Keep it stable.
         applicationId = "com.connor.podcasts2"
-        minSdk = 26
+        // 24 = the MediaPad M3 (Android 7). API 26+ calls are version-guarded
+        // with real pre-26 paths; java.time is core-library-desugared.
+        minSdk = 24
         targetSdk = 35
         versionCode = (versionProps.getProperty("versionCode") ?: "1").toInt()
         versionName = versionProps.getProperty("versionName") ?: "1.0"
@@ -71,6 +73,10 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // java.time (Models date parsing is perf-critical and the sync
+        // guard compares its timestamps — semantics must not change), so
+        // desugaring over hand-rolled Date/Calendar rewrites.
+        isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions { jvmTarget = "17" }
 
@@ -120,6 +126,8 @@ dependencies {
     implementation("androidx.media3:media3-common:1.5.1")
     // Clip export (trim + transcode to m4a), same pipeline as the audiobook player
     implementation("androidx.media3:media3-transformer:1.5.1")
+
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.2")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

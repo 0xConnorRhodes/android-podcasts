@@ -28,7 +28,15 @@ adb_e() { adb -s "$ANDROID_SERIAL" "$@"; }
 # listings) and the file itself shows up in DocumentsUI folder listings.
 e2e_dump() {
     local out i
-    for i in 1 2 3; do
+    # 5 tries, 2 s apart: on the API 24 AVD image uiautomator intermittently
+    # exits "null root node returned by UiTestAutomationBridge" right after
+    # a previous dump (the accessibility connection is still tearing down);
+    # the old 3 x 0.5 s window lost whole scenarios to it.
+    for i in 1 2 3 4 5; do
+        # A previous dump can wedge holding the accessibility connection
+        # (futex_wait on the API 24 image); every later dump then exits
+        # "null root node" until the stuck process is killed.
+        adb_e shell "pkill -f uiautomator" >/dev/null 2>&1 || true
         adb_e shell "rm -f /data/local/tmp/e2e_dump.xml" >/dev/null 2>&1
         if out=$(adb_e shell "uiautomator dump /data/local/tmp/e2e_dump.xml >/dev/null 2>&1; [ -f /data/local/tmp/e2e_dump.xml ] && cat /data/local/tmp/e2e_dump.xml"); then
             if [ -n "$out" ]; then
@@ -36,7 +44,7 @@ e2e_dump() {
                 return 0
             fi
         fi
-        sleep 0.5
+        sleep 2
     done
     echo "e2e: uiautomator dump failed" >&2
     return 1
