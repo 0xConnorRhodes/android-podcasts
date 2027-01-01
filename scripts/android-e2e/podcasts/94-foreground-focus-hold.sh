@@ -481,7 +481,7 @@ if [ "$REFUSED_N" = "0" ] && [ "$SUSPENDED_N" = "0" ]; then
 else
     leg_fail 5b "the 2026-12-31 defect: playback_foreground_refused=$REFUSED_N demotion suspend=$SUSPENDED_N (starved-window: $STARVED_N)"
 fi
-PAUSE_N=$(tel_match_count play_when_ready playWhenReady=false origin=app:e2e_command)
+PAUSE_N=$(file_count "$EVF" play_when_ready playWhenReady=false origin=app:e2e_command)
 if [ "$PAUSE_N" -ge 1 ]; then
     leg_ok 5c "the user pause reached playWhenReady as an app-issued USER_REQUEST pause"
 else
