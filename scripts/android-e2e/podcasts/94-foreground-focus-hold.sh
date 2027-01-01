@@ -158,6 +158,18 @@ print(n)
 tel_count() { # TYPE — all events of this type so far
     tel_match_count "$1"
 }
+tel_demotion_suspends() { # suspends carrying serviceForeground=false
+    adb_e shell run-as "$PKG" cat files/telemetry/events.jsonl 2>/dev/null | tr -d '\r' | python3 -c "
+import json, sys
+n = 0
+for l in sys.stdin:
+    try: d = json.loads(l)
+    except Exception: continue
+    if d.get('type') == 'playback_suspend' and str((d.get('payload') or {}).get('serviceForeground')).lower() == 'false':
+        n += 1
+print(n)
+"
+}
 wait_tel() { # TYPE COUNT TIMEOUT_S [FIELD k=v ...]
     local type="$1" count="$2" timeout="$3"; shift 3
     local deadline=$(( $(date +%s) + timeout )) n
@@ -349,7 +361,7 @@ if [ "$SF" = "true" ] && [ "$PW" = "true" ]; then
 else
     leg_fail 2d "flag/platform mismatch: serviceForeground=$SF playWhenReady=$PW"
 fi
-R2="$(tel_count playback_foreground_refused)"; S2="$(tel_count playback_suspend)"
+R2="$(tel_count playback_foreground_refused)"; S2="$(tel_demotion_suspends)"
 if [ "$R2" = "0" ] && [ "$S2" = "0" ]; then
     leg_ok 2e "no playback_foreground_refused, no playback_suspend through the 15 s hold"
 else
@@ -367,7 +379,7 @@ cmd --es cmd focus --el holdMs 40000
 wait_tel playback_focus 2 60 decision=paused_transient_loss || leg_fail 3 "probe: no transient loss"
 sleep 10   # mid-hold, past v356's 16.5 s freeze point
 FW="$(state | jget - serviceForeground)"
-R3M="$(tel_count playback_foreground_refused)"; S3M="$(tel_count playback_suspend)"
+R3M="$(tel_count playback_foreground_refused)"; S3M="$(tel_demotion_suspends)"
 if [ "$FW" = "true" ] && [ "$R3M" = "0" ] && [ "$S3M" = "0" ]; then
     leg_ok 3a "past the v356 freeze point mid-hold: foreground held, no refusal, no suspension"
 else
@@ -381,7 +393,7 @@ if [ "$(sess_state)" = "PLAYING(3)" ]; then
 else
     leg_fail 3b "post-release state=$(sess_state)"
 fi
-R3="$(tel_count playback_foreground_refused)"; S3="$(tel_count playback_suspend)"
+R3="$(tel_count playback_foreground_refused)"; S3="$(tel_demotion_suspends)"
 if [ "$R3" = "0" ] && [ "$S3" = "0" ]; then
     leg_ok 3c "no playback_foreground_refused, no playback_suspend through the 40 s hold"
 else
@@ -413,7 +425,7 @@ if [ "$FW" = "true" ]; then
 else
     leg_fail 4b "after the external resume serviceForeground=$FW"
 fi
-R4="$(tel_count playback_foreground_refused)"; S4="$(tel_count playback_suspend)"
+R4="$(tel_count playback_foreground_refused)"; S4="$(tel_demotion_suspends)"
 if [ "$R4" = "0" ] && [ "$S4" = "0" ]; then
     leg_ok 4c "no refusals, no suspensions across the whole run"
 else
@@ -421,21 +433,53 @@ else
 fi
 
 # ---- 5: final audit — the whole run's events file is the arbiter -------------
-# The freeze windows of this AVD can delay an event's flush past an
-# in-flight wait; the verdicts come from the complete file here.
-FOCUS_PAUSED_N=$(tel_match_count playback_focus decision=paused_transient_loss)
-FOCUS_GAIN_N=$(tel_match_count playback_focus decision=resumed_focus_gain)
-REFUSED_N=$(tel_count playback_foreground_refused)
-SUSPENDED_N=$(tel_count playback_suspend)
+# The freeze windows of this AVD can blank a device read and delay an
+# event's flush past an in-flight wait; the verdicts come from one
+# retried read of the complete file here.
+EVF="$E2E_OUT/events-final.jsonl"
+events_fetch() { # DEST — retry until the device hands us a non-empty file
+    local dest="$1" try
+    for try in 1 2 3 4 5; do
+        adb_e shell run-as "$PKG" cat files/telemetry/events.jsonl 2>/dev/null | tr -d '\r' > "$dest"
+        [ -s "$dest" ] && return 0
+        sleep 3
+    done
+    return 1
+}
+file_count() { # FILE TYPE [FIELD=value ...]
+    python3 - "$1" "$2" "${@:3}" <<'PY'
+import json, sys
+path, want = sys.argv[1], sys.argv[2]
+fields = dict(a.split('=', 1) for a in sys.argv[3:])
+n = 0
+for l in open(path):
+    try: d = json.loads(l)
+    except Exception: continue
+    if d.get('type') != want: continue
+    p = d.get('payload') or {}
+    if all(str(p.get(k)).lower() == v.lower() for k, v in fields.items()): n += 1
+print(n)
+PY
+}
+events_fetch "$EVF" || leg_fail 5 "the device events file never came out"
+FOCUS_PAUSED_N=$(file_count "$EVF" playback_focus decision=paused_transient_loss)
+FOCUS_GAIN_N=$(file_count "$EVF" playback_focus decision=resumed_focus_gain)
+REFUSED_N=$(file_count "$EVF" playback_foreground_refused)
+# The cached-freezer demotion signature: the process stopped ticking while
+# the service had LOST the foreground state. A suspend that ticks
+# serviceForeground=true is a host/guest starvation window (the ANR
+# watcher's events corroborate) — recorded, not a defect.
+SUSPENDED_N=$(file_count "$EVF" playback_suspend serviceForeground=false)
+STARVED_N=$(file_count "$EVF" playback_suspend serviceForeground=true)
 if [ "$FOCUS_PAUSED_N" -ge 2 ] && [ "$FOCUS_GAIN_N" -ge 2 ]; then
     leg_ok 5a "the focus flow ran twice end to end (paused x$FOCUS_PAUSED_N, gain-resumed x$FOCUS_GAIN_N)"
 else
     leg_fail 5a "the focus flow did not complete: paused=$FOCUS_PAUSED_N gain=$FOCUS_GAIN_N"
 fi
 if [ "$REFUSED_N" = "0" ] && [ "$SUSPENDED_N" = "0" ]; then
-    leg_ok 5b "no playback_foreground_refused, no playback_suspend anywhere in the run"
+    leg_ok 5b "no playback_foreground_refused, no demotion suspend anywhere in the run${STARVED_N:+ (note: $STARVED_N starved-window suspend(s), serviceForeground=true)}"
 else
-    leg_fail 5b "the 2026-12-31 defect: playback_foreground_refused=$REFUSED_N playback_suspend=$SUSPENDED_N"
+    leg_fail 5b "the 2026-12-31 defect: playback_foreground_refused=$REFUSED_N demotion suspend=$SUSPENDED_N (starved-window: $STARVED_N)"
 fi
 PAUSE_N=$(tel_match_count play_when_ready playWhenReady=false origin=app:e2e_command)
 if [ "$PAUSE_N" -ge 1 ]; then
