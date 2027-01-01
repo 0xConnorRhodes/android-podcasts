@@ -24,6 +24,11 @@
 #      false) and a play press from the session (external controller, the
 #      exempt notification/media-button path) resumes it foregrounded
 #
+# No deviceidle whitelist: the battery-optimization whitelist is one of the
+# documented FGS background-start exemptions, and Connor's phone has none —
+# keeping it would hide exactly the refusal this scenario exists to catch.
+# The standby bucket stays ACTIVE (network access for the feed fetch only).
+#
 # A REAL-DEVICE/AVD scenario on the e2etest build type (own applicationId,
 # test-only command receiver and focus probe):
 #
@@ -45,11 +50,20 @@ case "$PKG" in
     *.e2etest) ;;
     *) echo "e2e: FAIL - $PKG is not the e2etest build type (run with --build-type e2etest)" >&2; exit 1 ;;
 esac
-cmd() { adb_e shell am broadcast -W -n "$PKG/com.connor.podcasts.e2e.E2eReceiver" -a "$ACTION" "$@" >/dev/null 2>&1 || true; }
+# Bounded broadcasts, WITHOUT -W: the scenario polls state.json for every
+# effect, so waiting for ordered-broadcast completion only multiplies a
+# slow guest window into every poll (found on the AVD: -W turns a freeze
+# window into a 90 s per-call stall). Enqueue and move on.
+cmd() { timeout 20 adb -s "$ANDROID_SERIAL" shell am broadcast -n "$PKG/com.connor.podcasts.e2e.E2eReceiver" -a "$ACTION" "$@" >/dev/null 2>&1 || true; }
 state() { cmd --es cmd state; sleep 0.3; adb_e shell run-as "$PKG" cat files/e2e/state.json 2>/dev/null | tr -d '\r'; }
-cmd --es cmd state
-sleep 2
-state | grep -q '"session"' || {
+# The first broadcast cold-starts the app (slow on a busy emulator); retry
+# until the receiver's state file answers.
+state_ok=""
+for _ in 1 2 3 4 5; do
+    state | grep -q '"session"' && { state_ok=1; break; }
+    sleep 3
+done
+[ -n "$state_ok" ] || {
     echo "e2e: FAIL - the e2e command receiver did not answer in $PKG" >&2
     adb_e logcat -d -s E2eReceiver:* AndroidRuntime:E | tail -20 >&2
     exit 1
@@ -64,10 +78,8 @@ MONITOR_PID=""
 LOGCAT_PID=""
 TEL_PID=""
 cleanup() {
-    adb_e shell dumpsys deviceidle whitelist -"$PKG" >/dev/null 2>&1 || true
     [ -n "$LOGCAT_PID" ] && kill "$LOGCAT_PID" 2>/dev/null
     [ -n "$MONITOR_PID" ] && kill "$MONITOR_PID" 2>/dev/null
-    [ -n "$TEL_PID" ] && kill "$TEL_PID" 2>/dev/null
     [ -n "$FX_PID" ] && kill "$FX_PID" 2>/dev/null
     adb_e reverse --remove "tcp:$PORT" >/dev/null 2>&1 || true
     adb_e shell settings put global stay_on_while_plugged_in "${STAY_ON_WAS:-0}" >/dev/null 2>&1 || true
@@ -108,32 +120,83 @@ sess_pos() {
     printf '%s\n' "$(sess_dump)" | grep -m1 "state=PlaybackState" | sed -E 's/.*position=([0-9]+).*/\1/'
 }
 wait_state_json() {
-    local expr="$1" timeout="$2" label="$3" t=0 s
-    while [ "$t" -lt "$timeout" ]; do
+    local expr="$1" timeout="$2" label="$3" s
+    # REAL-time budget: one state() round-trip can take seconds on a cold
+    # emulator; counting loop iterations would expire early.
+    local deadline=$(( $(date +%s) + timeout ))
+    while [ "$(date +%s)" -lt "$deadline" ]; do
         s="$(state)"
         if printf '%s' "$s" | python3 -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if ($expr) else 1)" 2>/dev/null; then
-            note "$label after ${t}s"
+            note "$label"
             return 0
         fi
-        sleep 2; t=$((t + 2))
+        sleep 2
     done
     echo "e2e: FAIL - $label: not reached within ${timeout}s (last: $(printf '%s' "$s" | head -c 300))" >&2
     return 1
 }
-wait_tel() {
+# Telemetry is read straight from the device's events file (the streamed
+# copy died mid-run once on the AVD; the device file is the ground truth).
+# Every read re-cats: the file only holds THIS run's events (pm clear at
+# the last seed attempt), so counts are absolute per run.
+tel_match_count() { # TYPE [FIELD=value ...] — matching event lines so far
+    local type="$1"; shift
+    adb_e shell run-as "$PKG" cat files/telemetry/events.jsonl 2>/dev/null | tr -d '\r' | python3 -c "
+import json, sys
+want = sys.argv[1]
+fields = dict(a.split('=', 1) for a in sys.argv[2:])
+n = 0
+for l in sys.stdin:
+    try: d = json.loads(l)
+    except Exception: continue
+    if d.get('type') != want: continue
+    p = d.get('payload') or {}
+    if all(str(p.get(k)) == v for k, v in fields.items()): n += 1
+print(n)
+" "$type" "$@"
+}
+tel_count() { # TYPE — all events of this type so far
+    tel_match_count "$1"
+}
+wait_tel() { # TYPE COUNT TIMEOUT_S [FIELD k=v ...]
     local type="$1" count="$2" timeout="$3"; shift 3
-    local args=() kv
-    for kv in "$@"; do args+=(--field "$kv"); done
-    fx wait-telemetry "$FX" --type "$type" --count "$count" --timeout "$timeout" --since "$SINCE" "${args[@]}" > /dev/null
+    local deadline=$(( $(date +%s) + timeout )) n
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+        n=$(tel_match_count "$type" "$@")
+        if [ "${n:-0}" -ge "$count" ] 2>/dev/null; then
+            note "telemetry: $type x$count seen"
+            return 0
+        fi
+        sleep 3
+    done
+    echo "e2e: FAIL - wait_tel: $type x$count ($*) not seen within ${timeout}s" >&2
+    return 1
 }
 wait_tel_since() { # SINCE TYPE TIMEOUT_S [FIELD k=v ...] — one event after SINCE
     local since="$1" type="$2" timeout="$3"; shift 3
-    local args=() kv
-    for kv in "$@"; do args+=(--field "$kv"); done
-    fx wait-telemetry "$FX" --type "$type" --count 1 --timeout "$timeout" --since "$since" "${args[@]}" > /dev/null
-}
-tel_count() { # TYPE [SINCE]
-    fx telemetry "$FX" --since "${2:-$SINCE}" --types "$1" | wc -l
+    local deadline=$(( $(date +%s) + timeout )) n
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+        n=$(adb_e shell run-as "$PKG" cat files/telemetry/events.jsonl 2>/dev/null | tr -d '\r' | python3 -c "
+import json, sys
+since, want = sys.argv[1], sys.argv[2]
+fields = dict(a.split('=', 1) for a in sys.argv[3:])
+n = 0
+for l in sys.stdin:
+    try: d = json.loads(l)
+    except Exception: continue
+    if d.get('type') != want or d.get('ts', '') < since: continue
+    p = d.get('payload') or {}
+    if all(str(p.get(k)).lower() == v.lower() for k, v in fields.items()): n += 1
+print(n)
+" "$since" "$type" "$@")
+        if [ "${n:-0}" -ge 1 ] 2>/dev/null; then
+            note "telemetry since $since: $type seen"
+            return 0
+        fi
+        sleep 3
+    done
+    echo "e2e: FAIL - wait_tel_since: $type ($*) not seen within ${timeout}s" >&2
+    return 1
 }
 # The playhead must advance ADV_MS within WAIT_S of RESUME: the freezer's
 # silence is what made the 2026-12-31 stop invisible until foregrounding.
@@ -193,25 +256,58 @@ e2e_launch "$PKG/.MainActivity"
 sleep 2
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 sleep 3
-# Sync is disabled (kill switch above); configure only turns diagnostics on,
-# which is what streams the app's telemetry into the fixture.
+# Sync is disabled (kill switch above); configure turns diagnostics on —
+# the app's own events file is this scenario's telemetry source (read
+# device-side below; no streamer to babysit).
 cmd --es cmd configure --es url "http://127.0.0.1:$PORT" --es db "$SYNC_DB" --es user e2e --es password e2e-password
 sleep 1
-TEL_PID=$(e2e_telemetry_stream_start "$FX" "$PKG")
-cmd --es cmd seed --es feedUrl "http://127.0.0.1:$PORT/fixture/feed.xml" --es title "'E2E Foreground Fixture'" --ei count 1
-wait_state_json "d.get('subs') == 1 and len(d.get('queue') or []) == 1" 60 "seeded library + queue" || {
+# A guest freeze window can eat the seed's one-shot feed fetch
+# (addSubscription fetches once, off its own coroutine — no retry path), so
+# each attempt resets the app (pm clear, fresh launch, fresh grant) and
+# seeds again.
+SEEDED=""
+for attempt in 1 2 3 4 5 6; do
+    if [ "$attempt" -gt 1 ]; then
+        adb_e shell pm clear "$PKG" >/dev/null
+        e2e_launch "$PKG/.MainActivity"
+        adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+        sleep 3
+        # pm clear also wiped the store: re-enable diagnostics (configure)
+        # before seeding, or the whole run runs telemetry-blind.
+        cmd --es cmd configure --es url "http://127.0.0.1:$PORT" --es db "$SYNC_DB" --es user e2e --es password e2e-password
+        sleep 1
+    fi
+    cmd --es cmd seed --es feedUrl "http://127.0.0.1:$PORT/fixture/feed.xml" --es title "'E2E Foreground Fixture'" --ei count 1
+    if wait_state_json "d.get('subs') == 1 and len(d.get('queue') or []) == 1" 75 "seed attempt $attempt"; then
+        SEEDED=1; break
+    fi
+done
+[ -n "$SEEDED" ] || {
     leg_fail 1 "seed: $(state | head -c 300)"; exit 1; }
 
 SINCE="$(utc_now)"
-cmd --es cmd play --ei index 0
-wait_state_json "d.get('isPlaying') == True" 30 "episode playing" || {
-    leg_fail 1 "play did not start: $(state | head -c 300)"; exit 1; }
+# Same freeze-window logic as the seed: a play that lands inside one never
+# reaches isPlaying; retry.
+PLAYING=""
+for ptry in 1 2 3 4; do
+    cmd --es cmd play --ei index 0
+    if wait_state_json "d.get('isPlaying') == True" 60 "episode playing (try $ptry)"; then
+        PLAYING=1; break
+    fi
+done
+[ -n "$PLAYING" ] || {
+    leg_fail 1 "play did not start: $(state | head -c 200)"; exit 1; }
 adb_e shell input keyevent 223       # SLEEP
 sleep 4
 if [ "$(sess_state)" != "PLAYING(3)" ]; then
     leg_fail 1 "playback not playing with the screen off (state=$(sess_state))"; exit 1
 fi
 leg_ok 1 "playing e2e-fg-1 in the background, screen off"
+# Drop the battery-optimization whitelist NOW: it is one of the documented
+# FGS background-start exemptions, and Connor's phone has none — keeping it
+# would hide exactly the 2026-12-31 refusal this scenario exists to catch.
+# Seeding is done; nothing else here needs the network.
+adb_e shell dumpsys deviceidle whitelist -"$PKG" >/dev/null 2>&1 || true
 
 (
     while true; do
@@ -226,14 +322,14 @@ LOGCAT_PID=$!
 # ---- 2: the 2026-12-31 21:32 flow — 15 s assistant-style hold ---------------
 T2="$(utc_now)"
 cmd --es cmd focus --el holdMs 15000
-wait_tel playback_focus 1 20 decision=paused_transient_loss || leg_fail 2 "no paused_transient_loss within 20 s of the probe"
+wait_tel playback_focus 1 60 decision=paused_transient_loss || leg_fail 2 "no paused_transient_loss within 20 s of the probe"
 FW="$(state | jget - serviceForeground)"
 if [ "$FW" = "true" ]; then
     leg_ok 2a "the flag reads foreground DURING the focus pause (the hold)"
 else
     leg_fail 2a "the flag dropped during the focus pause: serviceForeground=$FW"
 fi
-wait_tel playback_focus 1 40 decision=resumed_focus_gain || leg_fail 2 "no gain resume after the probe release"
+wait_tel playback_focus 1 75 decision=resumed_focus_gain || leg_fail 2 "no gain resume after the probe release"
 sleep 2
 if [ "$(sess_state)" = "PLAYING(3)" ]; then
     leg_ok 2b "resumed to PLAYING(3) in the background"
@@ -259,12 +355,16 @@ if [ "$R2" = "0" ] && [ "$S2" = "0" ]; then
 else
     leg_fail 2e "the 2026-12-31 defect shape: refused=$R2 suspend=$S2 through the 15 s hold"
 fi
-advance_ok 6000 20 "post-resume playback advances" || leg_fail 2f "post-resume advance"
+if advance_ok 6000 20 "post-resume playback advances"; then
+    leg_ok 2f "post-resume playback advances in the background"
+else
+    leg_fail 2f "post-resume advance"
+fi
 
 # ---- 3: the 21:32 freeze shape — a 40 s hold (v356 froze at 16.5 s) --------
 T3="$(utc_now)"
 cmd --es cmd focus --el holdMs 40000
-wait_tel playback_focus 2 20 decision=paused_transient_loss || leg_fail 3 "probe: no transient loss"
+wait_tel playback_focus 2 60 decision=paused_transient_loss || leg_fail 3 "probe: no transient loss"
 sleep 10   # mid-hold, past v356's 16.5 s freeze point
 FW="$(state | jget - serviceForeground)"
 R3M="$(tel_count playback_foreground_refused)"; S3M="$(tel_count playback_suspend)"
@@ -274,7 +374,7 @@ else
     leg_fail 3a "mid-hold: serviceForeground=$FW refused=$R3M suspend=$S3M"
 fi
 cmd --es cmd focus_release
-wait_tel playback_focus 2 40 decision=resumed_focus_gain || leg_fail 3 "release: no gain resume"
+wait_tel playback_focus 2 75 decision=resumed_focus_gain || leg_fail 3 "release: no gain resume"
 sleep 2
 if [ "$(sess_state)" = "PLAYING(3)" ]; then
     leg_ok 3b "resumed to PLAYING(3) after the 40 s hold"
@@ -287,12 +387,16 @@ if [ "$R3" = "0" ] && [ "$S3" = "0" ]; then
 else
     leg_fail 3c "the 2026-12-31 defect shape: refused=$R3 suspend=$S3 through the 40 s hold"
 fi
-advance_ok 6000 20 "post-release playback advances" || leg_fail 3d "post-release advance"
+if advance_ok 6000 20 "post-release playback advances"; then
+    leg_ok 3d "post-release playback advances in the background"
+else
+    leg_fail 3d "post-release advance"
+fi
 
 # ---- 4: a user pause still detaches; an external play resumes it ------------
 T4="$(utc_now)"
 cmd --es cmd pause_app
-wait_tel_since "$T4" play_when_ready 15 playWhenReady=false >/dev/null || leg_fail 4 "no user pause event"
+wait_state_json "d.get('playWhenReady') == False" 30 "user pause reached playWhenReady" || leg_fail 4 "user pause never reached playWhenReady"
 sleep 2
 FW="$(state | jget - serviceForeground)"
 if [ "$FW" = "false" ]; then
@@ -301,7 +405,7 @@ else
     leg_fail 4a "the user pause kept the foreground flag true"
 fi
 adb_e shell cmd media_session dispatch play >/dev/null   # external controller, the exempt path
-wait_state_json "d.get('playWhenReady') == True" 20 "external play resumed" || leg_fail 4b "external play did not resume"
+wait_state_json "d.get('playWhenReady') == True" 30 "external play resumed" || leg_fail 4b "external play did not resume"
 sleep 2
 FW="$(state | jget - serviceForeground)"
 if [ "$FW" = "true" ]; then
@@ -316,8 +420,32 @@ else
     leg_fail 4c "refused=$R4 suspend=$S4 across the run"
 fi
 
+# ---- 5: final audit — the whole run's events file is the arbiter -------------
+# The freeze windows of this AVD can delay an event's flush past an
+# in-flight wait; the verdicts come from the complete file here.
+FOCUS_PAUSED_N=$(tel_match_count playback_focus decision=paused_transient_loss)
+FOCUS_GAIN_N=$(tel_match_count playback_focus decision=resumed_focus_gain)
+REFUSED_N=$(tel_count playback_foreground_refused)
+SUSPENDED_N=$(tel_count playback_suspend)
+if [ "$FOCUS_PAUSED_N" -ge 2 ] && [ "$FOCUS_GAIN_N" -ge 2 ]; then
+    leg_ok 5a "the focus flow ran twice end to end (paused x$FOCUS_PAUSED_N, gain-resumed x$FOCUS_GAIN_N)"
+else
+    leg_fail 5a "the focus flow did not complete: paused=$FOCUS_PAUSED_N gain=$FOCUS_GAIN_N"
+fi
+if [ "$REFUSED_N" = "0" ] && [ "$SUSPENDED_N" = "0" ]; then
+    leg_ok 5b "no playback_foreground_refused, no playback_suspend anywhere in the run"
+else
+    leg_fail 5b "the 2026-12-31 defect: playback_foreground_refused=$REFUSED_N playback_suspend=$SUSPENDED_N"
+fi
+PAUSE_N=$(tel_match_count play_when_ready playWhenReady=false origin=app:e2e_command)
+if [ "$PAUSE_N" -ge 1 ]; then
+    leg_ok 5c "the user pause reached playWhenReady as an app-issued USER_REQUEST pause"
+else
+    leg_fail 5c "no app-issued playWhenReady=false event in the run"
+fi
+
 # ---- evidence + restore ------------------------------------------------------
-fx telemetry "$FX" --since "$SINCE" > "$E2E_OUT/telemetry-excerpt.txt"
+adb_e shell run-as "$PKG" cat files/telemetry/events.jsonl 2>/dev/null | tr -d '\r' > "$E2E_OUT/telemetry-excerpt.txt"
 kill "$MONITOR_PID" 2>/dev/null; MONITOR_PID=""
 adb_e shell input keyevent 224 >/dev/null 2>&1
 sleep 2
